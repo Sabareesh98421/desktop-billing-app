@@ -137,6 +137,14 @@ pub struct GstSlab {
     pub is_default: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GstScope {
+    #[default]
+    PerProduct,
+    WholeBill,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaxSettings {
@@ -144,6 +152,8 @@ pub struct TaxSettings {
     pub home_state: String,
     pub gstin: String,
     pub pricing_mode: TaxPricingMode,
+    #[serde(default)]
+    pub gst_scope: GstScope,
     pub split_mode: GstSplitMode,
     pub sgst_share_bps: i64,
     pub cgst_share_bps: i64,

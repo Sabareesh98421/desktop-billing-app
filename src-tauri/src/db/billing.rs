@@ -6,11 +6,11 @@ use uuid::Uuid;
 
 use super::DbPool;
 use crate::domain::{
-    Invoice, InvoiceLineView, InvoiceStatus, InvoiceTaxMode, MinorUnits, NewInvoice, Party,
-    PartyType, TaxSettings,
+    GstScope, Invoice, InvoiceLineView, InvoiceStatus, InvoiceTaxMode, MinorUnits, NewInvoice,
+    Party, PartyType, TaxSettings,
 };
 use crate::error::{AppError, AppResult};
-use crate::services::settings::calculate_gst_breakdown;
+use crate::services::settings::{calculate_gst_breakdown, default_slab_rate_bps};
 
 struct ProductSnapshot {
     sku: String,
@@ -143,50 +143,91 @@ impl DbPool {
         let mut grand_total_minor: i64 = 0;
         let mut line_views = Vec::with_capacity(input.lines.len());
 
-        for line in &input.lines {
-            let snap = snapshots
-                .get(&line.product_id)
-                .ok_or_else(|| AppError::Validation("Product not found".to_string()))?;
-            let gross_line = snap
-                .unit_price_minor
-                .checked_mul(line.quantity)
-                .ok_or_else(|| AppError::Validation("Line total exceeds supported range".to_string()))?;
-            let (effective_tax_bps, gst) = match input.tax_mode {
-                InvoiceTaxMode::None => (
-                    0,
-                    calculate_gst_breakdown(gross_line, 0, false, settings)?,
-                ),
-                InvoiceTaxMode::IntraState => (
-                    snap.tax_rate_bps,
-                    calculate_gst_breakdown(gross_line, snap.tax_rate_bps, false, settings)?,
-                ),
-                InvoiceTaxMode::InterState => (
-                    snap.tax_rate_bps,
-                    calculate_gst_breakdown(gross_line, snap.tax_rate_bps, true, settings)?,
-                ),
-            };
+        if settings.gst_scope == GstScope::WholeBill && input.tax_mode != InvoiceTaxMode::None {
+            let bill_rate_bps = default_slab_rate_bps(settings);
+            let is_interstate = input.tax_mode == InvoiceTaxMode::InterState;
+            let mut gross_bill_minor: i64 = 0;
 
-            subtotal_minor = subtotal_minor
-                .checked_add(gst.taxable_minor)
-                .ok_or_else(|| AppError::Validation("Invoice subtotal overflow".to_string()))?;
-            tax_total_minor = tax_total_minor
-                .checked_add(gst.total_tax_minor)
-                .ok_or_else(|| AppError::Validation("Invoice tax overflow".to_string()))?;
-            grand_total_minor = grand_total_minor
-                .checked_add(gst.total_minor)
-                .ok_or_else(|| AppError::Validation("Invoice total overflow".to_string()))?;
+            for line in &input.lines {
+                let snap = snapshots
+                    .get(&line.product_id)
+                    .ok_or_else(|| AppError::Validation("Product not found".to_string()))?;
+                let gross_line = snap
+                    .unit_price_minor
+                    .checked_mul(line.quantity)
+                    .ok_or_else(|| {
+                        AppError::Validation("Line total exceeds supported range".to_string())
+                    })?;
+                gross_bill_minor = gross_bill_minor
+                    .checked_add(gross_line)
+                    .ok_or_else(|| AppError::Validation("Invoice subtotal overflow".to_string()))?;
 
-            line_views.push(InvoiceLineView {
-                id: Uuid::new_v4().to_string(),
-                product_id: line.product_id.clone(),
-                sku: snap.sku.clone(),
-                name: snap.name.clone(),
-                unit: snap.unit.clone(),
-                quantity: line.quantity,
-                unit_price_minor: snap.unit_price_minor,
-                tax_rate_bps: effective_tax_bps,
-                line_total_minor: gst.total_minor,
-            });
+                line_views.push(InvoiceLineView {
+                    id: Uuid::new_v4().to_string(),
+                    product_id: line.product_id.clone(),
+                    sku: snap.sku.clone(),
+                    name: snap.name.clone(),
+                    unit: snap.unit.clone(),
+                    quantity: line.quantity,
+                    unit_price_minor: snap.unit_price_minor,
+                    tax_rate_bps: bill_rate_bps,
+                    line_total_minor: gross_line,
+                });
+            }
+
+            let bill_gst =
+                calculate_gst_breakdown(gross_bill_minor, bill_rate_bps, is_interstate, settings)?;
+            subtotal_minor = bill_gst.taxable_minor;
+            tax_total_minor = bill_gst.total_tax_minor;
+            grand_total_minor = bill_gst.total_minor;
+        } else {
+            for line in &input.lines {
+                let snap = snapshots
+                    .get(&line.product_id)
+                    .ok_or_else(|| AppError::Validation("Product not found".to_string()))?;
+                let gross_line = snap
+                    .unit_price_minor
+                    .checked_mul(line.quantity)
+                    .ok_or_else(|| {
+                        AppError::Validation("Line total exceeds supported range".to_string())
+                    })?;
+                let (effective_tax_bps, gst) = match input.tax_mode {
+                    InvoiceTaxMode::None => (
+                        0,
+                        calculate_gst_breakdown(gross_line, 0, false, settings)?,
+                    ),
+                    InvoiceTaxMode::IntraState => (
+                        snap.tax_rate_bps,
+                        calculate_gst_breakdown(gross_line, snap.tax_rate_bps, false, settings)?,
+                    ),
+                    InvoiceTaxMode::InterState => (
+                        snap.tax_rate_bps,
+                        calculate_gst_breakdown(gross_line, snap.tax_rate_bps, true, settings)?,
+                    ),
+                };
+
+                subtotal_minor = subtotal_minor
+                    .checked_add(gst.taxable_minor)
+                    .ok_or_else(|| AppError::Validation("Invoice subtotal overflow".to_string()))?;
+                tax_total_minor = tax_total_minor
+                    .checked_add(gst.total_tax_minor)
+                    .ok_or_else(|| AppError::Validation("Invoice tax overflow".to_string()))?;
+                grand_total_minor = grand_total_minor
+                    .checked_add(gst.total_minor)
+                    .ok_or_else(|| AppError::Validation("Invoice total overflow".to_string()))?;
+
+                line_views.push(InvoiceLineView {
+                    id: Uuid::new_v4().to_string(),
+                    product_id: line.product_id.clone(),
+                    sku: snap.sku.clone(),
+                    name: snap.name.clone(),
+                    unit: snap.unit.clone(),
+                    quantity: line.quantity,
+                    unit_price_minor: snap.unit_price_minor,
+                    tax_rate_bps: effective_tax_bps,
+                    line_total_minor: gst.total_minor,
+                });
+            }
         }
 
         sqlx::query(

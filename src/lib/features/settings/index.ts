@@ -34,8 +34,10 @@ export {
 	FORMULA_VARIABLES,
 	INDIAN_STATES,
 	calculateGstBreakdown,
+	calculateInvoiceTotals,
 	defaultNotificationSettings,
 	defaultTaxSettings,
+	getDefaultSlabRateBps,
 	validateFormulaExpression
 } from './tax';
 

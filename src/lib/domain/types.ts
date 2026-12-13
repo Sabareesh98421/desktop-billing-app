@@ -109,11 +109,14 @@ export interface GstSlab {
 	isDefault: boolean;
 }
 
+export type GstScope = 'per-product' | 'whole-bill';
+
 export interface TaxSettings {
 	companyName: string;
 	homeState: string;
 	gstin: string;
 	pricingMode: TaxPricingMode;
+	gstScope: GstScope;
 	splitMode: GstSplitMode;
 	sgstShareBps: number;
 	cgstShareBps: number;

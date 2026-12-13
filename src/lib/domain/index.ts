@@ -3,6 +3,7 @@ export type {
 	AuthStatus,
 	AuthUser,
 	GstBreakdown,
+	GstScope,
 	GstSlab,
 	GstSplitMode,
 	HealthStatus,

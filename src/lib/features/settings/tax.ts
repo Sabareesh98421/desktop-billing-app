@@ -1,4 +1,4 @@
-import type { GstBreakdown, NotificationSettings, TaxSettings } from '../../domain';
+import type { GstBreakdown, InvoiceTaxMode, NotificationSettings, TaxSettings } from '../../domain';
 
 export const INDIAN_STATES: readonly string[] = [
 	'Andhra Pradesh (37)',
@@ -44,6 +44,7 @@ export function defaultTaxSettings(): TaxSettings {
 		homeState: 'Tamil Nadu (33)',
 		gstin: '',
 		pricingMode: 'exclusive',
+		gstScope: 'per-product',
 		splitMode: 'equal',
 		sgstShareBps: 5_000,
 		cgstShareBps: 5_000,
@@ -157,6 +158,51 @@ export function calculateGstBreakdown(
 		totalTaxMinor: Number(totalTax),
 		totalMinor: Number(finalTotal)
 	};
+}
+
+export function getDefaultSlabRateBps(settings: TaxSettings): number {
+	const def = settings.slabs.find((s) => s.isDefault) ?? settings.slabs[0];
+	return def ? def.totalRateBps : 1_800;
+}
+
+export function calculateInvoiceTotals(
+	lines: Array<{ unitPriceMinor: number; quantity: number; taxRateBps: number }>,
+	taxMode: InvoiceTaxMode,
+	settings: TaxSettings
+): { taxable: number; sgst: number; cgst: number; igst: number; total: number } {
+	if (settings.gstScope === 'whole-bill' && taxMode !== 'none') {
+		const billBase = lines.reduce((sum, l) => sum + l.unitPriceMinor * l.quantity, 0);
+		const billRate = getDefaultSlabRateBps(settings);
+		const g = calculateGstBreakdown(billBase, billRate, taxMode === 'inter-state', settings);
+		return {
+			taxable: g.taxableMinor,
+			sgst: g.sgstMinor,
+			cgst: g.cgstMinor,
+			igst: g.igstMinor,
+			total: g.totalMinor
+		};
+	}
+
+	let taxable = 0;
+	let sgst = 0;
+	let cgst = 0;
+	let igst = 0;
+	let total = 0;
+	for (const l of lines) {
+		const rate = taxMode === 'none' ? 0 : l.taxRateBps;
+		const g = calculateGstBreakdown(
+			l.unitPriceMinor * l.quantity,
+			rate,
+			taxMode === 'inter-state',
+			settings
+		);
+		taxable += g.taxableMinor;
+		sgst += g.sgstMinor;
+		cgst += g.cgstMinor;
+		igst += g.igstMinor;
+		total += g.totalMinor;
+	}
+	return { taxable, sgst, cgst, igst, total };
 }
 
 /**

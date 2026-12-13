@@ -1,7 +1,7 @@
 use crate::db::DbPool;
 use crate::domain::{
-    GstBreakdown, GstSlab, GstSplitMode, MinorUnits, NotificationSettings, TaxPricingMode,
-    TaxSettings,
+    GstBreakdown, GstScope, GstSlab, GstSplitMode, MinorUnits, NotificationSettings,
+    TaxPricingMode, TaxSettings,
 };
 use crate::error::{AppError, AppResult};
 
@@ -23,6 +23,7 @@ pub fn default_tax_settings() -> TaxSettings {
         home_state: "Tamil Nadu (33)".to_string(),
         gstin: String::new(),
         pricing_mode: TaxPricingMode::Exclusive,
+        gst_scope: GstScope::PerProduct,
         split_mode: GstSplitMode::Equal,
         sgst_share_bps: 5_000,
         cgst_share_bps: 5_000,
@@ -73,6 +74,16 @@ pub fn default_tax_settings() -> TaxSettings {
             },
         ],
     }
+}
+
+pub fn default_slab_rate_bps(settings: &TaxSettings) -> i64 {
+    settings
+        .slabs
+        .iter()
+        .find(|s| s.is_default)
+        .or_else(|| settings.slabs.first())
+        .map(|s| s.total_rate_bps)
+        .unwrap_or(1_800)
 }
 
 pub async fn get_tax_settings(db: &DbPool) -> AppResult<TaxSettings> {

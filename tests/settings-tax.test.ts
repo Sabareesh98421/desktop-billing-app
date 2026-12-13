@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	calculateGstBreakdown,
+	calculateInvoiceTotals,
 	defaultTaxSettings,
 	validateFormulaExpression
 } from '../src/lib/features/settings';
@@ -58,5 +59,30 @@ describe('GST Tax Settings & Formula Calculator', () => {
 		// ₹10.00 (1000) @ 5% = ₹10.50 (1050) -> rounds half-up to ₹11.00 (1100)
 		expect(calculateGstBreakdown(1_000, 500, false, rounded).totalMinor).toBe(1_100);
 		expect(calculateGstBreakdown(Infinity, 1_800, false, rounded).totalMinor).toBe(0);
+	});
+
+	it('calculates per-product vs whole-bill GST accurately', () => {
+		const lines = [
+			{ unitPriceMinor: 10_000, quantity: 1, taxRateBps: 500 },
+			{ unitPriceMinor: 10_000, quantity: 1, taxRateBps: 1_200 }
+		];
+		const perProd = calculateInvoiceTotals(lines, 'intra-state', {
+			...defaultTaxSettings(),
+			gstScope: 'per-product'
+		});
+		// 5% of 10000 = 500, 12% of 10000 = 1200 -> tax 1700, total 21700
+		expect(perProd.taxable).toBe(20_000);
+		expect(perProd.sgst + perProd.cgst).toBe(1_700);
+		expect(perProd.total).toBe(21_700);
+
+		const wholeBill = calculateInvoiceTotals(lines, 'intra-state', {
+			...defaultTaxSettings(),
+			gstScope: 'whole-bill'
+		});
+		// Default slab is 18% on whole bill 20000 -> tax 3600, total 23600
+		expect(wholeBill.taxable).toBe(20_000);
+		expect(wholeBill.sgst).toBe(1_800);
+		expect(wholeBill.cgst).toBe(1_800);
+		expect(wholeBill.total).toBe(23_600);
 	});
 });

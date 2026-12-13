@@ -37,7 +37,9 @@
 	import { formatMinorUnits, formatTaxRate, listProducts } from '$lib/features/inventory';
 	import {
 		calculateGstBreakdown,
+		calculateInvoiceTotals,
 		defaultTaxSettings,
+		getDefaultSlabRateBps,
 		getTaxSettings
 	} from '$lib/features/settings';
 
@@ -104,22 +106,17 @@
 		return matches.slice(0, 8);
 	});
 
-	let totals = $derived.by(() => {
-		let taxable = 0;
-		let sgst = 0;
-		let cgst = 0;
-		let igst = 0;
-		let total = 0;
-		for (const item of cart) {
-			const g = lineBreakdown(item);
-			taxable += g.taxableMinor;
-			sgst += g.sgstMinor;
-			cgst += g.cgstMinor;
-			igst += g.igstMinor;
-			total += g.totalMinor;
-		}
-		return { taxable, sgst, cgst, igst, total };
-	});
+	let totals = $derived.by(() =>
+		calculateInvoiceTotals(
+			cart.map((item) => ({
+				unitPriceMinor: item.product.unitPriceMinor,
+				quantity: item.quantity,
+				taxRateBps: item.product.taxRateBps
+			})),
+			taxMode,
+			taxSettings
+		)
+	);
 
 	onMount(() => {
 		heldBills = loadHeldBills();
@@ -435,6 +432,9 @@
 				<h1 class="font-heading text-headline-lg font-bold text-on-surface">{tr('billing.title')}</h1>
 				<span class="tabular-mono rounded-sm bg-surface-container px-gutter-sm py-0.5 text-mono-sm text-on-surface-variant">
 					{tr('billing.new')} · {taxMode === 'intra-state' ? 'GST' : taxMode === 'inter-state' ? 'IGST' : tr('billing.nonGst')}
+					{#if taxSettings.gstScope === 'whole-bill' && taxMode !== 'none'}
+						· Bill {formatTaxRate(getDefaultSlabRateBps(taxSettings))}
+					{/if}
 				</span>
 			</div>
 

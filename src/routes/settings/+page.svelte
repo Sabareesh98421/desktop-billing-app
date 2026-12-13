@@ -915,28 +915,69 @@
 			<div class="grid gap-gutter-lg lg:grid-cols-12">
 				<div class="space-y-gutter-lg lg:col-span-8">
 					<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
-						<h2 class="font-heading text-headline-md font-semibold text-on-surface">Pricing Mode</h2>
-						<div class="grid grid-cols-2 gap-gutter-sm sm:max-w-md">
-							<Button
-								type="button"
-								size="sm"
-								variant={settings.pricingMode === 'exclusive' ? 'default' : 'outline'}
-								aria-pressed={settings.pricingMode === 'exclusive'}
-								class="min-h-10 rounded-sm"
-								onclick={() => (settings.pricingMode = 'exclusive')}
-							>
-								Add GST on top
-							</Button>
-							<Button
-								type="button"
-								size="sm"
-								variant={settings.pricingMode === 'inclusive' ? 'default' : 'outline'}
-								aria-pressed={settings.pricingMode === 'inclusive'}
-								class="min-h-10 rounded-sm"
-								onclick={() => (settings.pricingMode = 'inclusive')}
-							>
-								GST included
-							</Button>
+						<div class="grid gap-gutter-lg sm:grid-cols-2">
+							<div class="space-y-gutter-sm">
+								<h2 class="font-heading text-headline-md font-semibold text-on-surface">Pricing Mode</h2>
+								<div class="grid grid-cols-2 gap-gutter-sm">
+									<Button
+										type="button"
+										size="sm"
+										variant={settings.pricingMode === 'exclusive' ? 'default' : 'outline'}
+										aria-pressed={settings.pricingMode === 'exclusive'}
+										class="min-h-10 rounded-sm"
+										onclick={() => (settings.pricingMode = 'exclusive')}
+									>
+										Add GST on top
+									</Button>
+									<Button
+										type="button"
+										size="sm"
+										variant={settings.pricingMode === 'inclusive' ? 'default' : 'outline'}
+										aria-pressed={settings.pricingMode === 'inclusive'}
+										class="min-h-10 rounded-sm"
+										onclick={() => (settings.pricingMode = 'inclusive')}
+									>
+										GST included
+									</Button>
+								</div>
+							</div>
+
+							<div class="space-y-gutter-sm">
+								<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+									{general.language === 'ta' ? 'GST கணக்கீட்டு முறை' : 'Apply GST On'}
+								</h2>
+								<div class="grid grid-cols-2 gap-gutter-sm">
+									<Button
+										type="button"
+										size="sm"
+										variant={settings.gstScope === 'per-product' ? 'default' : 'outline'}
+										aria-pressed={settings.gstScope === 'per-product'}
+										class="min-h-10 rounded-sm"
+										onclick={() => (settings.gstScope = 'per-product')}
+									>
+										{general.language === 'ta' ? 'பொருள் வாரியாக' : 'Per Product'}
+									</Button>
+									<Button
+										type="button"
+										size="sm"
+										variant={settings.gstScope === 'whole-bill' ? 'default' : 'outline'}
+										aria-pressed={settings.gstScope === 'whole-bill'}
+										class="min-h-10 rounded-sm"
+										onclick={() => (settings.gstScope = 'whole-bill')}
+									>
+										{general.language === 'ta' ? 'முழு பில்லுக்கு' : 'Whole Bill'}
+									</Button>
+								</div>
+								<p class="text-label-sm text-on-surface-variant">
+									{settings.gstScope === 'whole-bill'
+										? general.language === 'ta'
+											? 'முழு பில் கூட்டுத்தொகைக்கு இயல்புநிலை GST விகிதம் ஒருமுறை கணக்கிடப்படும்.'
+											: 'Applies your Default GST slab once across the entire invoice subtotal.'
+										: general.language === 'ta'
+											? 'ஒவ்வொரு பொருளுக்கும் அதன் சொந்த GST விகிதம் கணக்கிடப்படும்.'
+											: 'Applies each product’s own GST slab per line item.'}
+								</p>
+							</div>
 						</div>
 					</section>
 
