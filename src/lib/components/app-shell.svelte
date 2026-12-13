@@ -3,6 +3,7 @@
 	import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import Package from '@lucide/svelte/icons/package';
+	import Truck from '@lucide/svelte/icons/truck';
 	import Users from '@lucide/svelte/icons/users';
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import Settings from '@lucide/svelte/icons/settings';
@@ -42,7 +43,8 @@
 		dashboard: LayoutDashboard,
 		billing: ReceiptText,
 		inventory: Package,
-		parties: Users,
+		creditors: Truck,
+		debtors: Users,
 		reports: ChartColumn,
 		agent: Sparkles,
 		settings: Settings
@@ -134,33 +136,60 @@
 		<nav class="flex-1 space-y-gutter-xs overflow-y-auto p-gutter-sm" aria-label="Application">
 			{#each navigationItems as item (item.id)}
 				{@const Icon = icons[item.id]}
-				<a
-					href={item.href}
-					aria-current={currentPath === item.href ? 'page' : undefined}
-					title={item.label}
-					class="flex h-10 items-center gap-gutter-sm rounded-sm px-gutter-sm text-label-lg {currentPath === item.href
-						? 'bg-primary-tint font-semibold text-on-primary-tint'
-						: 'text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface'} {collapsed
-						? 'lg:justify-center lg:px-gutter-xs'
-						: ''}"
-					onclick={() => (mobileOpen = false)}
-				>
-					<Icon class="size-4 shrink-0" aria-hidden="true" />
-					<span class={collapsed ? 'lg:hidden' : ''}>{item.label}</span>
-				</a>
+				{@const hasActiveChild = item.children?.some((c) => c.href === currentPath) ?? false}
+				{@const isCurrent = currentPath === item.href || hasActiveChild}
+				<div>
+					<a
+						href={item.href}
+						aria-current={currentPath === item.href ? 'page' : undefined}
+						title={item.label}
+						class="flex h-10 items-center gap-gutter-sm rounded-sm px-gutter-sm text-label-lg {isCurrent
+							? 'bg-primary-tint font-semibold text-on-primary-tint'
+							: 'text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface'} {collapsed
+							? 'lg:justify-center lg:px-gutter-xs'
+							: ''}"
+						onclick={() => (mobileOpen = false)}
+					>
+						<Icon class="size-4 shrink-0" aria-hidden="true" />
+						<span class={collapsed ? 'lg:hidden' : ''}>{item.label}</span>
+					</a>
+					{#if item.children && !collapsed}
+						<div class="mt-gutter-xs ml-gutter-lg space-y-gutter-xs border-l border-outline-variant pl-gutter-sm">
+							{#each item.children as child (child.href)}
+								{@const childActive = child.href === currentPath}
+								<a
+									href={child.href}
+									aria-current={childActive ? 'page' : undefined}
+									class="block rounded-sm px-gutter-sm py-1.5 text-label-sm transition-colors {childActive
+										? 'bg-primary-tint font-semibold text-on-primary-tint'
+										: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
+									onclick={() => (mobileOpen = false)}
+								>
+									{child.label}
+								</a>
+							{/each}
+						</div>
+					{/if}
+				</div>
 			{/each}
 		</nav>
 
-		<div class="border-t border-outline-variant p-gutter-md text-label-sm text-on-surface-variant">
-			<div class="hidden lg:block">
-				{#if !collapsed}
-					<p class="font-semibold text-on-surface">Offline workspace</p>
-					<p class="mt-gutter-xs">Local SQLite storage</p>
+		<div class="border-t border-outline-variant p-gutter-sm text-label-sm text-on-surface-variant">
+			<Button
+				type="button"
+				variant="ghost"
+				size="sm"
+				class="hidden w-full justify-start gap-gutter-sm rounded-sm lg:flex {collapsed ? 'justify-center px-0' : ''}"
+				onclick={() => (collapsed = !collapsed)}
+			>
+				{#if collapsed}
+					<PanelLeftOpen class="size-4" />
 				{:else}
-					<p class="text-center" aria-label="Local">DB</p>
+					<PanelLeftClose class="size-4" />
+					<span>Collapse rail</span>
 				{/if}
-			</div>
-			<span class="lg:hidden">Offline workspace · Local SQLite</span>
+			</Button>
+			<span class="px-gutter-sm lg:hidden">Offline workspace · SQLite</span>
 		</div>
 	</aside>
 

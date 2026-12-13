@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import Send from '@lucide/svelte/icons/send';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
+	import Pin from '@lucide/svelte/icons/pin';
+	import Play from '@lucide/svelte/icons/play';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import AppShell from '$lib/components/app-shell.svelte';
@@ -12,17 +16,21 @@
 	import { formatMinorUnits, getStockStatus, listProducts } from '$lib/features/inventory';
 
 	interface AgentResponse {
+		id: string;
 		prompt: string;
 		summary: string;
 		sqlPreview: string;
+		sqlOpen: boolean;
+		pinned: boolean;
 	}
 
-	const QUICK_PROMPTS = [
-		'Show low-stock items',
-		'இன்று மொத்த விற்பனை?',
-		'Recent posted invoices',
-		'Out of stock SKUs'
-	] as const;
+	let lang = $state<'ta' | 'en'>('en');
+
+	let quickPrompts = $derived(
+		lang === 'ta'
+			? ['நிலுவை தொகை (Tamil)', 'இன்றைய விற்பனை (Tamil)', 'குறைந்த இருப்பு பொருட்கள்']
+			: ['Low Stock SKUs', "Today's total sales", 'Recent posted invoices']
+	);
 
 	let products = $state<Product[]>([]);
 	let invoices = $state<Invoice[]>([]);
@@ -78,8 +86,26 @@
 				'SELECT id, party_id, grand_total_minor, status, created_at FROM invoices ORDER BY rowid DESC LIMIT 20;';
 		}
 
-		history = [{ prompt: q, summary, sqlPreview }, ...history];
+		history = [
+			{
+				id: `q-${Date.now()}`,
+				prompt: q,
+				summary,
+				sqlPreview,
+				sqlOpen: false,
+				pinned: false
+			},
+			...history
+		];
 		query = '';
+	}
+
+	function toggleSql(id: string) {
+		history = history.map((h) => (h.id === id ? { ...h, sqlOpen: !h.sqlOpen } : h));
+	}
+
+	function togglePin(id: string) {
+		history = history.map((h) => (h.id === id ? { ...h, pinned: !h.pinned } : h));
 	}
 </script>
 
@@ -92,15 +118,25 @@
 		<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
 			<div>
 				<h1 class="font-heading text-headline-lg font-bold text-on-surface">
-					Quick Query Agent (Tamil & SQL)
+					Agent & Custom Dashboards
 				</h1>
 				<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-					Ask questions about sales, GST totals, or stock in English or Tamil. Queries run strictly read-only.
+					Ask questions in Tamil or English, inspect read-only SQL, and pin results to your dashboard.
 				</p>
 			</div>
-			<Badge class="bg-success-container text-on-success-container">
-				<ShieldCheck class="mr-gutter-xs size-3.5" /> Read-Only Sandbox
-			</Badge>
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				<div class="inline-flex rounded-sm border border-outline-variant bg-surface p-0.5" role="group" aria-label="Agent language">
+					<Button type="button" size="sm" variant={lang === 'ta' ? 'default' : 'ghost'} class="h-8 rounded-sm px-gutter-sm" onclick={() => (lang = 'ta')}>
+						தமிழ்
+					</Button>
+					<Button type="button" size="sm" variant={lang === 'en' ? 'default' : 'ghost'} class="h-8 rounded-sm px-gutter-sm" onclick={() => (lang = 'en')}>
+						EN
+					</Button>
+				</div>
+				<Badge class="bg-success-container text-on-success-container">
+					<ShieldCheck class="mr-gutter-xs size-3.5" /> Read-Only Sandbox
+				</Badge>
+			</div>
 		</div>
 
 		{#if offlineNotice}
@@ -127,12 +163,12 @@
 					bind:value={query}
 				/>
 				<Button type="submit" class="min-h-10 rounded-sm">
-					<Send class="size-4" /> Ask Agent
+					<Play class="size-4" /> Run
 				</Button>
 			</form>
 
 			<div class="flex flex-wrap gap-gutter-xs">
-				{#each QUICK_PROMPTS as chip (chip)}
+				{#each quickPrompts as chip (chip)}
 					<Button type="button" size="sm" variant="outline" class="rounded-sm" onclick={() => runPrompt(chip)}>
 						<Sparkles class="size-3.5 text-primary" /> {chip}
 					</Button>
@@ -144,17 +180,44 @@
 		<div class="space-y-gutter-md">
 			{#if history.length === 0}
 				<div class="rounded-card border border-outline-variant bg-surface p-gutter-xl text-center text-body-sm text-on-surface-variant">
-					Pick a quick prompt above or type a question in English or Tamil to run a read-only check.
+					Pick a quick prompt above or type a question in Tamil or English to run a read-only check.
 				</div>
 			{:else}
-				{#each history as item, idx (idx)}
+				{#each history as item (item.id)}
 					<article class="space-y-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg">
-						<p class="text-label-lg font-semibold text-primary">{item.prompt}</p>
+						<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+							<p class="text-label-lg font-semibold text-primary">{item.prompt}</p>
+							<Button type="button" size="sm" variant={item.pinned ? 'default' : 'outline'} class="rounded-sm" onclick={() => togglePin(item.id)}>
+								<Pin class="size-3.5" /> {item.pinned ? 'Pinned to Dashboard' : 'Pin Result to Dashboard'}
+							</Button>
+						</div>
 						<p class="text-body-md text-on-surface">{item.summary}</p>
-						<pre class="tabular-mono overflow-x-auto rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-mono-sm text-on-surface-variant">{item.sqlPreview}</pre>
+						<div>
+							<button
+								type="button"
+								class="inline-flex cursor-pointer items-center gap-gutter-xs text-label-sm font-semibold text-on-surface-variant hover:text-on-surface"
+								aria-expanded={item.sqlOpen}
+								onclick={() => toggleSql(item.id)}
+							>
+								{#if item.sqlOpen}<ChevronDown class="size-3.5" />{:else}<ChevronRight class="size-3.5" />{/if}
+								Generated SQL
+							</button>
+							{#if item.sqlOpen}
+								<pre class="tabular-mono mt-gutter-xs overflow-x-auto rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-mono-sm text-on-surface-variant">{item.sqlPreview}</pre>
+							{/if}
+						</div>
 					</article>
 				{/each}
 			{/if}
 		</div>
+
+		{#if history.some((h) => h.pinned)}
+			<section class="rounded-card border border-primary/30 bg-primary-tint p-gutter-md flex items-center justify-between gap-gutter-sm">
+				<span class="flex items-center gap-gutter-xs text-label-lg font-semibold text-on-primary-tint">
+					<LayoutGrid class="size-4" /> {history.filter((h) => h.pinned).length} card(s) pinned for Custom Dashboard
+				</span>
+				<Button href="/dashboard" size="sm" class="rounded-sm">View Dashboard</Button>
+			</section>
+		{/if}
 	</div>
 </AppShell>

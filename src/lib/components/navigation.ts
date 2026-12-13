@@ -2,22 +2,38 @@ export type NavigationId =
 	| 'dashboard'
 	| 'billing'
 	| 'inventory'
-	| 'parties'
+	| 'creditors'
+	| 'debtors'
 	| 'reports'
 	| 'agent'
 	| 'settings';
+
+export interface NavigationChild {
+	label: string;
+	href: string;
+}
 
 export interface NavigationItem {
 	id: NavigationId;
 	label: string;
 	href: string;
+	children?: NavigationChild[];
 }
 
 export const navigationItems: NavigationItem[] = [
 	{ id: 'dashboard', label: 'Dashboard', href: '/dashboard' },
-	{ id: 'billing', label: 'Billing counter', href: '/billing' },
-	{ id: 'inventory', label: 'Inventory', href: '/' },
-	{ id: 'parties', label: 'Parties', href: '/parties' },
+	{ id: 'billing', label: 'Billing', href: '/billing' },
+	{
+		id: 'inventory',
+		label: 'Inventory',
+		href: '/',
+		children: [
+			{ label: 'Stock & SKUs', href: '/' },
+			{ label: 'Import Bill / File', href: '/inventory/import' }
+		]
+	},
+	{ id: 'creditors', label: 'Creditors', href: '/creditors' },
+	{ id: 'debtors', label: 'Debtors', href: '/debtors' },
 	{ id: 'reports', label: 'Reports', href: '/reports' },
 	{ id: 'agent', label: 'Agent', href: '/agent' },
 	{ id: 'settings', label: 'Settings', href: '/settings' }
