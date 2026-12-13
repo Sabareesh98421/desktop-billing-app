@@ -2,7 +2,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::db::DbPool;
-use crate::domain::{NewProduct, Product};
+use crate::domain::{NewProduct, Product, StockMovement};
 use crate::error::{AppError, AppResult};
 
 const MAX_SKU_CHARS: usize = 64;
@@ -36,6 +36,17 @@ pub async fn create_product(db: &DbPool, input: NewProduct) -> AppResult<Product
 
 pub async fn list_products(db: &DbPool) -> AppResult<Vec<Product>> {
     db.select_products().await
+}
+
+pub async fn list_stock_movements(
+    db: &DbPool,
+    product_id: &str,
+) -> AppResult<Vec<StockMovement>> {
+    let trimmed = product_id.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Validation("Product ID is required".to_string()));
+    }
+    db.select_stock_movements(trimmed).await
 }
 
 pub async fn adjust_stock(

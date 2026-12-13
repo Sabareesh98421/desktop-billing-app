@@ -21,7 +21,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import type { Product } from '$lib/domain';
+	import type { Product, StockMovement } from '$lib/domain';
 	import {
 		adjustStock,
 		createProduct,
@@ -29,6 +29,7 @@
 		formatTaxRate,
 		getStockStatus,
 		listProducts,
+		listStockMovements,
 		parseProductDraft,
 		parseStockAdjustmentDraft,
 		type FormErrors,
@@ -50,6 +51,12 @@
 
 	let activeProductId = $state<string | null>(null);
 	let expandedRowId = $state<string | null>(null);
+	let movements = $state<StockMovement[]>([]);
+	let movementsLoading = $state(false);
+	let movementPage = $state(0);
+	const MOVEMENT_PAGE_SIZE = 5;
+
+	let movementSeq = 0;
 
 	let addOpen = $state(false);
 	let addPending = $state(false);
@@ -79,6 +86,41 @@
 
 	let lowCount = $derived(products.filter((p) => getStockStatus(p) === 'Low').length);
 	let outCount = $derived(products.filter((p) => getStockStatus(p) === 'Out').length);
+
+	let pagedMovements = $derived(
+		movements.slice(movementPage * MOVEMENT_PAGE_SIZE, (movementPage + 1) * MOVEMENT_PAGE_SIZE)
+	);
+	let totalMovementPages = $derived(Math.max(1, Math.ceil(movements.length / MOVEMENT_PAGE_SIZE)));
+
+	$effect(() => {
+		const id = activeProduct?.id;
+		if (!id) {
+			movements = [];
+			movementPage = 0;
+			return;
+		}
+		void fetchMovements(id);
+	});
+
+	async function fetchMovements(productId: string) {
+		const seq = ++movementSeq;
+		movementsLoading = true;
+		movementPage = 0;
+		const res = await listStockMovements(productId);
+		if (seq !== movementSeq) return;
+		movementsLoading = false;
+		movements = res.ok ? res.data : [];
+	}
+
+	function formatMoveDate(iso: string): string {
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+		return new Intl.DateTimeFormat('en-IN', {
+			day: '2-digit',
+			month: 'short',
+			year: 'numeric'
+		}).format(d);
+	}
 
 	onMount(() => {
 		void loadProducts();
@@ -168,6 +210,7 @@
 		activeProductId = result.data.id;
 		adjustOpen = false;
 		announcement = `${result.data.name} stock updated to ${result.data.stockOnHand} ${result.data.unit}.`;
+		void fetchMovements(productId);
 	}
 
 	function clearFilters() {
@@ -503,15 +546,95 @@
 						</div>
 					</dl>
 
-					<!-- Stock Movement History Section -->
-					<div class="flex flex-col gap-gutter-sm">
+					<!-- Stitch Full Stock-Movement History Table (Paginated) -->
+					<div id="full-history" class="flex flex-col gap-gutter-sm">
 						<div class="flex items-center justify-between">
 							<h3 class="font-heading text-title-md font-semibold text-on-surface">Stock Movement History</h3>
-							<span class="tabular-mono text-mono-sm text-on-surface-variant">Append-only audit trail</span>
+							<span class="tabular-mono text-mono-sm text-on-surface-variant">
+								{#if movements.length === 0}
+									0 movements
+								{:else}
+									Showing {movementPage * MOVEMENT_PAGE_SIZE + 1}–{Math.min((movementPage + 1) * MOVEMENT_PAGE_SIZE, movements.length)} of {movements.length}
+								{/if}
+							</span>
 						</div>
-						<div class="rounded-card border border-outline-variant bg-surface-container-low p-gutter-md text-body-sm text-on-surface-variant">
-							Every receipt, sale, and reversal for <span class="tabular-mono font-semibold text-on-surface">{activeProduct.sku}</span> is recorded atomically in <span class="tabular-mono">stock_movements</span>. Use <strong>Stock In</strong> or <strong>Stock Out</strong> above to log an adjustment.
+						<div class="overflow-hidden rounded-card border border-outline-variant">
+							<table class="w-full border-collapse text-left">
+								<thead class="border-b border-outline-variant bg-surface-container-low">
+									<tr>
+										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Date</th>
+										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Reference</th>
+										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Type / Reason</th>
+										<th scope="col" class="px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Qty</th>
+										<th scope="col" class="px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Balance</th>
+									</tr>
+								</thead>
+								<tbody class="divide-y divide-outline-variant">
+									{#if movementsLoading}
+										<tr>
+											<td colspan={5} class="px-gutter-md py-gutter-md text-center text-body-sm text-on-surface-variant">
+												Loading stock movements…
+											</td>
+										</tr>
+									{:else if pagedMovements.length === 0}
+										<tr>
+											<td colspan={5} class="px-gutter-md py-gutter-md text-center text-body-sm text-on-surface-variant">
+												No stock movements recorded yet for {activeProduct.sku}. Click <strong>Stock In</strong> above to record opening stock.
+											</td>
+										</tr>
+									{:else}
+										{#each pagedMovements as move (move.id)}
+											<tr>
+												<td class="tabular-mono px-gutter-md py-2 text-mono-sm text-on-surface-variant whitespace-nowrap">
+													{formatMoveDate(move.createdAt)}
+												</td>
+												<td class="tabular-mono px-gutter-md py-2 text-mono-sm text-primary whitespace-nowrap">
+													{move.refId ? move.refId.slice(0, 8).toUpperCase() : `ADJ-${move.id.slice(0, 4).toUpperCase()}`}
+												</td>
+												<td class="px-gutter-md py-2 text-body-sm text-on-surface">
+													{move.reason}
+												</td>
+												<td
+													class="tabular-mono px-gutter-md py-2 text-right text-mono-sm font-semibold {move.quantityDelta >
+													0
+														? 'text-success'
+														: 'text-error'}"
+												>
+													{move.quantityDelta > 0 ? `+${move.quantityDelta}` : move.quantityDelta}
+												</td>
+												<td class="tabular-mono px-gutter-md py-2 text-right text-mono-sm text-on-surface">
+													{move.balanceAfter}
+												</td>
+											</tr>
+										{/each}
+									{/if}
+								</tbody>
+							</table>
 						</div>
+						{#if movements.length > MOVEMENT_PAGE_SIZE}
+							<div class="flex items-center justify-end gap-gutter-sm pt-1">
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									class="h-7 rounded-sm px-gutter-sm text-label-sm"
+									disabled={movementPage === 0}
+									onclick={() => (movementPage = Math.max(0, movementPage - 1))}
+								>
+									Previous
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									class="h-7 rounded-sm px-gutter-sm text-label-sm"
+									disabled={movementPage >= totalMovementPages - 1}
+									onclick={() => (movementPage = Math.min(totalMovementPages - 1, movementPage + 1))}
+								>
+									Next
+								</Button>
+							</div>
+						{/if}
 					</div>
 				{:else}
 					<div class="flex flex-col items-center justify-center py-gutter-xl text-center">

@@ -33,7 +33,8 @@ describe('Application navigation', () => {
 			...(item.children?.map((c) => c.href) ?? [])
 		]);
 		for (const href of new Set(allHrefs)) {
-			const routeFile = href === '/' ? 'src/routes/+page.svelte' : `src/routes${href}/+page.svelte`;
+			const cleanPath = href.split('#')[0] || '/';
+			const routeFile = cleanPath === '/' ? 'src/routes/+page.svelte' : `src/routes${cleanPath}/+page.svelte`;
 			expect(existsSync(routeFile), `missing ${routeFile}`).toBe(true);
 		}
 	});

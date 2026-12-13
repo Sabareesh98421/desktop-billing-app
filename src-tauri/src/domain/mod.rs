@@ -52,6 +52,18 @@ pub struct Product {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockMovement {
+    pub id: String,
+    pub product_id: String,
+    pub quantity_delta: i64,
+    pub reason: String,
+    pub ref_id: Option<String>,
+    pub balance_after: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TaxPricingMode {
     Exclusive,

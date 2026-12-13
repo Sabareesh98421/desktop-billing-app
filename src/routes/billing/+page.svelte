@@ -5,6 +5,7 @@
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import ScanBarcode from '@lucide/svelte/icons/scan-barcode';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import UserSearch from '@lucide/svelte/icons/user-search';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
@@ -55,10 +56,13 @@
 
 	let loading = $state(true);
 	let submitting = $state(false);
+	let addingWalkIn = $state(false);
 	let reversingId = $state<string | null>(null);
 	let errorMessage = $state('');
 	let successMessage = $state('');
 	let undoRemoved = $state<{ line: CartLine; timer: ReturnType<typeof setTimeout> } | null>(null);
+
+	let hasStockError = $derived(cart.some((item) => item.quantity > item.product.stockOnHand));
 
 	let reversedInvoiceIds = $derived(
 		new Set(invoices.map((i) => i.reversalOfId).filter((id): id is string => Boolean(id)))
@@ -169,19 +173,46 @@
 		cart = [...cart, { product, quantity: 1 }];
 	}
 
+	async function useWalkInCustomer() {
+		if (loading || addingWalkIn) return;
+		const existing = parties.find((p) => p.name.toLowerCase() === 'walk-in customer');
+		if (existing) {
+			selectedPartyId = existing.id;
+			showQuickAddParty = false;
+			return;
+		}
+		addingWalkIn = true;
+		const res = await createParty({
+			name: 'Walk-in customer',
+			partyType: 'customer',
+			contact: '',
+			openingBalanceMinor: 0
+		});
+		addingWalkIn = false;
+		if (!res.ok) {
+			errorMessage = res.error.message;
+			return;
+		}
+		parties = [...parties, res.data];
+		selectedPartyId = res.data.id;
+		showQuickAddParty = false;
+	}
+
+	function syncQuantityLive(productId: string, rawQty: string) {
+		const trimmed = rawQty.trim();
+		if (trimmed === '') return;
+		const parsed = Number(trimmed);
+		if (!Number.isSafeInteger(parsed) || parsed <= 0) return;
+		errorMessage = '';
+		cart = cart.map((c) => (c.product.id === productId ? { ...c, quantity: parsed } : c));
+	}
+
 	function commitQuantity(productId: string, rawQty: string, inputEl: HTMLInputElement) {
 		const item = cart.find((c) => c.product.id === productId);
 		if (!item) return;
 		const parsed = Number(rawQty.trim());
 		if (!Number.isSafeInteger(parsed) || parsed <= 0) {
 			inputEl.value = String(item.quantity);
-			return;
-		}
-		if (parsed > item.product.stockOnHand) {
-			const clamped = Math.max(1, item.product.stockOnHand);
-			errorMessage = `Only ${item.product.stockOnHand} ${item.product.unit} available in stock for ${item.product.name}.`;
-			inputEl.value = String(clamped);
-			cart = cart.map((c) => (c.product.id === productId ? { ...c, quantity: clamped } : c));
 			return;
 		}
 		errorMessage = '';
@@ -220,6 +251,10 @@
 		}
 		if (cart.length === 0) {
 			errorMessage = 'Add at least one product to the billing counter.';
+			return;
+		}
+		if (hasStockError) {
+			errorMessage = 'Adjust highlighted line quantities to available stock before saving.';
 			return;
 		}
 		submitting = true;
@@ -369,13 +404,25 @@
 					<Label for={showQuickAddParty ? 'quick-party' : 'party-select'} class="text-label-lg font-semibold text-on-surface">
 						Customer / Party
 					</Label>
-					<button
-						type="button"
-						onclick={() => (showQuickAddParty = !showQuickAddParty)}
-						class="cursor-pointer text-label-sm font-semibold text-primary hover:underline"
-					>
-						{showQuickAddParty ? 'Cancel new customer' : '+ New customer'}
-					</button>
+					<div class="flex items-center gap-gutter-md">
+						{#if !selectedPartyId && !showQuickAddParty}
+							<button
+								type="button"
+								disabled={loading || addingWalkIn}
+								onclick={useWalkInCustomer}
+								class="cursor-pointer text-label-sm font-semibold text-on-surface-variant hover:text-primary hover:underline disabled:opacity-50"
+							>
+								{addingWalkIn ? 'Adding Walk-in…' : 'Use Walk-in customer'}
+							</button>
+						{/if}
+						<button
+							type="button"
+							onclick={() => (showQuickAddParty = !showQuickAddParty)}
+							class="cursor-pointer text-label-sm font-semibold text-primary hover:underline"
+						>
+							{showQuickAddParty ? 'Cancel new customer' : '+ New customer'}
+						</button>
+					</div>
 				</div>
 
 				{#if showQuickAddParty}
@@ -563,7 +610,12 @@
 							{#each cart as item (item.product.id)}
 								{@const bd = lineBreakdown(item)}
 								{@const isOpen = expandedLineId === item.product.id}
-								<tr class="transition-colors hover:bg-surface-container-low">
+								{@const overStock = item.quantity > item.product.stockOnHand}
+								<tr
+									class="transition-colors {overStock
+										? 'bg-error-container/20 hover:bg-error-container/30'
+										: 'hover:bg-surface-container-low'}"
+								>
 									<td class="px-gutter-sm py-gutter-sm text-center">
 										<button
 											type="button"
@@ -580,18 +632,34 @@
 									</td>
 									<td class="px-gutter-md py-gutter-sm">
 										<div class="text-body-md font-semibold text-on-surface">{item.product.name}</div>
-										<div class="tabular-mono text-mono-sm text-on-surface-variant">
-											{item.product.sku} · Stock: {item.product.stockOnHand} {item.product.unit}
+										<div class="mt-0.5 flex flex-wrap items-center gap-gutter-sm">
+											<span class="tabular-mono text-mono-sm text-on-surface-variant">
+												{item.product.sku} · Stock: {item.product.stockOnHand} {item.product.unit}
+											</span>
+											{#if overStock}
+												<span
+													id={`stock-err-${item.product.id}`}
+													role="alert"
+													class="inline-flex items-center gap-1 text-body-sm font-medium text-error"
+												>
+													<TriangleAlert class="size-3.5" aria-hidden="true" />
+													Only {item.product.stockOnHand} {item.product.unit} in stock (requested {item.quantity})
+												</span>
+											{/if}
 										</div>
 									</td>
 									<td class="px-gutter-md py-gutter-sm text-right">
 										<input
 											type="number"
 											min={1}
-											max={item.product.stockOnHand}
+											aria-invalid={overStock}
+											aria-describedby={overStock ? `stock-err-${item.product.id}` : undefined}
 											aria-label={`Quantity for ${item.product.name}`}
-											class="tabular-mono ml-auto h-8 w-20 rounded-sm border border-outline-variant bg-surface px-2 text-right text-mono-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+											class="tabular-mono ml-auto h-8 w-20 rounded-sm border bg-surface px-2 text-right text-mono-md focus:ring-1 focus:outline-none {overStock
+												? 'border-error text-error focus:border-error focus:ring-error'
+												: 'border-outline-variant text-on-surface focus:border-primary focus:ring-primary'}"
 											value={item.quantity}
+											oninput={(e) => syncQuantityLive(item.product.id, e.currentTarget.value)}
 											onchange={(e) => commitQuantity(item.product.id, e.currentTarget.value, e.currentTarget)}
 											onblur={(e) => commitQuantity(item.product.id, e.currentTarget.value, e.currentTarget)}
 										/>

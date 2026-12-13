@@ -18,6 +18,7 @@ export type {
 	Product,
 	StockAdjustment,
 	StockDirection,
+	StockMovement,
 	TaxPricingMode,
 	TaxSettings,
 	UserRole

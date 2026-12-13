@@ -36,5 +36,14 @@ export const navigationItems: NavigationItem[] = [
 	{ id: 'debtors', label: 'Debtors', href: '/debtors' },
 	{ id: 'reports', label: 'Reports', href: '/reports' },
 	{ id: 'agent', label: 'Agent', href: '/agent' },
-	{ id: 'settings', label: 'Settings', href: '/settings' }
+	{
+		id: 'settings',
+		label: 'Settings',
+		href: '/settings',
+		children: [
+			{ label: 'General', href: '/settings#general' },
+			{ label: 'Tax & GST', href: '/settings#tax' },
+			{ label: 'Alerts', href: '/settings#alerts' }
+		]
+	}
 ];

@@ -1,7 +1,7 @@
 use sqlx::{Row, SqlitePool};
 
 use super::DbPool;
-use crate::domain::Product;
+use crate::domain::{Product, StockMovement};
 use crate::error::{AppError, AppResult};
 
 const PRODUCT_SELECT: &str = "
@@ -107,6 +107,40 @@ impl DbPool {
         self.select_product(product_id)
             .await?
             .ok_or_else(|| AppError::Validation("Product not found".to_string()))
+    }
+
+    pub(crate) async fn select_stock_movements(
+        &self,
+        product_id: &str,
+    ) -> AppResult<Vec<StockMovement>> {
+        let pool = self.phase_one_sqlite()?;
+        let rows = sqlx::query(
+            "SELECT id, product_id, quantity_delta, reason, ref_id, created_at \
+             FROM stock_movements \
+             WHERE product_id = ? \
+             ORDER BY rowid ASC",
+        )
+        .bind(product_id)
+        .fetch_all(pool)
+        .await?;
+
+        let mut running: i64 = 0;
+        let mut movements = Vec::with_capacity(rows.len());
+        for row in rows {
+            let delta: i64 = row.try_get("quantity_delta")?;
+            running = running.saturating_add(delta);
+            movements.push(StockMovement {
+                id: row.try_get("id")?,
+                product_id: row.try_get("product_id")?,
+                quantity_delta: delta,
+                reason: row.try_get("reason")?,
+                ref_id: row.try_get("ref_id")?,
+                balance_after: running,
+                created_at: row.try_get("created_at")?,
+            });
+        }
+        movements.reverse();
+        Ok(movements)
     }
 
     async fn select_product(&self, product_id: &str) -> AppResult<Option<Product>> {

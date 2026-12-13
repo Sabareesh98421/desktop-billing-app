@@ -52,6 +52,16 @@ export interface Product {
 	stockOnHand: number;
 }
 
+export interface StockMovement {
+	id: string;
+	productId: string;
+	quantityDelta: number;
+	reason: string;
+	refId: string | null;
+	balanceAfter: number;
+	createdAt: string;
+}
+
 export interface GstSlab {
 	id: string;
 	name: string;

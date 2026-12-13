@@ -3,7 +3,7 @@ use tauri::State;
 use crate::db::DbPool;
 use crate::domain::{
     HealthStatus, Invoice, NewInvoice, NewParty, NewProduct, NotificationSettings, Party, Product,
-    TaxSettings,
+    StockMovement, TaxSettings,
 };
 use crate::error::AppResult;
 use crate::services::{ai, billing, inventory, settings};
@@ -34,6 +34,14 @@ pub async fn create_product(
 #[tauri::command]
 pub async fn list_products(state: State<'_, AppState>) -> AppResult<Vec<Product>> {
     inventory::list_products(&state.db).await
+}
+
+#[tauri::command]
+pub async fn list_stock_movements(
+    state: State<'_, AppState>,
+    product_id: String,
+) -> AppResult<Vec<StockMovement>> {
+    inventory::list_stock_movements(&state.db, &product_id).await
 }
 
 #[tauri::command]

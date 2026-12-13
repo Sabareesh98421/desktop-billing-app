@@ -113,7 +113,18 @@
 		if (typeof window !== 'undefined' && 'Notification' in window) {
 			webPushPermission = Notification.permission;
 		}
+		const syncTabFromHash = () => {
+			const h = window.location.hash.replace('#', '');
+			if (h === 'tax' || h === 'alerts') {
+				activeTab = h;
+			} else {
+				activeTab = 'general';
+			}
+		};
+		syncTabFromHash();
+		window.addEventListener('hashchange', syncTabFromHash);
 		void load();
+		return () => window.removeEventListener('hashchange', syncTabFromHash);
 	});
 
 	async function load() {
@@ -377,6 +388,7 @@
 					aria-selected={activeTab === 'general'}
 					onclick={() => {
 						activeTab = 'general';
+						if (typeof window !== 'undefined') window.location.hash = 'general';
 						saveMessage = '';
 						saveError = '';
 					}}
@@ -394,6 +406,7 @@
 					aria-selected={activeTab === 'tax'}
 					onclick={() => {
 						activeTab = 'tax';
+						if (typeof window !== 'undefined') window.location.hash = 'tax';
 						saveMessage = '';
 						saveError = '';
 					}}
@@ -411,6 +424,7 @@
 					aria-selected={activeTab === 'alerts'}
 					onclick={() => {
 						activeTab = 'alerts';
+						if (typeof window !== 'undefined') window.location.hash = 'alerts';
 						saveMessage = '';
 						saveError = '';
 					}}

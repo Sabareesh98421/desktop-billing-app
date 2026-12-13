@@ -20,6 +20,9 @@
 	import { appConfig } from '$lib/config';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import type { Invoice, Product } from '$lib/domain';
+	import { listInvoices } from '$lib/features/billing';
+	import { formatMinorUnits, listProducts } from '$lib/features/inventory';
 	import { loadGeneralPreferences } from '$lib/features/settings';
 	import { navigationItems } from './navigation';
 
@@ -40,6 +43,10 @@
 	let globalSearch = $state('');
 	let searchOpen = $state(false);
 	let globalSearchInput = $state<HTMLInputElement | null>(null);
+	let searchProducts = $state<Product[]>([]);
+	let searchInvoices = $state<Invoice[]>([]);
+	let searchFetching = $state(false);
+	let currentHash = $state('');
 
 	let agentOpen = $state(false);
 	let aiEnabled = $state(false);
@@ -59,8 +66,36 @@
 	let searchMatches = $derived.by(() => {
 		const q = globalSearch.trim().toLowerCase();
 		if (!q) return quickLinks.slice(0, 6);
-		return quickLinks.filter((item) => item.label.toLowerCase().includes(q));
+		return quickLinks.filter((item) => item.label.toLowerCase().includes(q)).slice(0, 4);
 	});
+
+	let matchedProducts = $derived.by(() => {
+		const q = globalSearch.trim().toLowerCase();
+		if (!q) return [];
+		return searchProducts
+			.filter((p) => p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
+			.slice(0, 4);
+	});
+
+	let matchedInvoices = $derived.by(() => {
+		const q = globalSearch.trim().toLowerCase();
+		if (!q) return [];
+		return searchInvoices
+			.filter(
+				(inv) =>
+					inv.partyName.toLowerCase().includes(q) || inv.id.toLowerCase().includes(q)
+			)
+			.slice(0, 4);
+	});
+
+	async function ensureSearchIndex() {
+		if (searchFetching) return;
+		searchFetching = true;
+		const [pRes, iRes] = await Promise.all([listProducts(), listInvoices()]);
+		searchFetching = false;
+		if (pRes.ok) searchProducts = pRes.data;
+		if (iRes.ok) searchInvoices = iRes.data;
+	}
 
 	function handleGlobalKeydown(event: KeyboardEvent) {
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
@@ -174,11 +209,17 @@
 
 	onMount(() => {
 		syncAiPreference();
+		currentHash = window.location.hash;
+		const syncHash = () => {
+			currentHash = window.location.hash;
+		};
 		window.addEventListener('desktop-billing:prefs-changed', syncAiPreference);
 		window.addEventListener('storage', syncAiPreference);
+		window.addEventListener('hashchange', syncHash);
 		return () => {
 			window.removeEventListener('desktop-billing:prefs-changed', syncAiPreference);
 			window.removeEventListener('storage', syncAiPreference);
+			window.removeEventListener('hashchange', syncHash);
 		};
 	});
 </script>
@@ -232,46 +273,103 @@
 				data-global-search
 				type="search"
 				role="combobox"
-				aria-expanded={searchOpen && searchMatches.length > 0}
+				aria-expanded={searchOpen}
 				aria-controls="global-quick-jump"
 				aria-autocomplete="list"
 				value={globalSearch}
 				oninput={(e) => {
 					globalSearch = e.currentTarget.value;
 					searchOpen = true;
+					void ensureSearchIndex();
 				}}
-				onfocus={() => (searchOpen = true)}
-				placeholder="Jump to screen… (Ctrl+K)"
-				aria-label="Jump to screen"
+				onfocus={() => {
+					searchOpen = true;
+					void ensureSearchIndex();
+				}}
+				placeholder="Search products, invoices, or screens… (Ctrl+K)"
+				aria-label="Search products, invoices, or screens"
 				class="h-9 w-full rounded-sm border border-outline-variant bg-surface-container-low pr-gutter-md pl-9 text-body-sm text-on-surface placeholder:text-on-surface-variant transition-colors focus:border-primary focus:bg-surface focus:ring-1 focus:ring-primary focus:outline-none"
 			/>
 			{#if searchOpen}
 				<div
 					id="global-quick-jump"
 					role="listbox"
-					aria-label="Workspace screens"
-					class="absolute inset-x-0 top-10 z-50 rounded-card border border-outline-variant bg-surface p-gutter-xs shadow-sm"
+					aria-label="Search results"
+					class="absolute inset-x-0 top-10 z-50 divide-y divide-outline-variant rounded-card border border-outline-variant bg-surface shadow-sm"
 				>
-					{#if searchMatches.length === 0}
-						<p class="px-gutter-sm py-gutter-sm text-body-sm text-on-surface-variant">
-							No matching screen for "{globalSearch}".
-						</p>
-					{:else}
-						{#each searchMatches as match (match.href)}
-							<a
-								href={match.href}
-								role="option"
-								aria-selected={match.href === currentPath}
-								onclick={() => {
-									searchOpen = false;
-									globalSearch = '';
-								}}
-								class="block rounded-sm px-gutter-sm py-1.5 text-body-sm font-medium text-on-surface hover:bg-surface-container-low focus:bg-surface-container-low focus:outline-none"
-							>
-								{match.label}
-							</a>
-						{/each}
+					{#if matchedProducts.length > 0}
+						<div class="p-gutter-xs">
+							<p class="px-gutter-sm py-1 text-label-sm font-semibold text-on-surface-variant uppercase">
+								Products
+							</p>
+							{#each matchedProducts as p (p.id)}
+								<a
+									href="/"
+									role="option"
+									aria-selected={false}
+									onclick={() => {
+										searchOpen = false;
+										globalSearch = '';
+									}}
+									class="flex items-center justify-between gap-gutter-sm rounded-sm px-gutter-sm py-1.5 text-body-sm text-on-surface hover:bg-surface-container-low"
+								>
+									<span class="truncate"><span class="tabular-mono font-semibold">{p.sku}</span> — {p.name}</span>
+									<span class="tabular-mono shrink-0 text-mono-sm {p.stockOnHand > 0 ? 'text-success' : 'text-error'}">
+										{p.stockOnHand} in stock
+									</span>
+								</a>
+							{/each}
+						</div>
 					{/if}
+					{#if matchedInvoices.length > 0}
+						<div class="p-gutter-xs">
+							<p class="px-gutter-sm py-1 text-label-sm font-semibold text-on-surface-variant uppercase">
+								Invoices
+							</p>
+							{#each matchedInvoices as inv (inv.id)}
+								<a
+									href="/billing"
+									role="option"
+									aria-selected={false}
+									onclick={() => {
+										searchOpen = false;
+										globalSearch = '';
+									}}
+									class="flex items-center justify-between gap-gutter-sm rounded-sm px-gutter-sm py-1.5 text-body-sm text-on-surface hover:bg-surface-container-low"
+								>
+									<span class="truncate"><span class="tabular-mono">{inv.id.slice(0, 8).toUpperCase()}</span> — {inv.partyName}</span>
+									<span class="tabular-mono shrink-0 text-mono-sm text-on-surface-variant">
+										₹{formatMinorUnits(inv.grandTotalMinor)}
+									</span>
+								</a>
+							{/each}
+						</div>
+					{/if}
+					<div class="p-gutter-xs">
+						{#if searchMatches.length === 0 && matchedProducts.length === 0 && matchedInvoices.length === 0}
+							<p class="px-gutter-sm py-gutter-sm text-body-sm text-on-surface-variant">
+								No matches for "{globalSearch}".
+							</p>
+						{:else if searchMatches.length > 0}
+							<p class="px-gutter-sm py-1 text-label-sm font-semibold text-on-surface-variant uppercase">
+								Screens
+							</p>
+							{#each searchMatches as match (match.href)}
+								<a
+									href={match.href}
+									role="option"
+									aria-selected={match.href === currentPath}
+									onclick={() => {
+										searchOpen = false;
+										globalSearch = '';
+									}}
+									class="block rounded-sm px-gutter-sm py-1.5 text-body-sm font-medium text-on-surface hover:bg-surface-container-low focus:bg-surface-container-low focus:outline-none"
+								>
+									{match.label}
+								</a>
+							{/each}
+						{/if}
+					</div>
 				</div>
 			{/if}
 		</div>
@@ -352,7 +450,7 @@
 				<div>
 					<a
 						href={item.href}
-						aria-current={currentPath === item.href ? 'page' : undefined}
+						aria-current={currentPath === item.href && !item.children ? 'page' : undefined}
 						title={item.label}
 						class="flex items-center gap-gutter-sm rounded-sm border-l-4 px-gutter-sm py-2 transition-colors {isCurrent
 							? 'border-primary bg-primary-tint text-label-lg font-semibold text-on-primary-tint'
@@ -364,20 +462,40 @@
 						<Icon class="size-4 shrink-0" aria-hidden="true" />
 						<span class={collapsed ? 'lg:hidden' : ''}>{item.label}</span>
 					</a>
-					{#if item.children && !collapsed}
-						<div class="mt-1 ml-5 flex flex-col gap-0.5 border-l border-outline-variant pl-3">
-							{#each item.children as child (child.href)}
-								{@const childActive = child.href === currentPath}
-								<a
-									href={child.href}
-									aria-current={childActive ? 'page' : undefined}
-									class="rounded-sm px-2 py-1 text-body-sm transition-colors {childActive
-										? 'bg-primary-tint/60 font-semibold text-primary'
-										: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-									onclick={() => (mobileOpen = false)}
-								>
-									{child.label}
-								</a>
+					{#if item.children && isCurrent && !collapsed}
+						<div class="mt-0.5 flex flex-col">
+							{#each item.children as child, idx (child.href)}
+								{@const isHashLink = child.href.includes('#')}
+								{@const hashPart = isHashLink ? `#${child.href.split('#')[1]}` : ''}
+								{@const childActive = isHashLink
+									? currentPath === item.href && (currentHash === hashPart || (!currentHash && idx === 0))
+									: child.href === currentPath}
+								{@const isLast = idx === item.children.length - 1}
+								<div class="relative py-0.5 pl-9">
+									<span
+										aria-hidden="true"
+										class="absolute top-0 left-5 h-1/2 w-3.5 rounded-bl-md border-b border-l border-outline-variant"
+									></span>
+									{#if !isLast}
+										<span
+											aria-hidden="true"
+											class="absolute top-1/2 bottom-0 left-5 w-px bg-outline-variant"
+										></span>
+									{/if}
+									<a
+										href={child.href}
+										aria-current={childActive ? 'page' : undefined}
+										class="block rounded-sm px-2.5 py-1.5 text-body-sm transition-colors {childActive
+											? 'bg-primary-tint/60 font-semibold text-primary'
+											: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
+										onclick={() => {
+											if (isHashLink) currentHash = hashPart;
+											mobileOpen = false;
+										}}
+									>
+										{child.label}
+									</a>
+								</div>
 							{/each}
 						</div>
 					{/if}
