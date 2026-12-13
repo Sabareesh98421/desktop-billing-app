@@ -6,7 +6,45 @@ export type MinorUnits = number;
 export type PartyType = 'customer' | 'supplier' | 'both';
 export type StockDirection = 'in' | 'out';
 export type InvoiceStatus = 'draft' | 'posted' | 'reversed';
-export type UserRole = 'cashier' | 'accountant' | 'admin';
+export type UserRole = 'superadmin' | 'admin' | 'accountant' | 'cashier';
+
+export interface AuthUser {
+	id: string;
+	name: string;
+	mobile: string;
+	role: UserRole;
+	isActive: boolean;
+	createdAt: string;
+}
+
+export interface NewUser {
+	name: string;
+	mobile: string;
+	role: UserRole;
+}
+
+export interface AuthSession {
+	sessionId: string;
+	userId: string;
+	userName: string;
+	mobile: string;
+	role: UserRole;
+	safeMode: boolean;
+	expiresAt: string;
+}
+
+export interface AuthStatus {
+	session: AuthSession | null;
+	superadminConfigured: boolean;
+	safeModeOtpConfigured: boolean;
+}
+
+export interface IssuedOtp {
+	mobile: string;
+	userName: string;
+	otp: string;
+	expiresAt: string;
+}
 export type TaxPricingMode = 'exclusive' | 'inclusive';
 export type GstSplitMode = 'equal' | 'custom';
 

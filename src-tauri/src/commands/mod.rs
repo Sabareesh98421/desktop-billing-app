@@ -2,11 +2,11 @@ use tauri::State;
 
 use crate::db::DbPool;
 use crate::domain::{
-    HealthStatus, Invoice, NewInvoice, NewParty, NewProduct, NotificationSettings, Party, Product,
-    StockMovement, TaxSettings,
+    AuthSession, AuthStatus, AuthUser, HealthStatus, Invoice, IssuedOtp, NewInvoice, NewParty,
+    NewProduct, NewUser, NotificationSettings, Party, Product, StockMovement, TaxSettings,
 };
 use crate::error::AppResult;
-use crate::services::{ai, billing, inventory, settings};
+use crate::services::{ai, auth, billing, inventory, settings};
 
 pub struct AppState {
     pub db: DbPool,
@@ -28,6 +28,7 @@ pub async fn create_product(
     state: State<'_, AppState>,
     input: NewProduct,
 ) -> AppResult<Product> {
+    auth::ensure_authenticated(&state.db).await?;
     inventory::create_product(&state.db, input).await
 }
 
@@ -51,6 +52,7 @@ pub async fn adjust_stock(
     quantity_delta: i64,
     reason: String,
 ) -> AppResult<Product> {
+    auth::ensure_authenticated(&state.db).await?;
     inventory::adjust_stock(&state.db, &product_id, quantity_delta, &reason).await
 }
 
@@ -64,6 +66,7 @@ pub async fn save_tax_settings(
     state: State<'_, AppState>,
     input: TaxSettings,
 ) -> AppResult<TaxSettings> {
+    auth::ensure_not_safe_mode(&state.db, "Updating tax settings").await?;
     settings::save_tax_settings(&state.db, input).await
 }
 
@@ -79,11 +82,13 @@ pub async fn save_notification_settings(
     state: State<'_, AppState>,
     input: NotificationSettings,
 ) -> AppResult<NotificationSettings> {
+    auth::ensure_not_safe_mode(&state.db, "Updating alert settings").await?;
     settings::save_notification_settings(&state.db, input).await
 }
 
 #[tauri::command]
 pub async fn create_party(state: State<'_, AppState>, input: NewParty) -> AppResult<Party> {
+    auth::ensure_authenticated(&state.db).await?;
     billing::create_party(&state.db, input).await
 }
 
@@ -94,6 +99,7 @@ pub async fn list_parties(state: State<'_, AppState>) -> AppResult<Vec<Party>> {
 
 #[tauri::command]
 pub async fn create_invoice(state: State<'_, AppState>, input: NewInvoice) -> AppResult<Invoice> {
+    auth::ensure_authenticated(&state.db).await?;
     billing::create_invoice(&state.db, input).await
 }
 
@@ -118,8 +124,46 @@ pub async fn check_local_ai_environment() -> AppResult<ai::LocalAiEnvironment> {
 }
 
 #[tauri::command]
-pub async fn pull_ollama_model(model: String) -> AppResult<String> {
+pub async fn pull_ollama_model(state: State<'_, AppState>, model: String) -> AppResult<String> {
+    auth::ensure_not_safe_mode(&state.db, "Downloading local AI models").await?;
     tauri::async_runtime::spawn_blocking(move || ai::pull_ollama_model(&model))
         .await
         .map_err(|_| crate::error::AppError::Config("model download task failed".to_string()))?
+}
+
+#[tauri::command]
+pub async fn auth_status(state: State<'_, AppState>) -> AppResult<AuthStatus> {
+    auth::get_auth_status(&state.db).await
+}
+
+#[tauri::command]
+pub async fn login_with_otp(
+    state: State<'_, AppState>,
+    mobile: String,
+    otp: String,
+) -> AppResult<AuthSession> {
+    auth::login_with_otp(&state.db, &mobile, &otp).await
+}
+
+#[tauri::command]
+pub async fn logout(state: State<'_, AppState>) -> AppResult<()> {
+    auth::logout(&state.db).await
+}
+
+#[tauri::command]
+pub async fn list_users(state: State<'_, AppState>) -> AppResult<Vec<AuthUser>> {
+    auth::list_users(&state.db).await
+}
+
+#[tauri::command]
+pub async fn create_user(state: State<'_, AppState>, input: NewUser) -> AppResult<AuthUser> {
+    auth::create_user(&state.db, input).await
+}
+
+#[tauri::command]
+pub async fn issue_otp_for_user(
+    state: State<'_, AppState>,
+    mobile: String,
+) -> AppResult<IssuedOtp> {
+    auth::issue_otp_for_user(&state.db, &mobile).await
 }

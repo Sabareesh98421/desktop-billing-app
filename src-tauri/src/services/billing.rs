@@ -68,6 +68,7 @@ pub async fn list_invoices(db: &DbPool) -> AppResult<Vec<Invoice>> {
 }
 
 pub async fn reverse_invoice(db: &DbPool, invoice_id: &str) -> AppResult<Invoice> {
+    crate::services::auth::ensure_not_safe_mode(db, "Invoice reversal").await?;
     let id = invoice_id.trim();
     if id.is_empty() {
         return Err(AppError::Validation("Invoice ID is required".to_string()));

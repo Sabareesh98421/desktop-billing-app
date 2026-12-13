@@ -31,3 +31,5 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 dotenvy = "0.15"
+sha2 = "0.10"
+rand = "0.8"

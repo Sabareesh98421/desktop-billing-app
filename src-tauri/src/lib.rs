@@ -17,6 +17,7 @@ pub fn run() {
     let cfg = AppConfig::load_default().expect("failed to load config/app.config.json");
     let pool = tauri::async_runtime::block_on(DbPool::connect(&cfg.database))
         .expect("failed to initialize database pool");
+    let _ = tauri::async_runtime::block_on(services::auth::seed_from_env(&pool));
 
     tauri::Builder::default()
         .manage(AppState { db: pool })
@@ -36,7 +37,13 @@ pub fn run() {
             commands::list_invoices,
             commands::reverse_invoice,
             commands::check_local_ai_environment,
-            commands::pull_ollama_model
+            commands::pull_ollama_model,
+            commands::auth_status,
+            commands::login_with_otp,
+            commands::logout,
+            commands::list_users,
+            commands::create_user,
+            commands::issue_otp_for_user
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

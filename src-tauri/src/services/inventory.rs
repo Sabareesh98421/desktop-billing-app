@@ -60,6 +60,9 @@ pub async fn adjust_stock(
             "Stock adjustment cannot be zero".to_string(),
         ));
     }
+    if quantity_delta < 0 {
+        crate::services::auth::ensure_not_safe_mode(db, "Removing stock").await?;
+    }
 
     let reason = reason.trim();
     if reason.is_empty() {
