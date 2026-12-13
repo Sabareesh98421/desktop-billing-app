@@ -1,0 +1,29 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+env.yaml
+env.yml
+
+# Frontend / Node
+node_modules/
+.svelte-kit/
+build/
+dist/
+coverage/
+
+# Rust / Tauri
+target/
+src-tauri/target/
+src-tauri/gen/
+
+# Local SQLite database files
+**/data/*.db
+**/data/*.db-shm
+**/data/*.db-wal
+*.sqlite
+*.sqlite3
+
+# OS / Editor
+.DS_Store
+Thumbs.db

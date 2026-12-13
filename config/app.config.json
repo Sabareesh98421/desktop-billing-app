@@ -1,0 +1,25 @@
+{
+  "app": {
+    "name": "Desktop Billing",
+    "mode": "offline-first"
+  },
+  "database": {
+    "driver": "sqlite",
+    "sqlitePath": "data/billing.db",
+    "postgresUrlEnv": "DATABASE_URL",
+    "maxConnections": 5,
+    "readOnlyQueryTimeoutMs": 3000,
+    "readOnlyMaxRows": 200
+  },
+  "transport": {
+    "driver": "tauri",
+    "httpBaseUrl": "http://127.0.0.1:8787"
+  },
+  "auth": {
+    "driver": "local-jwt"
+  },
+  "storage": {
+    "driver": "local-fs",
+    "maxImportFileBytes": 10485760
+  }
+}

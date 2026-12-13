@@ -1,0 +1,494 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "bharatrouter/glm-4.6",
+  "permission": {
+    "read": {
+      "*": "allow",
+      "*.env": "deny",
+      "*.env.*": "deny",
+      "*env.yaml": "deny",
+      "*env.yml": "deny",
+      "*.env.example": "allow",
+      "*.env.sample": "allow"
+    },
+    "grep": {
+      "*": "allow",
+      "*.env": "deny",
+      "*.env.*": "deny",
+      "*env.yaml": "deny",
+      "*env.yml": "deny",
+      "*.env.example": "allow"
+    },
+    "bash": {
+      "*": "allow",
+      "*cat *.env*": "deny",
+      "*head *.env*": "deny",
+      "*tail *.env*": "deny",
+      "*less *.env*": "deny",
+      "*more *.env*": "deny",
+      "*grep*.env*": "deny",
+      "*rg *.env*": "deny",
+      "*sed *.env*": "deny",
+      "*awk *.env*": "deny",
+      "*env.yaml*": "deny",
+      "*env.yml*": "deny",
+      "*printenv*": "deny",
+      "env": "deny",
+      "env *": "deny",
+      "*export -p*": "deny",
+      "*/proc/*/environ*": "deny",
+      "*/proc/*/mem*": "deny",
+      "*BHARATROUTER_API_KEY*": "deny",
+      "./scripts/env_guard.sh list-keys*": "allow"
+    }
+  },
+  "provider": {
+    "bharatrouter": {
+      "name": "BharatRouter",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "https://api.bharatrouter.com/v1"
+      },
+      "models": {
+        "glm-5.3-flash": {
+          "name": "glm-5.3-flash"
+        },
+        "kimi-k3": {
+          "name": "kimi-k3"
+        },
+        "kimi-k3.1-pro": {
+          "name": "kimi-k3.1-pro"
+        },
+        "gpt-oss-20b": {
+          "name": "gpt-oss-20b"
+        },
+        "gpt-oss-120b": {
+          "name": "gpt-oss-120b"
+        },
+        "gemma-4-e4b-it": {
+          "name": "gemma-4-e4b-it"
+        },
+        "gemma-4-31b-it": {
+          "name": "gemma-4-31b-it"
+        },
+        "gemma-4-26b-a4b-it": {
+          "name": "gemma-4-26b-a4b-it"
+        },
+        "qwen3.5-9b": {
+          "name": "qwen3.5-9b"
+        },
+        "qwen3.5-397b-a17b": {
+          "name": "qwen3.5-397b-a17b"
+        },
+        "qwen3.8-max": {
+          "name": "qwen3.8-max"
+        },
+        "qwen3.6-35b-a3b": {
+          "name": "qwen3.6-35b-a3b"
+        },
+        "qwen2.5-coder-7b": {
+          "name": "qwen2.5-coder-7b"
+        },
+        "qwen2.5-7b-instruct": {
+          "name": "qwen2.5-7b-instruct"
+        },
+        "qwen3-8b": {
+          "name": "qwen3-8b"
+        },
+        "qwen2.5-vl-7b-instruct": {
+          "name": "qwen2.5-vl-7b-instruct"
+        },
+        "bge-m3": {
+          "name": "bge-m3"
+        },
+        "parakeet": {
+          "name": "parakeet"
+        },
+        "kokoro": {
+          "name": "kokoro"
+        },
+        "vachak-2": {
+          "name": "vachak-2"
+        },
+        "whisper-1": {
+          "name": "whisper-1"
+        },
+        "whisper-large-v3": {
+          "name": "whisper-large-v3"
+        },
+        "whisper-large-v3-turbo": {
+          "name": "whisper-large-v3-turbo"
+        },
+        "orpheus-v1-english": {
+          "name": "orpheus-v1-english"
+        },
+        "gpt-4o-transcribe": {
+          "name": "gpt-4o-transcribe"
+        },
+        "gpt-4o-mini-transcribe": {
+          "name": "gpt-4o-mini-transcribe"
+        },
+        "tts-1": {
+          "name": "tts-1"
+        },
+        "tts-1-hd": {
+          "name": "tts-1-hd"
+        },
+        "gpt-4o-mini-tts": {
+          "name": "gpt-4o-mini-tts"
+        },
+        "saarika": {
+          "name": "saarika"
+        },
+        "bulbul": {
+          "name": "bulbul"
+        },
+        "eleven-tts": {
+          "name": "eleven-tts"
+        },
+        "eleven-stt": {
+          "name": "eleven-stt"
+        },
+        "tts": {
+          "name": "tts"
+        },
+        "asr": {
+          "name": "asr"
+        },
+        "llama-3.1-8b-instruct": {
+          "name": "llama-3.1-8b-instruct"
+        },
+        "llama-3.3-70b": {
+          "name": "llama-3.3-70b"
+        },
+        "llama-4-scout": {
+          "name": "llama-4-scout"
+        },
+        "qwen3-32b": {
+          "name": "qwen3-32b"
+        },
+        "kimi-k2": {
+          "name": "kimi-k2"
+        },
+        "glm-4.6": {
+          "name": "glm-4.6"
+        },
+        "glm-4.7": {
+          "name": "glm-4.7"
+        },
+        "glm-4.5-air": {
+          "name": "glm-4.5-air"
+        },
+        "glm-4.5": {
+          "name": "glm-4.5"
+        },
+        "glm-4.7-flash": {
+          "name": "glm-4.7-flash"
+        },
+        "glm-5": {
+          "name": "glm-5"
+        },
+        "glm-5.3": {
+          "name": "glm-5.3"
+        },
+        "glm-5.2": {
+          "name": "glm-5.2"
+        },
+        "glm-5.1": {
+          "name": "glm-5.1"
+        },
+        "glm-5-turbo": {
+          "name": "glm-5-turbo"
+        },
+        "glm-4.5-x": {
+          "name": "glm-4.5-x"
+        },
+        "glm-4.5-airx": {
+          "name": "glm-4.5-airx"
+        },
+        "glm-4.7-flashx": {
+          "name": "glm-4.7-flashx"
+        },
+        "glm-4.5-flash": {
+          "name": "glm-4.5-flash"
+        },
+        "glm-4-32b-0414-128k": {
+          "name": "glm-4-32b-0414-128k"
+        },
+        "nemotron-super": {
+          "name": "nemotron-super"
+        },
+        "nemotron-3.5-lightning-30b-a3b": {
+          "name": "nemotron-3.5-lightning-30b-a3b"
+        },
+        "nemotron-ultra": {
+          "name": "nemotron-ultra"
+        },
+        "kimi-k2.7-code": {
+          "name": "kimi-k2.7-code"
+        },
+        "kimi-k2.7-code-highspeed": {
+          "name": "kimi-k2.7-code-highspeed"
+        },
+        "kimi-k2.6": {
+          "name": "kimi-k2.6"
+        },
+        "kimi-k2.5": {
+          "name": "kimi-k2.5"
+        },
+        "deepseek-v4-pro": {
+          "name": "deepseek-v4-pro"
+        },
+        "glm-4.6v": {
+          "name": "glm-4.6v"
+        },
+        "glm-4.6v-flashx": {
+          "name": "glm-4.6v-flashx"
+        },
+        "glm-5v-turbo": {
+          "name": "glm-5v-turbo"
+        },
+        "gemini-2.5-pro": {
+          "name": "gemini-2.5-pro"
+        },
+        "gemini-2.5-flash": {
+          "name": "gemini-2.5-flash"
+        },
+        "gemini-2.5-flash-lite": {
+          "name": "gemini-2.5-flash-lite"
+        },
+        "gemini-3.5-flash": {
+          "name": "gemini-3.5-flash"
+        },
+        "gemini-3.7-flash": {
+          "name": "gemini-3.7-flash"
+        },
+        "gemini-3.6-flash": {
+          "name": "gemini-3.6-flash"
+        },
+        "gemini-3.5-flash-lite": {
+          "name": "gemini-3.5-flash-lite"
+        },
+        "gemini-3.1-flash-lite": {
+          "name": "gemini-3.1-flash-lite"
+        },
+        "gemini-embedding-2": {
+          "name": "gemini-embedding-2"
+        },
+        "mistral-large": {
+          "name": "mistral-large"
+        },
+        "codestral": {
+          "name": "codestral"
+        },
+        "mistral-small": {
+          "name": "mistral-small"
+        },
+        "devstral-small": {
+          "name": "devstral-small"
+        },
+        "mistral-medium-3.5": {
+          "name": "mistral-medium-3.5"
+        },
+        "pixtral-large": {
+          "name": "pixtral-large"
+        },
+        "command-a": {
+          "name": "command-a"
+        },
+        "command-r": {
+          "name": "command-r"
+        },
+        "command-r7b": {
+          "name": "command-r7b"
+        },
+        "embed-v4.0": {
+          "name": "embed-v4.0"
+        },
+        "grok-4.3": {
+          "name": "grok-4.3"
+        },
+        "grok-code-fast-1": {
+          "name": "grok-code-fast-1"
+        },
+        "grok-4.6": {
+          "name": "grok-4.6"
+        },
+        "grok-4.5": {
+          "name": "grok-4.5"
+        },
+        "grok-4.20": {
+          "name": "grok-4.20"
+        },
+        "grok-build-0.1": {
+          "name": "grok-build-0.1"
+        },
+        "deepseek-v4-flash": {
+          "name": "deepseek-v4-flash"
+        },
+        "sonar": {
+          "name": "sonar"
+        },
+        "sonar-pro": {
+          "name": "sonar-pro"
+        },
+        "sonar-reasoning-pro": {
+          "name": "sonar-reasoning-pro"
+        },
+        "sonar-deep-research": {
+          "name": "sonar-deep-research"
+        },
+        "claude-fable-5": {
+          "name": "claude-fable-5"
+        },
+        "claude-opus-4.8": {
+          "name": "claude-opus-4.8"
+        },
+        "claude-opus-5": {
+          "name": "claude-opus-5"
+        },
+        "claude-sonnet-5": {
+          "name": "claude-sonnet-5"
+        },
+        "claude-haiku-4.5": {
+          "name": "claude-haiku-4.5"
+        },
+        "deepseek-v3": {
+          "name": "deepseek-v3"
+        },
+        "gpt-4o-mini": {
+          "name": "gpt-4o-mini"
+        },
+        "gpt-6-astra": {
+          "name": "gpt-6-astra"
+        },
+        "gpt-5.6-sol": {
+          "name": "gpt-5.6-sol"
+        },
+        "gpt-5.6-terra": {
+          "name": "gpt-5.6-terra"
+        },
+        "gpt-5.6": {
+          "name": "gpt-5.6"
+        },
+        "gpt-5.6-luna": {
+          "name": "gpt-5.6-luna"
+        },
+        "gpt-5": {
+          "name": "gpt-5"
+        },
+        "gpt-5-mini": {
+          "name": "gpt-5-mini"
+        },
+        "gpt-4o-search-preview": {
+          "name": "gpt-4o-search-preview"
+        },
+        "gpt-4o-mini-search-preview": {
+          "name": "gpt-4o-mini-search-preview"
+        },
+        "text-embedding-3-small": {
+          "name": "text-embedding-3-small"
+        },
+        "text-embedding-3-large": {
+          "name": "text-embedding-3-large"
+        },
+        "sdxl": {
+          "name": "sdxl"
+        },
+        "flux-1-schnell": {
+          "name": "flux-1-schnell"
+        },
+        "flux-1-dev": {
+          "name": "flux-1-dev"
+        },
+        "cogview-4": {
+          "name": "cogview-4"
+        },
+        "gpt-image-1": {
+          "name": "gpt-image-1"
+        },
+        "gpt-image-1-mini": {
+          "name": "gpt-image-1-mini"
+        },
+        "dall-e-3": {
+          "name": "dall-e-3"
+        },
+        "grok-2-image": {
+          "name": "grok-2-image"
+        },
+        "grok-imagine-image-2.0": {
+          "name": "grok-imagine-image-2.0"
+        },
+        "step-1x": {
+          "name": "step-1x"
+        },
+        "seedream": {
+          "name": "seedream"
+        },
+        "minimax-image": {
+          "name": "minimax-image"
+        },
+        "gemini-image": {
+          "name": "gemini-image"
+        },
+        "flux-1-pro": {
+          "name": "flux-1-pro"
+        },
+        "qwen-image": {
+          "name": "qwen-image"
+        },
+        "sd-3.5-large": {
+          "name": "sd-3.5-large"
+        },
+        "bharatrouter/open-sangam": {
+          "name": "bharatrouter/open-sangam"
+        },
+        "bharatrouter/sangam": {
+          "name": "bharatrouter/sangam"
+        },
+        "bharatrouter/image-sangam": {
+          "name": "bharatrouter/image-sangam"
+        },
+        "bharatrouter/glm-sangam": {
+          "name": "bharatrouter/glm-sangam"
+        },
+        "bharatrouter/auto": {
+          "name": "bharatrouter/auto"
+        },
+        "bharatrouter/sangam-invoice": {
+          "name": "bharatrouter/sangam-invoice"
+        },
+        "auto:cheapest": {
+          "name": "auto:cheapest"
+        },
+        "auto:fastest": {
+          "name": "auto:fastest"
+        },
+        "auto:agent": {
+          "name": "BharatRouter auto:agent"
+        },
+        "auto:code": {
+          "name": "BharatRouter auto:code"
+        },
+        "auto:reasoning": {
+          "name": "BharatRouter auto:reasoning"
+        },
+        "auto:vision": {
+          "name": "BharatRouter auto:vision"
+        },
+        "auto:long-context": {
+          "name": "auto:long-context"
+        },
+        "auto:sovereign": {
+          "name": "BharatRouter auto:sovereign"
+        },
+        "auto:balanced": {
+          "name": "auto:balanced"
+        },
+        "auto:best": {
+          "name": "auto:best"
+        }
+      }
+    }
+  }
+}

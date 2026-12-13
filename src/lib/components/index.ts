@@ -1,0 +1,12 @@
+export * as Badge from './ui/badge';
+export * as Button from './ui/button';
+export * as Card from './ui/card';
+export * as Dialog from './ui/dialog';
+export * as Input from './ui/input';
+export * as Label from './ui/label';
+export * as Popover from './ui/popover';
+export * as Select from './ui/select';
+export * as Separator from './ui/separator';
+export * as Skeleton from './ui/skeleton';
+export * as Table from './ui/table';
+export * as Tabs from './ui/tabs';
