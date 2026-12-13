@@ -17,13 +17,19 @@
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import GripHorizontal from '@lucide/svelte/icons/grip-horizontal';
+	import LogOut from '@lucide/svelte/icons/log-out';
+	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
+	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import { appConfig } from '$lib/config';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
-	import type { Invoice, Product } from '$lib/domain';
+	import { Label } from '$lib/components/ui/label';
+	import type { AuthStatus, Invoice, Product } from '$lib/domain';
+	import { getAuthStatus, loginWithOtp, logout } from '$lib/features/auth';
 	import { listInvoices } from '$lib/features/billing';
 	import { formatMinorUnits, listProducts } from '$lib/features/inventory';
-	import { loadGeneralPreferences } from '$lib/features/settings';
+	import { loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
+	import { navLabel, t } from '$lib/i18n';
 	import { navigationItems } from './navigation';
 
 	let {
@@ -48,8 +54,15 @@
 	let searchFetching = $state(false);
 	let currentHash = $state('');
 
+	let authStatus = $state<AuthStatus | null>(null);
+	let loginMobile = $state('');
+	let loginOtp = $state('');
+	let loginPending = $state(false);
+	let loginError = $state('');
+
 	let agentOpen = $state(false);
 	let aiEnabled = $state(false);
+	let lang = $state<AppLanguage>('en');
 	let agentQuery = $state('');
 	let agentReply = $state('');
 	let agentPos = $state<{ x: number; y: number } | null>(null);
@@ -200,15 +213,49 @@
 	);
 
 	function syncAiPreference() {
-		aiEnabled = loadGeneralPreferences().aiEnabled;
+		const prefs = loadGeneralPreferences();
+		aiEnabled = prefs.aiEnabled;
+		lang = prefs.language;
 		if (!aiEnabled) {
 			agentOpen = false;
 			agentPos = null;
 		}
 	}
 
+	async function refreshAuthStatus() {
+		const res = await getAuthStatus();
+		if (res.ok) authStatus = res.data;
+	}
+
+	async function handleOtpLogin(event: SubmitEvent) {
+		event.preventDefault();
+		if (loginPending) return;
+		loginError = '';
+		if (!loginMobile.trim() || !loginOtp.trim()) {
+			loginError = 'Enter both mobile number and OTP.';
+			return;
+		}
+		loginPending = true;
+		const res = await loginWithOtp(loginMobile, loginOtp);
+		loginPending = false;
+		if (!res.ok) {
+			loginError = res.error.message;
+			return;
+		}
+		loginOtp = '';
+		await refreshAuthStatus();
+		window.dispatchEvent(new Event('desktop-billing:auth-changed'));
+	}
+
+	async function handleLogout() {
+		await logout();
+		await refreshAuthStatus();
+		window.dispatchEvent(new Event('desktop-billing:auth-changed'));
+	}
+
 	onMount(() => {
 		syncAiPreference();
+		void refreshAuthStatus();
 		currentHash = window.location.hash;
 		const syncHash = () => {
 			currentHash = window.location.hash;
@@ -286,8 +333,8 @@
 					searchOpen = true;
 					void ensureSearchIndex();
 				}}
-				placeholder="Search products, invoices, or screens… (Ctrl+K)"
-				aria-label="Search products, invoices, or screens"
+				placeholder={t(lang, 'topbar.searchPlaceholder')}
+				aria-label={t(lang, 'topbar.searchPlaceholder')}
 				class="h-9 w-full rounded-sm border border-outline-variant bg-surface-container-low pr-gutter-md pl-9 text-body-sm text-on-surface placeholder:text-on-surface-variant transition-colors focus:border-primary focus:bg-surface focus:ring-1 focus:ring-primary focus:outline-none"
 			/>
 			{#if searchOpen}
@@ -382,7 +429,7 @@
 					class="inline-flex h-9 items-center gap-gutter-xs rounded-sm bg-primary px-gutter-md text-label-lg font-semibold text-on-primary transition-colors hover:bg-primary-container"
 				>
 					<ReceiptText class="size-4" aria-hidden="true" />
-					<span>Counter</span>
+					<span>{t(lang, 'topbar.counter')}</span>
 					<kbd
 						class="tabular-mono ml-1 hidden rounded-sm bg-primary-container px-1.5 py-0.5 text-mono-sm text-on-primary-container sm:inline"
 						>Ctrl+B</kbd
@@ -390,26 +437,67 @@
 				</a>
 			{/if}
 
-			<div
-				class="flex items-center gap-1.5 rounded-sm border border-outline-variant bg-surface-container-low px-gutter-sm py-1"
-				title="Offline-first local SQLite workspace"
-			>
-				<span class="size-2 rounded-full bg-success" aria-hidden="true"></span>
-				<span class="text-label-sm font-semibold text-on-surface-variant">Synced</span>
-			</div>
-
-			<a
-				href="/settings"
-				class="hidden items-center gap-gutter-xs rounded-sm px-gutter-sm py-1 text-on-surface transition-colors hover:bg-surface-container-low sm:flex"
-				title="Workspace settings"
-			>
-				<span
-					class="flex size-7 items-center justify-center rounded-full bg-primary-tint text-label-sm font-semibold text-on-primary-tint"
+			{#if authStatus?.session?.safeMode}
+				<div
+					class="flex items-center gap-1.5 rounded-sm border border-warning bg-warning-container px-gutter-sm py-1 text-label-sm font-semibold text-on-warning-container"
+					title="Signed in with Default Safe-Mode OTP: data entry only, deletions & reversals are blocked"
 				>
-					{appInitials}
-				</span>
-				<span class="text-body-sm font-medium text-on-surface">Store</span>
-			</a>
+					<ShieldAlert class="size-3.5" aria-hidden="true" />
+					<span class="hidden sm:inline">{t(lang, 'topbar.safeMode')}</span>
+					<span class="sm:hidden">Safe Mode</span>
+				</div>
+			{:else}
+				<div
+					class="flex items-center gap-1.5 rounded-sm border border-outline-variant bg-surface-container-low px-gutter-sm py-1"
+					title="Offline-first local SQLite workspace"
+				>
+					<span class="size-2 rounded-full bg-success" aria-hidden="true"></span>
+					<span class="text-label-sm font-semibold text-on-surface-variant">{t(lang, 'topbar.synced')}</span>
+				</div>
+			{/if}
+
+			{#if authStatus?.session}
+				<div class="hidden items-center gap-gutter-xs sm:flex">
+					<a
+						href="/settings#general"
+						class="flex items-center gap-gutter-xs rounded-sm px-gutter-sm py-1 text-on-surface transition-colors hover:bg-surface-container-low"
+						title={`${authStatus.session.userName} (${authStatus.session.role})`}
+					>
+						<span
+							class="flex size-7 items-center justify-center rounded-full bg-primary-tint text-label-sm font-semibold text-on-primary-tint"
+						>
+							{authStatus.session.userName.slice(0, 2).toUpperCase()}
+						</span>
+						<span class="max-w-28 truncate text-body-sm font-medium text-on-surface">
+							{authStatus.session.userName}
+						</span>
+					</a>
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						class="rounded-sm"
+						aria-label="Sign out"
+						title="Sign out"
+						onclick={handleLogout}
+					>
+						<LogOut class="size-4" />
+					</Button>
+				</div>
+			{:else}
+				<a
+					href="/settings"
+					class="hidden items-center gap-gutter-xs rounded-sm px-gutter-sm py-1 text-on-surface transition-colors hover:bg-surface-container-low sm:flex"
+					title="Workspace settings"
+				>
+					<span
+						class="flex size-7 items-center justify-center rounded-full bg-primary-tint text-label-sm font-semibold text-on-primary-tint"
+					>
+						{appInitials}
+					</span>
+					<span class="text-body-sm font-medium text-on-surface">Store</span>
+				</a>
+			{/if}
 		</div>
 	</header>
 
@@ -460,7 +548,7 @@
 						onclick={() => (mobileOpen = false)}
 					>
 						<Icon class="size-4 shrink-0" aria-hidden="true" />
-						<span class={collapsed ? 'lg:hidden' : ''}>{item.label}</span>
+						<span class={collapsed ? 'lg:hidden' : ''}>{navLabel(lang, item.id, item.label)}</span>
 					</a>
 					{#if item.children && isCurrent && !collapsed}
 						<div class="mt-0.5 flex flex-col">
@@ -493,7 +581,7 @@
 											mobileOpen = false;
 										}}
 									>
-										{child.label}
+										{navLabel(lang, child.label, child.label)}
 									</a>
 								</div>
 							{/each}
@@ -516,10 +604,21 @@
 					<PanelLeftOpen class="size-4 shrink-0" aria-hidden="true" />
 				{:else}
 					<PanelLeftClose class="size-4 shrink-0" aria-hidden="true" />
-					<span>Collapse rail</span>
+					<span>{t(lang, 'nav.collapseRail')}</span>
 				{/if}
 			</button>
-			<span class="px-gutter-sm text-label-sm lg:hidden">Offline workspace · SQLite</span>
+			<div class="flex items-center justify-between px-gutter-sm lg:hidden">
+				<span class="text-label-sm">Offline workspace · SQLite</span>
+				{#if authStatus?.session}
+					<button
+						type="button"
+						onclick={handleLogout}
+						class="inline-flex cursor-pointer items-center gap-1 rounded-sm px-2 py-1 text-label-sm font-semibold text-error hover:bg-error-container"
+					>
+						<LogOut class="size-3.5" aria-hidden="true" /> Sign out
+					</button>
+				{/if}
+			</div>
 		</div>
 	</aside>
 
@@ -623,5 +722,70 @@
 				</form>
 			</aside>
 		{/if}
+	{/if}
+
+	<!-- Mobile + OTP Auth Gate (active whenever Superadmin is seeded in SQLite and no session is active) -->
+	{#if authStatus?.superadminConfigured && !authStatus.session}
+		<div
+			class="fixed inset-0 z-50 flex items-center justify-center bg-background/95 p-page-margin backdrop-blur-xs"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="auth-gate-title"
+		>
+			<div class="w-full max-w-md space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg shadow-sm">
+				<div class="flex items-center gap-gutter-sm">
+					<div class="flex size-9 items-center justify-center rounded-sm bg-primary text-on-primary">
+						<ShieldCheck class="size-5" aria-hidden="true" />
+					</div>
+					<div>
+						<h2 id="auth-gate-title" class="font-heading text-headline-md font-semibold text-on-surface">
+							Sign in to {appConfig.app.name}
+						</h2>
+						<p class="text-body-sm text-on-surface-variant">
+							Mobile number + Admin OTP (or Default Safe-Mode OTP for data entry only)
+						</p>
+					</div>
+				</div>
+
+				{#if loginError}
+					<div class="rounded-sm border border-error bg-error-container p-gutter-sm text-body-sm text-on-error-container" role="alert">
+						{loginError}
+					</div>
+				{/if}
+
+				<form class="space-y-gutter-md" onsubmit={handleOtpLogin}>
+					<div class="space-y-gutter-xs">
+						<Label for="auth-mobile">Mobile Number</Label>
+						<Input
+							id="auth-mobile"
+							type="tel"
+							inputmode="tel"
+							autocomplete="tel"
+							placeholder="Enter registered mobile number"
+							class="tabular-mono rounded-sm"
+							bind:value={loginMobile}
+						/>
+					</div>
+					<div class="space-y-gutter-xs">
+						<Label for="auth-otp">OTP</Label>
+						<Input
+							id="auth-otp"
+							type="password"
+							inputmode="numeric"
+							autocomplete="one-time-code"
+							placeholder="Admin OTP or Default Safe-Mode OTP"
+							class="tabular-mono rounded-sm"
+							bind:value={loginOtp}
+						/>
+						<p class="text-label-sm text-on-surface-variant">
+							Safe-Mode OTP allows billing & stock entry while blocking deletions and reversals.
+						</p>
+					</div>
+					<Button type="submit" class="min-h-10 w-full rounded-sm" disabled={loginPending}>
+						{loginPending ? 'Verifying…' : 'Sign In'}
+					</Button>
+				</form>
+			</div>
+		</div>
 	{/if}
 </div>

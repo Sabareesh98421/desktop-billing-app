@@ -9,6 +9,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Save from '@lucide/svelte/icons/save';
 	import Send from '@lucide/svelte/icons/send';
+	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -17,9 +18,11 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import type { NotificationSettings, TaxSettings } from '$lib/domain';
+	import type { AuthStatus, AuthUser, IssuedOtp, NotificationSettings, TaxSettings, UserRole } from '$lib/domain';
 	import { tryAsync } from '$lib/errors';
+	import { createUser, getAuthStatus, issueOtpForUser, listUsers } from '$lib/features/auth';
 	import { formatMinorUnits, formatTaxRate } from '$lib/features/inventory';
+	import { t } from '$lib/i18n';
 	import {
 		ALLOWED_LOCAL_AI_MODELS,
 		INDIAN_STATES,
@@ -65,6 +68,15 @@
 	let aiPulling = $state(false);
 	let aiStatusMessage = $state('');
 	let aiStatusError = $state('');
+
+	let authStatus = $state<AuthStatus | null>(null);
+	let authUsers = $state<AuthUser[]>([]);
+	let newUserName = $state('');
+	let newUserMobile = $state('');
+	let newUserRole = $state<UserRole>('cashier');
+	let userActionPending = $state(false);
+	let userError = $state('');
+	let issuedOtp = $state<IssuedOtp | null>(null);
 
 	// Simple add-rate form
 	let newSlabName = $state('');
@@ -122,16 +134,44 @@
 			}
 		};
 		syncTabFromHash();
+		const onAuthChanged = () => {
+			authUsers = [];
+			issuedOtp = null;
+			userError = '';
+			void load();
+		};
 		window.addEventListener('hashchange', syncTabFromHash);
+		window.addEventListener('desktop-billing:auth-changed', onAuthChanged);
 		void load();
-		return () => window.removeEventListener('hashchange', syncTabFromHash);
+		return () => {
+			window.removeEventListener('hashchange', syncTabFromHash);
+			window.removeEventListener('desktop-billing:auth-changed', onAuthChanged);
+		};
 	});
 
 	async function load() {
 		loading = true;
 		offlineNotice = false;
-		const [taxRes, notifRes] = await Promise.all([getTaxSettings(), getNotificationSettings()]);
+		const [taxRes, notifRes, authRes] = await Promise.all([
+			getTaxSettings(),
+			getNotificationSettings(),
+			getAuthStatus()
+		]);
 		loading = false;
+		if (authRes.ok) {
+			authStatus = authRes.data;
+			if (
+				authRes.data.session &&
+				!authRes.data.session.safeMode &&
+				(authRes.data.session.role === 'superadmin' || authRes.data.session.role === 'admin')
+			) {
+				const uRes = await listUsers();
+				authUsers = uRes.ok ? uRes.data : [];
+			} else {
+				authUsers = [];
+				issuedOtp = null;
+			}
+		}
 		if (!taxRes.ok || !notifRes.ok) {
 			offlineNotice = true;
 			return;
@@ -198,6 +238,41 @@
 		saveGeneralPreferences(general);
 		aiStatusError = '';
 		aiStatusMessage = `Selected local model: ${model}.`;
+	}
+
+	async function handleAddUser(event: SubmitEvent) {
+		event.preventDefault();
+		if (userActionPending) return;
+		userError = '';
+		userActionPending = true;
+		const res = await createUser({
+			name: newUserName,
+			mobile: newUserMobile,
+			role: newUserRole
+		});
+		userActionPending = false;
+		if (!res.ok) {
+			userError = res.error.message;
+			return;
+		}
+		authUsers = [...authUsers, res.data];
+		newUserName = '';
+		newUserMobile = '';
+		newUserRole = 'cashier';
+	}
+
+	async function handleGenerateOtp(mobile: string) {
+		if (userActionPending) return;
+		userError = '';
+		issuedOtp = null;
+		userActionPending = true;
+		const res = await issueOtpForUser(mobile);
+		userActionPending = false;
+		if (!res.ok) {
+			userError = res.error.message;
+			return;
+		}
+		issuedOtp = res.data;
 	}
 
 	async function downloadRecommendedModel() {
@@ -365,14 +440,14 @@
 		<!-- Header + Save -->
 		<div class="flex flex-col gap-gutter-md sm:flex-row sm:items-end sm:justify-between">
 			<div>
-				<h1 class="font-heading text-headline-lg font-bold text-on-surface">Settings</h1>
+				<h1 class="font-heading text-headline-lg font-bold text-on-surface">{t(general.language, 'settings.title')}</h1>
 				<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-					Manage general preferences, GST tax rates, and notification channels.
+					{t(general.language, 'settings.subtitle')}
 				</p>
 			</div>
 			<Button class="hidden rounded-sm sm:inline-flex" disabled={saving || loading} onclick={handleSave}>
 				<Save />
-				{saving ? 'Saving…' : 'Save Settings (Ctrl+S)'}
+				{saving ? 'Saving…' : t(general.language, 'settings.save')}
 			</Button>
 		</div>
 
@@ -398,7 +473,7 @@
 						: 'border-transparent text-on-surface-variant hover:text-on-surface'}"
 				>
 					<SlidersHorizontal class="size-4" />
-					General
+					{t(general.language, 'nav.general')}
 				</button>
 				<button
 					type="button"
@@ -416,7 +491,7 @@
 						: 'border-transparent text-on-surface-variant hover:text-on-surface'}"
 				>
 					<Percent class="size-4" />
-					Tax & GST
+					{t(general.language, 'nav.taxGst')}
 				</button>
 				<button
 					type="button"
@@ -434,7 +509,7 @@
 						: 'border-transparent text-on-surface-variant hover:text-on-surface'}"
 				>
 					<Bell class="size-4" />
-					Alerts & Notifications
+					{t(general.language, 'nav.alerts')}
 				</button>
 			</div>
 		</nav>
@@ -461,11 +536,11 @@
 			<div class="max-w-4xl space-y-gutter-lg">
 				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
 					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
-						Appearance, Font & Language
+						{t(general.language, 'settings.appearanceTitle')}
 					</h2>
 					<div class="grid gap-gutter-md sm:grid-cols-2">
 						<div class="space-y-gutter-xs">
-							<Label for="pref-language">Language</Label>
+							<Label for="pref-language">{t(general.language, 'settings.language')}</Label>
 							<select
 								id="pref-language"
 								value={general.language}
@@ -479,7 +554,7 @@
 						</div>
 
 						<div class="space-y-gutter-xs">
-							<Label for="pref-font">Font Family</Label>
+							<Label for="pref-font">{t(general.language, 'settings.fontFamily')}</Label>
 							<select
 								id="pref-font"
 								value={general.fontPreset}
@@ -493,7 +568,7 @@
 						</div>
 
 						<div class="space-y-gutter-xs sm:col-span-2">
-							<Label>Font Size</Label>
+							<Label>{t(general.language, 'settings.fontSize')}</Label>
 							<div class="grid grid-cols-2 gap-gutter-sm sm:grid-cols-4">
 								{#each [
 									{ id: 'compact', label: 'Small (92%)' },
@@ -516,7 +591,7 @@
 						</div>
 
 						<div class="space-y-gutter-xs sm:col-span-2">
-							<Label>Layout Density</Label>
+							<Label>{t(general.language, 'settings.density')}</Label>
 							<div class="grid grid-cols-2 gap-gutter-sm sm:max-w-md">
 								<Button
 									type="button"
@@ -544,14 +619,14 @@
 				</section>
 
 				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
-					<h2 class="font-heading text-headline-md font-semibold text-on-surface">Store Profile</h2>
+					<h2 class="font-heading text-headline-md font-semibold text-on-surface">{t(general.language, 'settings.storeProfile')}</h2>
 					<div class="grid gap-gutter-md sm:grid-cols-2">
 						<div class="space-y-gutter-xs">
-							<Label for="company-name">Shop / Business Name</Label>
+							<Label for="company-name">{t(general.language, 'settings.shopName')}</Label>
 							<Input id="company-name" class="rounded-sm" bind:value={settings.companyName} maxlength={160} />
 						</div>
 						<div class="space-y-gutter-xs">
-							<Label for="home-state">Your State</Label>
+							<Label for="home-state">{t(general.language, 'settings.homeState')}</Label>
 							<select
 								id="home-state"
 								bind:value={settings.homeState}
@@ -582,7 +657,7 @@
 							<div class="flex items-center gap-gutter-sm">
 								<Sparkles class="size-4 text-primary" aria-hidden="true" />
 								<h2 class="font-heading text-headline-md font-semibold text-on-surface">
-									Local AI Assistant (Ollama)
+									{t(general.language, 'settings.localAiTitle')}
 								</h2>
 								<Badge
 									class={general.aiEnabled
@@ -715,6 +790,100 @@
 							Installer scripts: <span class="tabular-mono">scripts/install-ai-setup.sh</span> (Linux/macOS) ·
 							<span class="tabular-mono">scripts/install-ai-setup.ps1</span> (Windows).
 						</p>
+					{/if}
+				</section>
+
+				<!-- Users & Admin OTP Access Control -->
+				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+						<div class="flex items-center gap-gutter-sm">
+							<ShieldCheck class="size-4 text-primary" aria-hidden="true" />
+							<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+								{t(general.language, 'settings.usersOtpTitle')}
+							</h2>
+						</div>
+						{#if authStatus?.session}
+							<Badge
+								class={authStatus.session.safeMode
+									? 'bg-warning-container text-on-warning-container'
+									: 'bg-success-container text-on-success-container'}
+							>
+								{authStatus.session.safeMode ? 'Safe Mode (Entry Only)' : `${authStatus.session.role} · Full Access`}
+							</Badge>
+						{/if}
+					</div>
+					<p class="text-body-sm text-on-surface-variant">
+						Superadmin and default Safe-Mode OTP are seeded hashed from <span class="tabular-mono">.env</span> into SQLite. Issue a 10-minute one-time OTP for full staff access, or use Safe-Mode OTP for entry-only mode (blocks deletions & reversals).
+					</p>
+
+					{#if userError}
+						<div class="rounded-sm border border-error bg-error-container p-gutter-sm text-body-sm text-on-error-container" role="alert">
+							{userError}
+						</div>
+					{/if}
+
+					{#if issuedOtp}
+						<div class="flex flex-wrap items-center justify-between gap-gutter-sm rounded-sm border border-success bg-success-container p-gutter-md text-body-sm text-on-success-container" role="status">
+							<span>
+								One-time OTP for <strong>{issuedOtp.userName}</strong> (<span class="tabular-mono">{issuedOtp.mobile}</span>):
+								<strong class="tabular-mono ml-1 text-mono-md">{issuedOtp.otp}</strong>
+							</span>
+							<span class="text-label-sm">Valid 10 min · Single use</span>
+						</div>
+					{/if}
+
+					{#if authUsers.length > 0}
+						<div class="overflow-hidden rounded-sm border border-outline-variant">
+							<table class="w-full border-collapse text-left">
+								<thead class="border-b border-outline-variant bg-surface-container-low">
+									<tr>
+										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Name</th>
+										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Mobile</th>
+										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Role</th>
+										<th scope="col" class="px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Admin OTP</th>
+									</tr>
+								</thead>
+								<tbody class="divide-y divide-outline-variant">
+									{#each authUsers as u (u.id)}
+										<tr>
+											<td class="px-gutter-md py-2 text-body-sm font-medium text-on-surface">{u.name}</td>
+											<td class="tabular-mono px-gutter-md py-2 text-mono-sm text-on-surface-variant">{u.mobile}</td>
+											<td class="px-gutter-md py-2"><Badge class="bg-surface-container text-on-surface-variant">{u.role}</Badge></td>
+											<td class="px-gutter-md py-2 text-right">
+												<Button
+													type="button"
+													size="sm"
+													variant="outline"
+													class="h-7 rounded-sm text-label-sm"
+													disabled={userActionPending || authStatus?.session?.safeMode}
+													onclick={() => handleGenerateOtp(u.mobile)}
+												>
+													Generate OTP
+												</Button>
+											</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+
+					{#if authStatus?.session && !authStatus.session.safeMode && (authStatus.session.role === 'superadmin' || authStatus.session.role === 'admin')}
+						<form class="grid gap-gutter-sm sm:grid-cols-4" onsubmit={handleAddUser}>
+							<Input placeholder="Staff name" class="rounded-sm" bind:value={newUserName} />
+							<Input type="tel" placeholder="Mobile number" class="tabular-mono rounded-sm" bind:value={newUserMobile} />
+							<select
+								bind:value={newUserRole}
+								class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-sm text-on-surface"
+							>
+								<option value="cashier">Cashier</option>
+								<option value="accountant">Accountant</option>
+								<option value="admin">Admin</option>
+							</select>
+							<Button type="submit" size="sm" class="min-h-10 rounded-sm" disabled={userActionPending}>
+								Add Staff
+							</Button>
+						</form>
 					{/if}
 				</section>
 			</div>
