@@ -1,2 +1,32 @@
-// Billing Counter feature barrel (keyboard-first invoicing, Ctrl+B, F2, F9).
-export {};
+import { transport, type TransportClient } from '../../adapters';
+import type { Invoice, NewInvoice, NewParty, Party } from '../../domain';
+import type { Result } from '../../errors';
+
+export function createParty(
+	input: NewParty,
+	client: TransportClient = transport
+): Promise<Result<Party>> {
+	return client.call<Party>('create_party', { input });
+}
+
+export function listParties(client: TransportClient = transport): Promise<Result<Party[]>> {
+	return client.call<Party[]>('list_parties');
+}
+
+export function createInvoice(
+	input: NewInvoice,
+	client: TransportClient = transport
+): Promise<Result<Invoice>> {
+	return client.call<Invoice>('create_invoice', { input });
+}
+
+export function listInvoices(client: TransportClient = transport): Promise<Result<Invoice[]>> {
+	return client.call<Invoice[]>('list_invoices');
+}
+
+export function reverseInvoice(
+	invoiceId: string,
+	client: TransportClient = transport
+): Promise<Result<Invoice>> {
+	return client.call<Invoice>('reverse_invoice', { invoiceId });
+}

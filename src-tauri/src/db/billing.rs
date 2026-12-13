@@ -1,0 +1,526 @@
+use std::collections::HashMap;
+
+use chrono::Utc;
+use sqlx::Row;
+use uuid::Uuid;
+
+use super::DbPool;
+use crate::domain::{
+    Invoice, InvoiceLineView, InvoiceStatus, MinorUnits, NewInvoice, Party, PartyType, TaxSettings,
+};
+use crate::error::{AppError, AppResult};
+use crate::services::settings::calculate_gst_breakdown;
+
+struct ProductSnapshot {
+    sku: String,
+    name: String,
+    unit: String,
+    unit_price_minor: MinorUnits,
+    tax_rate_bps: i64,
+}
+
+impl DbPool {
+    pub(crate) async fn insert_party(&self, party: &Party) -> AppResult<()> {
+        let pool = self.sqlite_pool()?;
+        let party_type = match party.party_type {
+            PartyType::Customer => "customer",
+            PartyType::Supplier => "supplier",
+            PartyType::Both => "both",
+        };
+        sqlx::query(
+            "INSERT INTO parties (id, name, party_type, contact, opening_balance_minor, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&party.id)
+        .bind(&party.name)
+        .bind(party_type)
+        .bind(&party.contact)
+        .bind(party.opening_balance_minor)
+        .bind(&party.created_at)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn select_parties(&self) -> AppResult<Vec<Party>> {
+        let pool = self.sqlite_pool()?;
+        let rows = sqlx::query(
+            "SELECT id, name, party_type, contact, opening_balance_minor, created_at \
+             FROM parties ORDER BY name COLLATE NOCASE, id",
+        )
+        .fetch_all(pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                let pt_raw: String = row.try_get("party_type")?;
+                let party_type = match pt_raw.as_str() {
+                    "customer" => PartyType::Customer,
+                    "supplier" => PartyType::Supplier,
+                    _ => PartyType::Both,
+                };
+                Ok(Party {
+                    id: row.try_get("id")?,
+                    name: row.try_get("name")?,
+                    party_type,
+                    contact: row.try_get("contact")?,
+                    opening_balance_minor: row.try_get("opening_balance_minor")?,
+                    created_at: row.try_get("created_at")?,
+                })
+            })
+            .collect()
+    }
+
+    /// Atomically creates a sales invoice, deducts stock via append-only `stock_movements`,
+    /// and posts a debtor `ledger_entries` row inside a single `BEGIN IMMEDIATE` transaction.
+    pub(crate) async fn create_sales_invoice(
+        &self,
+        input: &NewInvoice,
+        settings: &TaxSettings,
+    ) -> AppResult<Invoice> {
+        let pool = self.sqlite_pool()?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+
+        let party_row = sqlx::query("SELECT name, opening_balance_minor FROM parties WHERE id = ?")
+            .bind(&input.party_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::Validation("Customer / party not found".to_string()))?;
+        let party_name: String = party_row.try_get("name")?;
+        let opening_balance: i64 = party_row.try_get("opening_balance_minor")?;
+
+        // Merge duplicate product lines to validate aggregate stock deduction cleanly.
+        let mut required_qty: HashMap<&str, i64> = HashMap::new();
+        for line in &input.lines {
+            let entry = required_qty.entry(line.product_id.as_str()).or_insert(0);
+            *entry = entry
+                .checked_add(line.quantity)
+                .ok_or_else(|| AppError::Validation("Quantity exceeds supported range".to_string()))?;
+        }
+
+        let mut snapshots: HashMap<String, ProductSnapshot> = HashMap::new();
+        for (&product_id, &needed) in &required_qty {
+            let prod_row = sqlx::query(
+                "SELECT sku, name, unit, unit_price_minor, tax_rate_bps FROM products WHERE id = ?",
+            )
+            .bind(product_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::Validation("Product not found".to_string()))?;
+
+            let current_stock: i64 = sqlx::query(
+                "SELECT COALESCE(SUM(quantity_delta), 0) FROM stock_movements WHERE product_id = ?",
+            )
+            .bind(product_id)
+            .fetch_one(&mut *tx)
+            .await?
+            .get(0);
+
+            if current_stock < needed {
+                let prod_name: String = prod_row.try_get("name")?;
+                return Err(AppError::Validation(format!(
+                    "Insufficient stock for {prod_name} (available: {current_stock}, requested: {needed})"
+                )));
+            }
+
+            snapshots.insert(
+                product_id.to_string(),
+                ProductSnapshot {
+                    sku: prod_row.try_get("sku")?,
+                    name: prod_row.try_get("name")?,
+                    unit: prod_row.try_get("unit")?,
+                    unit_price_minor: prod_row.try_get("unit_price_minor")?,
+                    tax_rate_bps: prod_row.try_get("tax_rate_bps")?,
+                },
+            );
+        }
+
+        let invoice_id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        let mut subtotal_minor: i64 = 0;
+        let mut tax_total_minor: i64 = 0;
+        let mut grand_total_minor: i64 = 0;
+        let mut line_views = Vec::with_capacity(input.lines.len());
+
+        for line in &input.lines {
+            let snap = snapshots
+                .get(&line.product_id)
+                .ok_or_else(|| AppError::Validation("Product not found".to_string()))?;
+            let gross_line = snap
+                .unit_price_minor
+                .checked_mul(line.quantity)
+                .ok_or_else(|| AppError::Validation("Line total exceeds supported range".to_string()))?;
+            let gst = calculate_gst_breakdown(
+                gross_line,
+                snap.tax_rate_bps,
+                input.is_interstate,
+                settings,
+            )?;
+
+            subtotal_minor = subtotal_minor
+                .checked_add(gst.taxable_minor)
+                .ok_or_else(|| AppError::Validation("Invoice subtotal overflow".to_string()))?;
+            tax_total_minor = tax_total_minor
+                .checked_add(gst.total_tax_minor)
+                .ok_or_else(|| AppError::Validation("Invoice tax overflow".to_string()))?;
+            grand_total_minor = grand_total_minor
+                .checked_add(gst.total_minor)
+                .ok_or_else(|| AppError::Validation("Invoice total overflow".to_string()))?;
+
+            line_views.push(InvoiceLineView {
+                id: Uuid::new_v4().to_string(),
+                product_id: line.product_id.clone(),
+                sku: snap.sku.clone(),
+                name: snap.name.clone(),
+                unit: snap.unit.clone(),
+                quantity: line.quantity,
+                unit_price_minor: snap.unit_price_minor,
+                tax_rate_bps: snap.tax_rate_bps,
+                line_total_minor: gst.total_minor,
+            });
+        }
+
+        sqlx::query(
+            "INSERT INTO invoices \
+             (id, display_number, party_id, subtotal_minor, tax_total_minor, grand_total_minor, status, created_by, created_at) \
+             VALUES (?, NULL, ?, ?, ?, ?, 'posted', 'local', ?)",
+        )
+        .bind(&invoice_id)
+        .bind(&input.party_id)
+        .bind(subtotal_minor)
+        .bind(tax_total_minor)
+        .bind(grand_total_minor)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        for lv in &line_views {
+            sqlx::query(
+                "INSERT INTO invoice_lines \
+                 (id, invoice_id, product_id, quantity, unit_price_minor, tax_rate_bps, line_total_minor) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&lv.id)
+            .bind(&invoice_id)
+            .bind(&lv.product_id)
+            .bind(lv.quantity)
+            .bind(lv.unit_price_minor)
+            .bind(lv.tax_rate_bps)
+            .bind(lv.line_total_minor)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO stock_movements \
+                 (id, product_id, quantity_delta, reason, ref_id, created_by, created_at) \
+                 VALUES (?, ?, ?, 'Sale invoice', ?, 'local', ?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&lv.product_id)
+            .bind(-lv.quantity)
+            .bind(&invoice_id)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        if grand_total_minor > 0 {
+            let prev_balance: i64 = sqlx::query(
+                "SELECT running_balance_minor FROM ledger_entries \
+                 WHERE party_id = ? ORDER BY rowid DESC LIMIT 1",
+            )
+            .bind(&input.party_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .map(|r| r.get(0))
+            .unwrap_or(opening_balance);
+
+            let new_balance = prev_balance
+                .checked_add(grand_total_minor)
+                .ok_or_else(|| AppError::Validation("Ledger balance overflow".to_string()))?;
+
+            sqlx::query(
+                "INSERT INTO ledger_entries \
+                 (id, party_id, debit_minor, credit_minor, running_balance_minor, ref_type, ref_id, created_by, created_at) \
+                 VALUES (?, ?, ?, 0, ?, 'invoice', ?, 'local', ?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&input.party_id)
+            .bind(grand_total_minor)
+            .bind(new_balance)
+            .bind(&invoice_id)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+
+        Ok(Invoice {
+            id: invoice_id,
+            display_number: None,
+            party_id: input.party_id.clone(),
+            party_name,
+            lines: line_views,
+            subtotal_minor,
+            tax_total_minor,
+            grand_total_minor,
+            status: InvoiceStatus::Posted,
+            reversal_of_id: None,
+            created_at: now,
+        })
+    }
+
+    pub(crate) async fn select_invoices(&self) -> AppResult<Vec<Invoice>> {
+        let pool = self.sqlite_pool()?;
+        let rows = sqlx::query(
+            "SELECT i.id, i.display_number, i.party_id, p.name AS party_name, \
+                    i.subtotal_minor, i.tax_total_minor, i.grand_total_minor, \
+                    i.status, i.reversal_of_id, i.created_at \
+             FROM invoices i \
+             JOIN parties p ON p.id = i.party_id \
+             ORDER BY i.rowid DESC",
+        )
+        .fetch_all(pool)
+        .await?;
+
+        let mut invoices = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: String = row.try_get("id")?;
+            let line_rows = sqlx::query(
+                "SELECT il.id, il.product_id, pr.sku, pr.name, pr.unit, \
+                        il.quantity, il.unit_price_minor, il.tax_rate_bps, il.line_total_minor \
+                 FROM invoice_lines il \
+                 JOIN products pr ON pr.id = il.product_id \
+                 WHERE il.invoice_id = ?",
+            )
+            .bind(&id)
+            .fetch_all(pool)
+            .await?;
+
+            let lines: AppResult<Vec<InvoiceLineView>> = line_rows
+                .iter()
+                .map(|lr| {
+                    Ok(InvoiceLineView {
+                        id: lr.try_get("id")?,
+                        product_id: lr.try_get("product_id")?,
+                        sku: lr.try_get("sku")?,
+                        name: lr.try_get("name")?,
+                        unit: lr.try_get("unit")?,
+                        quantity: lr.try_get("quantity")?,
+                        unit_price_minor: lr.try_get("unit_price_minor")?,
+                        tax_rate_bps: lr.try_get("tax_rate_bps")?,
+                        line_total_minor: lr.try_get("line_total_minor")?,
+                    })
+                })
+                .collect();
+
+            let status_raw: String = row.try_get("status")?;
+            let status = match status_raw.as_str() {
+                "draft" => InvoiceStatus::Draft,
+                "reversed" => InvoiceStatus::Reversed,
+                _ => InvoiceStatus::Posted,
+            };
+
+            invoices.push(Invoice {
+                id,
+                display_number: row.try_get("display_number")?,
+                party_id: row.try_get("party_id")?,
+                party_name: row.try_get("party_name")?,
+                lines: lines?,
+                subtotal_minor: row.try_get("subtotal_minor")?,
+                tax_total_minor: row.try_get("tax_total_minor")?,
+                grand_total_minor: row.try_get("grand_total_minor")?,
+                status,
+                reversal_of_id: row.try_get("reversal_of_id")?,
+                created_at: row.try_get("created_at")?,
+            });
+        }
+
+        Ok(invoices)
+    }
+
+    /// Append-only invoice reversal: creates a linked reversal invoice, restores stock via
+    /// positive `stock_movements`, and posts a credit `ledger_entries` row. Never deletes rows.
+    pub(crate) async fn append_invoice_reversal(&self, original_invoice_id: &str) -> AppResult<Invoice> {
+        let pool = self.sqlite_pool()?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+
+        let orig = sqlx::query(
+            "SELECT i.id, i.party_id, p.name AS party_name, p.opening_balance_minor, \
+                    i.subtotal_minor, i.tax_total_minor, i.grand_total_minor, i.status, i.reversal_of_id \
+             FROM invoices i \
+             JOIN parties p ON p.id = i.party_id \
+             WHERE i.id = ?",
+        )
+        .bind(original_invoice_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Validation("Invoice not found".to_string()))?;
+
+        let orig_status: String = orig.try_get("status")?;
+        if orig_status != "posted" {
+            return Err(AppError::Validation(
+                "Only posted invoices can be reversed".to_string(),
+            ));
+        }
+
+        let orig_reversal_of: Option<String> = orig.try_get("reversal_of_id")?;
+        if orig_reversal_of.is_some() {
+            return Err(AppError::Validation(
+                "Cannot reverse a reversal entry".to_string(),
+            ));
+        }
+
+        let already_reversed = sqlx::query("SELECT 1 FROM invoices WHERE reversal_of_id = ?")
+            .bind(original_invoice_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some();
+        if already_reversed {
+            return Err(AppError::Validation(
+                "Invoice has already been reversed".to_string(),
+            ));
+        }
+
+        let party_id: String = orig.try_get("party_id")?;
+        let party_name: String = orig.try_get("party_name")?;
+        let opening_balance: i64 = orig.try_get("opening_balance_minor")?;
+        let subtotal_minor: i64 = orig.try_get("subtotal_minor")?;
+        let tax_total_minor: i64 = orig.try_get("tax_total_minor")?;
+        let grand_total_minor: i64 = orig.try_get("grand_total_minor")?;
+
+        let orig_lines = sqlx::query(
+            "SELECT il.product_id, pr.sku, pr.name, pr.unit, il.quantity, il.unit_price_minor, il.tax_rate_bps, il.line_total_minor \
+             FROM invoice_lines il \
+             JOIN products pr ON pr.id = il.product_id \
+             WHERE il.invoice_id = ?",
+        )
+        .bind(original_invoice_id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let reversal_id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+
+        let neg_subtotal = subtotal_minor
+            .checked_neg()
+            .ok_or_else(|| AppError::Validation("Reversal subtotal overflow".to_string()))?;
+        let neg_tax = tax_total_minor
+            .checked_neg()
+            .ok_or_else(|| AppError::Validation("Reversal tax overflow".to_string()))?;
+        let neg_grand = grand_total_minor
+            .checked_neg()
+            .ok_or_else(|| AppError::Validation("Reversal total overflow".to_string()))?;
+
+        sqlx::query(
+            "INSERT INTO invoices \
+             (id, display_number, party_id, subtotal_minor, tax_total_minor, grand_total_minor, status, reversal_of_id, created_by, created_at) \
+             VALUES (?, NULL, ?, ?, ?, ?, 'reversed', ?, 'local', ?)",
+        )
+        .bind(&reversal_id)
+        .bind(&party_id)
+        .bind(neg_subtotal)
+        .bind(neg_tax)
+        .bind(neg_grand)
+        .bind(original_invoice_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        let mut rev_lines = Vec::with_capacity(orig_lines.len());
+        for lr in orig_lines {
+            let product_id: String = lr.try_get("product_id")?;
+            let quantity: i64 = lr.try_get("quantity")?;
+            let unit_price_minor: i64 = lr.try_get("unit_price_minor")?;
+            let tax_rate_bps: i64 = lr.try_get("tax_rate_bps")?;
+            let line_total_minor: i64 = lr.try_get("line_total_minor")?;
+            let rev_line_id = Uuid::new_v4().to_string();
+
+            sqlx::query(
+                "INSERT INTO invoice_lines \
+                 (id, invoice_id, product_id, quantity, unit_price_minor, tax_rate_bps, line_total_minor) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&rev_line_id)
+            .bind(&reversal_id)
+            .bind(&product_id)
+            .bind(-quantity)
+            .bind(unit_price_minor)
+            .bind(tax_rate_bps)
+            .bind(-line_total_minor)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO stock_movements \
+                 (id, product_id, quantity_delta, reason, ref_id, created_by, created_at) \
+                 VALUES (?, ?, ?, 'Invoice reversal', ?, 'local', ?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&product_id)
+            .bind(quantity)
+            .bind(&reversal_id)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+
+            rev_lines.push(InvoiceLineView {
+                id: rev_line_id,
+                product_id,
+                sku: lr.try_get("sku")?,
+                name: lr.try_get("name")?,
+                unit: lr.try_get("unit")?,
+                quantity: -quantity,
+                unit_price_minor,
+                tax_rate_bps,
+                line_total_minor: -line_total_minor,
+            });
+        }
+
+        if grand_total_minor > 0 {
+            let prev_balance: i64 = sqlx::query(
+                "SELECT running_balance_minor FROM ledger_entries \
+                 WHERE party_id = ? ORDER BY rowid DESC LIMIT 1",
+            )
+            .bind(&party_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .map(|r| r.get(0))
+            .unwrap_or(opening_balance);
+
+            let new_balance = prev_balance
+                .checked_sub(grand_total_minor)
+                .ok_or_else(|| AppError::Validation("Ledger balance underflow".to_string()))?;
+            sqlx::query(
+                "INSERT INTO ledger_entries \
+                 (id, party_id, debit_minor, credit_minor, running_balance_minor, ref_type, ref_id, created_by, created_at) \
+                 VALUES (?, ?, 0, ?, ?, 'invoice_reversal', ?, 'local', ?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&party_id)
+            .bind(grand_total_minor)
+            .bind(new_balance)
+            .bind(&reversal_id)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+
+        Ok(Invoice {
+            id: reversal_id,
+            display_number: None,
+            party_id,
+            party_name,
+            lines: rev_lines,
+            subtotal_minor: -subtotal_minor,
+            tax_total_minor: -tax_total_minor,
+            grand_total_minor: -grand_total_minor,
+            status: InvoiceStatus::Reversed,
+            reversal_of_id: Some(original_invoice_id.to_string()),
+            created_at: now,
+        })
+    }
+}
