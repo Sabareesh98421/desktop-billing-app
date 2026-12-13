@@ -5,6 +5,6 @@
 <ModuleStatusPage
 	title="Parties"
 	currentPath="/parties"
-	status="Phase 2"
+	status="Coming soon"
 	description="Customer, supplier, creditor, and debtor workflows are not part of the current Inventory implementation."
 />

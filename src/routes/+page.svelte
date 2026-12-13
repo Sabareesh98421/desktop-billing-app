@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FileUp from '@lucide/svelte/icons/file-up';
 	import PackagePlus from '@lucide/svelte/icons/package-plus';
 	import Search from '@lucide/svelte/icons/search';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
@@ -212,10 +213,16 @@
 					Track product prices, reorder thresholds, and stock on hand.
 				</p>
 			</div>
-			<Button class="rounded-sm" onclick={openAddDialog}>
-				<PackagePlus />
-				Add Product
-			</Button>
+			<div class="flex flex-wrap gap-gutter-sm">
+				<Button href="/inventory/import" variant="outline" class="rounded-sm">
+					<FileUp />
+					Import File
+				</Button>
+				<Button class="rounded-sm" onclick={openAddDialog}>
+					<PackagePlus />
+					Add Product
+				</Button>
+			</div>
 		</section>
 
 		<section
@@ -442,9 +449,15 @@
 				</div>
 			</div>
 			<div class="space-y-gutter-xs">
-				<Label for="product-reorder">Reorder level</Label>
+				<Label for="product-reorder">Re-stock alert level</Label>
 				<Input id="product-reorder" class="tabular-mono rounded-sm" inputmode="numeric" bind:value={addDraft.reorderLevel} aria-invalid={!!addErrors.reorderLevel} aria-describedby={addErrors.reorderLevel ? 'product-reorder-error' : 'product-reorder-hint'} />
-				{#if addErrors.reorderLevel}<p id="product-reorder-error" class="text-label-sm text-error">{addErrors.reorderLevel}</p>{:else}<p id="product-reorder-hint" class="text-label-sm text-on-surface-variant">Show a Low status when stock reaches this quantity.</p>{/if}
+				{#if addErrors.reorderLevel}
+					<p id="product-reorder-error" class="text-label-sm text-error">{addErrors.reorderLevel}</p>
+				{:else}
+					<p id="product-reorder-hint" class="text-label-sm text-on-surface-variant">
+						Minimum stock before a Low Stock alert triggers. Example: enter 5 to get alerted when 5 or fewer units remain (enter 0 to turn off).
+					</p>
+				{/if}
 			</div>
 			<div class="flex flex-col-reverse gap-gutter-sm border-t border-outline-variant pt-gutter-md sm:flex-row sm:justify-end">
 				<Button type="button" variant="outline" class="rounded-sm" disabled={addPending} onclick={() => (addOpen = false)}>Cancel</Button>

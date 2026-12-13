@@ -5,6 +5,6 @@
 <ModuleStatusPage
 	title="Reports"
 	currentPath="/reports"
-	status="Phase 2"
+	status="Coming soon"
 	description="Sales, stock, and outstanding-balance reports are not wired in this build."
 />

@@ -10,8 +10,12 @@
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
 	import Menu from '@lucide/svelte/icons/menu';
 	import X from '@lucide/svelte/icons/x';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import Maximize2 from '@lucide/svelte/icons/maximize-2';
+	import Minimize2 from '@lucide/svelte/icons/minimize-2';
 	import { appConfig } from '$lib/config';
 	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
 	import { navigationItems } from './navigation';
 
 	let {
@@ -22,6 +26,17 @@
 	}: { children: Snippet; title?: string; subtitle?: string; currentPath?: string } = $props();
 	let collapsed = $state(false);
 	let mobileOpen = $state(false);
+	let agentOpen = $state(false);
+	let agentExpanded = $state(false);
+	let agentQuery = $state('');
+	let agentReply = $state('');
+
+	function runQuickAgent(event: SubmitEvent) {
+		event.preventDefault();
+		const q = agentQuery.trim();
+		if (!q) return;
+		agentReply = `Read-only query queued: "${q}" (connect local SQLite read-only sandbox to execute Tamil & SQL reports).`;
+	}
 
 	const icons = {
 		dashboard: LayoutDashboard,
@@ -138,13 +153,13 @@
 		<div class="border-t border-outline-variant p-gutter-md text-label-sm text-on-surface-variant">
 			<div class="hidden lg:block">
 				{#if !collapsed}
-					<p class="font-semibold text-on-surface">Phase 1 workspace</p>
-					<p class="mt-gutter-xs">Offline inventory · SQLite</p>
+					<p class="font-semibold text-on-surface">Offline workspace</p>
+					<p class="mt-gutter-xs">Local SQLite storage</p>
 				{:else}
-					<p class="text-center" aria-label="Phase 1">P1</p>
+					<p class="text-center" aria-label="Local">DB</p>
 				{/if}
 			</div>
-			<span class="lg:hidden">Phase 1 · Offline inventory</span>
+			<span class="lg:hidden">Offline workspace · Local SQLite</span>
 		</div>
 	</aside>
 
@@ -157,4 +172,77 @@
 			{@render children()}
 		</div>
 	</main>
+
+	<!-- Quick Query Agent (Tamil & SQL) — Floating & Expanded View -->
+	{#if !agentOpen}
+		<button
+			type="button"
+			onclick={() => (agentOpen = true)}
+			aria-label="Open Quick Query Agent"
+			class="fixed right-gutter-lg bottom-gutter-lg z-40 inline-flex min-h-11 cursor-pointer items-center gap-gutter-sm rounded-full bg-primary px-gutter-md text-label-lg font-semibold text-on-primary shadow-sm hover:bg-primary-container"
+		>
+			<Sparkles class="size-4" />
+			<span class="hidden sm:inline">Quick Query Agent</span>
+		</button>
+	{:else}
+		<aside
+			aria-label="Quick Query Agent"
+			class="fixed z-50 flex flex-col rounded-card border border-outline-variant bg-surface shadow-sm {agentExpanded
+				? 'inset-gutter-lg top-[calc(var(--layout-topbar-height)+var(--space-gutter-md))]'
+				: 'right-gutter-lg bottom-gutter-lg w-[min(calc(100vw-2rem),24rem)]'}"
+		>
+			<header class="flex items-center justify-between gap-gutter-sm border-b border-outline-variant bg-surface-container-low px-gutter-md py-gutter-sm">
+				<div class="flex items-center gap-gutter-xs">
+					<Sparkles class="size-4 text-primary" />
+					<span class="font-heading text-title-md font-semibold text-on-surface">
+						Quick Query Agent (Tamil & SQL)
+					</span>
+				</div>
+				<div class="flex items-center gap-gutter-xs">
+					<Button
+						type="button"
+						size="icon-sm"
+						variant="ghost"
+						aria-label={agentExpanded ? 'Collapse agent view' : 'Expand agent view'}
+						onclick={() => (agentExpanded = !agentExpanded)}
+					>
+						{#if agentExpanded}<Minimize2 class="size-4" />{:else}<Maximize2 class="size-4" />{/if}
+					</Button>
+					<Button
+						type="button"
+						size="icon-sm"
+						variant="ghost"
+						aria-label="Close Quick Query Agent"
+						onclick={() => {
+							agentOpen = false;
+							agentExpanded = false;
+						}}
+					>
+						<X class="size-4" />
+					</Button>
+				</div>
+			</header>
+			<div class="flex-1 space-y-gutter-md overflow-y-auto p-gutter-md text-body-sm">
+				<p class="text-on-surface-variant">
+					Ask in English, Tamil, or read-only SQL (e.g., <span class="tabular-mono">"இன்று மொத்த விற்பனை?"</span> or <span class="tabular-mono">"low stock items"</span>).
+				</p>
+				{#if agentReply}
+					<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-on-surface">
+						{agentReply}
+					</div>
+				{/if}
+			</div>
+			<form class="flex gap-gutter-xs border-t border-outline-variant p-gutter-sm" onsubmit={runQuickAgent}>
+				<Input
+					id="quick-agent-input"
+					name="agentQuery"
+					aria-label="Ask Quick Query Agent"
+					placeholder="Ask about sales, stock, or dues…"
+					class="rounded-sm"
+					bind:value={agentQuery}
+				/>
+				<Button type="submit" size="sm" class="min-h-10 rounded-sm">Ask</Button>
+			</form>
+		</aside>
+	{/if}
 </div>
