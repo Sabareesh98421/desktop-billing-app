@@ -20,7 +20,12 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(AppState { db: pool })
-        .invoke_handler(tauri::generate_handler![commands::health_check])
+        .invoke_handler(tauri::generate_handler![
+            commands::health_check,
+            commands::create_product,
+            commands::list_products,
+            commands::adjust_stock
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");
 }

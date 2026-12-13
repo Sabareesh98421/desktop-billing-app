@@ -1,0 +1,254 @@
+use desktop_billing_app_lib::{
+    config::{DatabaseConfig, DbDriver},
+    db::DbPool,
+    domain::NewProduct,
+    error::AppError,
+    services::inventory::{adjust_stock, create_product, list_products},
+};
+use sqlx::Row;
+
+async fn database() -> DbPool {
+    DbPool::connect(&DatabaseConfig {
+        driver: DbDriver::Sqlite,
+        sqlite_path: ":memory:".to_string(),
+        postgres_url_env: "DATABASE_URL".to_string(),
+        max_connections: 1,
+        read_only_query_timeout_ms: 3_000,
+        read_only_max_rows: 200,
+    })
+    .await
+    .expect("in-memory database should initialize")
+}
+
+async fn file_database() -> (DbPool, std::path::PathBuf) {
+    let directory = std::env::temp_dir()
+        .join("opencode")
+        .join(format!("billing-inventory-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&directory).expect("test database directory should be created");
+    let db = DbPool::connect(&DatabaseConfig {
+        driver: DbDriver::Sqlite,
+        sqlite_path: directory.join("inventory.db").to_string_lossy().into_owned(),
+        postgres_url_env: "DATABASE_URL".to_string(),
+        max_connections: 5,
+        read_only_query_timeout_ms: 3_000,
+        read_only_max_rows: 200,
+    })
+    .await
+    .expect("file database should initialize");
+    (db, directory)
+}
+
+fn product_input() -> NewProduct {
+    NewProduct {
+        sku: " SKU-001 ".to_string(),
+        name: " Surgical gloves ".to_string(),
+        unit: " box ".to_string(),
+        unit_price_minor: 12_500,
+        tax_rate_bps: 1_800,
+        reorder_level: 5,
+    }
+}
+
+#[tokio::test]
+async fn create_product_normalizes_fields_and_lists_zero_stock() {
+    let db = database().await;
+
+    let created = create_product(&db, product_input())
+        .await
+        .expect("valid product should be created");
+    assert!(!created.id.is_empty());
+    assert_eq!(created.sku, "SKU-001");
+    assert_eq!(created.name, "Surgical gloves");
+    assert_eq!(created.unit, "box");
+    assert_eq!(created.unit_price_minor, 12_500);
+    assert_eq!(created.tax_rate_bps, 1_800);
+    assert_eq!(created.reorder_level, 5);
+    assert_eq!(created.stock_on_hand, 0);
+
+    let products = list_products(&db).await.expect("catalog should load");
+    assert_eq!(products, vec![created]);
+}
+
+#[tokio::test]
+async fn create_product_rejects_blank_fields_and_negative_numbers() {
+    let db = database().await;
+    let cases = [
+        ("sku", "SKU is required"),
+        ("name", "Product name is required"),
+        ("unit", "Unit is required"),
+        ("unit_price_minor", "Unit price cannot be negative"),
+        ("tax_rate_bps", "Tax rate cannot be negative"),
+        ("tax_rate_bps_high", "Tax rate cannot exceed 100%"),
+        ("reorder_level", "Reorder level cannot be negative"),
+    ];
+
+    for (field, expected_message) in cases {
+        let mut input = product_input();
+        match field {
+            "sku" => input.sku = "  ".to_string(),
+            "name" => input.name = "  ".to_string(),
+            "unit" => input.unit = "  ".to_string(),
+            "unit_price_minor" => input.unit_price_minor = -1,
+            "tax_rate_bps" => input.tax_rate_bps = -1,
+            "tax_rate_bps_high" => input.tax_rate_bps = 10_001,
+            "reorder_level" => input.reorder_level = -1,
+            _ => unreachable!(),
+        }
+
+        let error = create_product(&db, input)
+            .await
+            .expect_err("invalid product should be rejected");
+        assert!(matches!(error, AppError::Validation(message) if message == expected_message));
+    }
+}
+
+#[tokio::test]
+async fn create_product_enforces_input_length_limits() {
+    let db = database().await;
+    let cases = [
+        ("sku", 65, "SKU cannot exceed 64 characters"),
+        ("name", 201, "Product name cannot exceed 200 characters"),
+        ("unit", 33, "Unit cannot exceed 32 characters"),
+    ];
+
+    for (field, length, expected_message) in cases {
+        let mut input = product_input();
+        let value = "x".repeat(length);
+        match field {
+            "sku" => input.sku = value,
+            "name" => input.name = value,
+            "unit" => input.unit = value,
+            _ => unreachable!(),
+        }
+
+        let error = create_product(&db, input)
+            .await
+            .expect_err("overlong product input should be rejected");
+        assert!(matches!(error, AppError::Validation(message) if message == expected_message));
+    }
+}
+
+#[tokio::test]
+async fn create_product_rejects_duplicate_sku() {
+    let db = database().await;
+    create_product(&db, product_input())
+        .await
+        .expect("first SKU should be accepted");
+
+    let mut lowercase_input = product_input();
+    lowercase_input.sku = " sku-001 ".to_string();
+    let error = create_product(&db, lowercase_input)
+        .await
+        .expect_err("case-insensitive duplicate SKU should be rejected");
+    assert!(matches!(error, AppError::Validation(message) if message == "SKU already exists"));
+}
+
+#[tokio::test]
+async fn stock_adjustments_update_balance_and_never_allow_negative_stock() {
+    let db = database().await;
+    let product = create_product(&db, product_input())
+        .await
+        .expect("product should be created");
+
+    let received = adjust_stock(&db, &product.id, 12, "Opening stock")
+        .await
+        .expect("stock receipt should succeed");
+    assert_eq!(received.stock_on_hand, 12);
+
+    let issued = adjust_stock(&db, &product.id, -4, "Manual issue")
+        .await
+        .expect("stock issue should succeed");
+    assert_eq!(issued.stock_on_hand, 8);
+
+    let error = adjust_stock(&db, &product.id, -9, "Invalid issue")
+        .await
+        .expect_err("stock cannot become negative");
+    assert!(matches!(error, AppError::Validation(message) if message == "Insufficient stock"));
+
+    let products = list_products(&db).await.expect("catalog should load");
+    assert_eq!(products[0].stock_on_hand, 8);
+
+    let DbPool::Sqlite(pool) = &db else {
+        panic!("expected sqlite pool");
+    };
+    let movement_count: i64 = sqlx::query("SELECT COUNT(*) FROM stock_movements")
+        .fetch_one(pool)
+        .await
+        .expect("movement count should load")
+        .get(0);
+    assert_eq!(movement_count, 2, "failed adjustment must not be recorded");
+}
+
+#[tokio::test]
+async fn stock_adjustment_validates_product_delta_and_reason() {
+    let db = database().await;
+    let product = create_product(&db, product_input())
+        .await
+        .expect("product should be created");
+
+    let zero_error = adjust_stock(&db, &product.id, 0, "No change")
+        .await
+        .expect_err("zero adjustment should be rejected");
+    assert!(matches!(zero_error, AppError::Validation(message) if message == "Stock adjustment cannot be zero"));
+
+    let reason_error = adjust_stock(&db, &product.id, 1, "  ")
+        .await
+        .expect_err("blank reason should be rejected");
+    assert!(matches!(reason_error, AppError::Validation(message) if message == "Adjustment reason is required"));
+
+    let long_reason_error = adjust_stock(&db, &product.id, 1, &"x".repeat(501))
+        .await
+        .expect_err("overlong reason should be rejected");
+    assert!(matches!(long_reason_error, AppError::Validation(message) if message == "Adjustment reason cannot exceed 500 characters"));
+
+    let product_error = adjust_stock(&db, "missing-product", 1, "Receipt")
+        .await
+        .expect_err("unknown product should be rejected");
+    assert!(matches!(product_error, AppError::Validation(message) if message == "Product not found"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_stock_deductions_are_serialized_without_lock_errors() {
+    let (db, directory) = file_database().await;
+    let product = create_product(&db, product_input())
+        .await
+        .expect("product should be created");
+    adjust_stock(&db, &product.id, 1, "Opening stock")
+        .await
+        .expect("opening stock should succeed");
+
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let db = db.clone();
+        let product_id = product.id.clone();
+        tasks.spawn(async move { adjust_stock(&db, &product_id, -1, "Concurrent sale").await });
+    }
+
+    let mut successes = 0;
+    let mut errors = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        match result.expect("stock adjustment task should not panic") {
+            Ok(_) => successes += 1,
+            Err(error) => errors.push(error),
+        }
+    }
+
+    let final_stock = list_products(&db).await.expect("catalog should load")[0].stock_on_hand;
+    let only_insufficient_stock_errors = errors.iter().all(|error| {
+        matches!(error, AppError::Validation(message) if message == "Insufficient stock")
+    });
+
+    if let DbPool::Sqlite(pool) = &db {
+        pool.close().await;
+    }
+    drop(db);
+    std::fs::remove_dir_all(directory).expect("test database directory should be removed");
+
+    assert_eq!(successes, 1, "only the available unit can be deducted");
+    assert_eq!(errors.len(), 7);
+    assert!(
+        only_insufficient_stock_errors,
+        "serialized contenders should report insufficient stock, not SQLite lock errors: {errors:?}"
+    );
+    assert_eq!(final_stock, 0);
+}

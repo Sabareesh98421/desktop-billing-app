@@ -1,0 +1,121 @@
+use chrono::Utc;
+use uuid::Uuid;
+
+use crate::db::DbPool;
+use crate::domain::{NewProduct, Product};
+use crate::error::{AppError, AppResult};
+
+const MAX_SKU_CHARS: usize = 64;
+const MAX_NAME_CHARS: usize = 200;
+const MAX_UNIT_CHARS: usize = 32;
+const MAX_REASON_CHARS: usize = 500;
+const MAX_TAX_RATE_BPS: i64 = 10_000;
+
+pub async fn create_product(db: &DbPool, input: NewProduct) -> AppResult<Product> {
+    let input = NewProduct {
+        sku: input.sku.trim().to_ascii_uppercase(),
+        name: input.name.trim().to_string(),
+        unit: input.unit.trim().to_string(),
+        ..input
+    };
+    validate_new_product(&input)?;
+
+    let product = Product {
+        id: Uuid::new_v4().to_string(),
+        sku: input.sku,
+        name: input.name,
+        unit: input.unit,
+        unit_price_minor: input.unit_price_minor,
+        tax_rate_bps: input.tax_rate_bps,
+        reorder_level: input.reorder_level,
+        stock_on_hand: 0,
+    };
+    db.insert_product(&product).await?;
+    Ok(product)
+}
+
+pub async fn list_products(db: &DbPool) -> AppResult<Vec<Product>> {
+    db.select_products().await
+}
+
+pub async fn adjust_stock(
+    db: &DbPool,
+    product_id: &str,
+    quantity_delta: i64,
+    reason: &str,
+) -> AppResult<Product> {
+    if quantity_delta == 0 {
+        return Err(AppError::Validation(
+            "Stock adjustment cannot be zero".to_string(),
+        ));
+    }
+
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(AppError::Validation(
+            "Adjustment reason is required".to_string(),
+        ));
+    }
+    if reason.chars().count() > MAX_REASON_CHARS {
+        return Err(AppError::Validation(
+            "Adjustment reason cannot exceed 500 characters".to_string(),
+        ));
+    }
+
+    db.insert_stock_movement(
+        Uuid::new_v4().to_string(),
+        product_id,
+        quantity_delta,
+        reason,
+        Utc::now().to_rfc3339(),
+    )
+    .await
+}
+
+fn validate_new_product(input: &NewProduct) -> AppResult<()> {
+    if input.sku.is_empty() {
+        return Err(AppError::Validation("SKU is required".to_string()));
+    }
+    if input.sku.chars().count() > MAX_SKU_CHARS {
+        return Err(AppError::Validation(
+            "SKU cannot exceed 64 characters".to_string(),
+        ));
+    }
+    if input.name.is_empty() {
+        return Err(AppError::Validation("Product name is required".to_string()));
+    }
+    if input.name.chars().count() > MAX_NAME_CHARS {
+        return Err(AppError::Validation(
+            "Product name cannot exceed 200 characters".to_string(),
+        ));
+    }
+    if input.unit.is_empty() {
+        return Err(AppError::Validation("Unit is required".to_string()));
+    }
+    if input.unit.chars().count() > MAX_UNIT_CHARS {
+        return Err(AppError::Validation(
+            "Unit cannot exceed 32 characters".to_string(),
+        ));
+    }
+    if input.unit_price_minor < 0 {
+        return Err(AppError::Validation(
+            "Unit price cannot be negative".to_string(),
+        ));
+    }
+    if input.tax_rate_bps < 0 {
+        return Err(AppError::Validation(
+            "Tax rate cannot be negative".to_string(),
+        ));
+    }
+    if input.tax_rate_bps > MAX_TAX_RATE_BPS {
+        return Err(AppError::Validation(
+            "Tax rate cannot exceed 100%".to_string(),
+        ));
+    }
+    if input.reorder_level < 0 {
+        return Err(AppError::Validation(
+            "Reorder level cannot be negative".to_string(),
+        ));
+    }
+    Ok(())
+}
