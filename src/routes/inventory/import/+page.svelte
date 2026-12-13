@@ -1,54 +1,118 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import FileUp from '@lucide/svelte/icons/file-up';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import X from '@lucide/svelte/icons/x';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import { appConfig } from '$lib/config';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
-	import {
-		Table,
-		TableBody,
-		TableCell,
-		TableHead,
-		TableHeader,
-		TableRow
-	} from '$lib/components/ui/table';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
+	import type { Product } from '$lib/domain';
+	import { tryAsync } from '$lib/errors';
 	import {
 		adjustStock,
 		createProduct,
 		formatMinorUnits,
-		parseProductDraft
+		listProducts
 	} from '$lib/features/inventory';
+	import {
+		analyzeImportMatrix,
+		parseCsvMatrix,
+		parseMoneyToMinor,
+		parseXlsxMatrix,
+		type CanonicalColumn,
+		type ExtractedImportRow,
+		type ImportAnalysis
+	} from '$lib/features/inventory/import-engine';
 
-	interface ImportPreviewRow {
-		rowNumber: number;
-		sku: string;
-		name: string;
-		unit: string;
-		unitPrice: string;
-		taxRate: string;
-		reorderLevel: string;
-		openingStock: number;
-		error: string | null;
-	}
+	const COLUMN_OPTIONS: { value: CanonicalColumn; label: string }[] = [
+		{ value: 'sku', label: 'SKU / Code' },
+		{ value: 'name', label: 'Product Name' },
+		{ value: 'category', label: 'Category' },
+		{ value: 'unit', label: 'Unit' },
+		{ value: 'qty', label: 'Qty / Stock' },
+		{ value: 'unitCost', label: 'Unit Cost' },
+		{ value: 'sellPrice', label: 'Sell Price' },
+		{ value: 'taxRate', label: 'GST %' },
+		{ value: 'reorderLevel', label: 'Reorder Level' },
+		{ value: 'lineTotal', label: 'Line Total' },
+		{ value: 'ignore', label: 'Ignore' }
+	];
 
-	let rows = $state<ImportPreviewRow[]>([]);
+	const PAGE_SIZE = 8;
+
+	let existingProducts = $state<Product[]>([]);
+	let rawMatrix = $state<string[][]>([]);
+	let columnOverrides = $state<Record<number, CanonicalColumn>>({});
+	let analysis = $state<ImportAnalysis | null>(null);
+	let rows = $state<ExtractedImportRow[]>([]);
+	let expandedRowId = $state<string | null>(null);
+	let showSchemaMapper = $state(false);
+	let pageIndex = $state(0);
+
 	let fileName = $state('');
+	let fileSizeLabel = $state('');
 	let fileError = $state('');
+	let parsing = $state(false);
 	let importing = $state(false);
 	let importResult = $state('');
 
-	function sanitizeFormulaPrefix(cell: string): string {
-		const trimmed = cell.trim();
-		if (/^[=+\-@]/.test(trimmed)) return trimmed.slice(1).trim();
-		return trimmed;
+	let supplierName = $state('');
+	let billRef = $state('');
+	let billDate = $state(
+		new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).format(
+			new Date()
+		)
+	);
+
+	let activeRows = $derived(rows.filter((r) => !r.skipped));
+	let matchedCount = $derived(activeRows.filter((r) => r.dbMatch === 'matched').length);
+	let newCount = $derived(activeRows.filter((r) => r.dbMatch === 'new').length);
+	let reviewCount = $derived(activeRows.filter((r) => r.dbMatch === 'review').length);
+	let billTotalMinor = $derived(activeRows.reduce((sum, r) => sum + r.lineTotalMinor, 0));
+
+	let totalPages = $derived(Math.max(1, Math.ceil(activeRows.length / PAGE_SIZE)));
+	let pagedRows = $derived(
+		activeRows.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE)
+	);
+
+	onMount(() => {
+		void loadExistingProducts();
+	});
+
+	async function loadExistingProducts() {
+		const res = await listProducts();
+		if (res.ok) existingProducts = res.data;
+	}
+
+	function rebuildAnalysis() {
+		if (rawMatrix.length === 0) return;
+		const next = analyzeImportMatrix(rawMatrix, existingProducts, columnOverrides);
+		analysis = next;
+		rows = next.rows;
+		pageIndex = 0;
+	}
+
+	function updateColumnMapping(colIdx: number, mapped: CanonicalColumn) {
+		columnOverrides = { ...columnOverrides, [colIdx]: mapped };
+		rebuildAnalysis();
 	}
 
 	async function handleFileSelect(event: Event) {
 		fileError = '';
 		importResult = '';
 		rows = [];
+		analysis = null;
+		rawMatrix = [];
+		columnOverrides = {};
+
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		if (!file) return;
@@ -58,193 +122,586 @@
 			return;
 		}
 		fileName = file.name;
+		fileSizeLabel =
+			file.size >= 1024 * 1024
+				? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+				: `${Math.max(1, Math.round(file.size / 1024))} KB`;
+
 		const lower = file.name.toLowerCase();
+		parsing = true;
 
-		if (!lower.endsWith('.csv')) {
-			fileError =
-				'CSV instant preview is ready now. Excel (.xlsx), PDF, and bill-photo OCR parsers are tracked in Issue #5.';
-			return;
-		}
-
-		const text = await file.text();
-		const lines = text
-			.split(/\r?\n/)
-			.map((l) => l.trim())
-			.filter(Boolean);
-
-		if (lines.length < 2) {
-			fileError = 'CSV must include a header row and at least one product row.';
-			return;
-		}
-
-		// Expected columns: sku,name,unit,unit_price,tax_rate,reorder_level,opening_stock
-		const parsedRows: ImportPreviewRow[] = [];
-		for (let i = 1; i < Math.min(lines.length, 501); i++) {
-			const cols = lines[i].split(',').map(sanitizeFormulaPrefix);
-			const [sku = '', name = '', unit = 'pcs', unitPrice = '0', taxRate = '18', reorderLevel = '0', stockStr = '0'] = cols;
-			const parsed = parseProductDraft({ sku, name, unit, unitPrice, taxRate, reorderLevel });
-			const openingStock = /^\d+$/.test(stockStr) ? Number(stockStr) : 0;
-			parsedRows.push({
-				rowNumber: i,
-				sku: sku.toUpperCase(),
-				name,
-				unit,
-				unitPrice,
-				taxRate,
-				reorderLevel,
-				openingStock,
-				error: parsed.ok ? null : Object.values(parsed.errors).join('; ')
+		if (lower.endsWith('.csv')) {
+			const res = await tryAsync(() => file.text());
+			parsing = false;
+			if (!res.ok) {
+				fileError = 'Could not read CSV file.';
+				return;
+			}
+			rawMatrix = parseCsvMatrix(res.data);
+		} else if (lower.endsWith('.xlsx')) {
+			const res = await tryAsync(async () => {
+				const buf = await file.arrayBuffer();
+				return parseXlsxMatrix(new Uint8Array(buf));
 			});
+			parsing = false;
+			if (!res.ok) {
+				fileError = `Could not parse Excel (.xlsx) file: ${res.error.message}`;
+				return;
+			}
+			rawMatrix = res.data;
+		} else {
+			parsing = false;
+			fileError =
+				'Excel (.xlsx) and CSV files parse instantly offline. PDF and bill-photo OCR parsers are tracked in Issue #5.';
+			return;
 		}
-		rows = parsedRows;
+
+		if (rawMatrix.length < 2) {
+			fileError = 'Spreadsheet must include a header row and at least one product row.';
+			return;
+		}
+		rebuildAnalysis();
+	}
+
+	function updateRowField(
+		id: string,
+		field: 'name' | 'qty' | 'unitCost' | 'sellPrice',
+		raw: string
+	) {
+		rows = rows.map((r) => {
+			if (r.id !== id) return r;
+			if (field === 'name') {
+				const name = raw.trim();
+				const warning = !name ? 'Missing product name' : r.sellPriceMinor <= 0 ? 'Confirm selling price before commit' : null;
+				return {
+					...r,
+					name: raw,
+					warning,
+					dbMatch: warning ? 'review' : r.matchedProductId ? 'matched' : 'new'
+				};
+			}
+			if (field === 'qty') {
+				const qty = Math.max(0, Math.min(1_000_000, Math.trunc(Number(raw) || 0)));
+				const base = r.unitCostMinor > 0 ? r.unitCostMinor : r.sellPriceMinor;
+				return { ...r, qty, lineTotalMinor: base * qty };
+			}
+			const minor = parseMoneyToMinor(raw);
+			if (minor === null) return r;
+			if (field === 'unitCost') {
+				return { ...r, unitCostMinor: minor, lineTotalMinor: minor * Math.max(r.qty, 1) };
+			}
+			const warning = !r.name.trim() ? 'Missing product name' : minor <= 0 ? 'Confirm selling price before commit' : null;
+			return {
+				...r,
+				sellPriceMinor: minor,
+				warning,
+				dbMatch: warning ? 'review' : r.matchedProductId ? 'matched' : 'new'
+			};
+		});
+	}
+
+	function skipRow(id: string) {
+		rows = rows.map((r) => (r.id === id ? { ...r, skipped: true } : r));
+		const remaining = rows.filter((r) => !r.skipped).length;
+		const maxPage = Math.max(0, Math.ceil(remaining / PAGE_SIZE) - 1);
+		if (pageIndex > maxPage) pageIndex = maxPage;
 	}
 
 	async function commitImport() {
-		if (importing) return;
-		const validRows = rows.filter((r) => !r.error);
-		if (validRows.length === 0) return;
-
+		if (importing || activeRows.length === 0) return;
 		importing = true;
 		fileError = '';
 		importResult = '';
-		let created = 0;
-		let failed = 0;
 
-		for (const row of validRows) {
-			const parsed = parseProductDraft({
+		let created = 0;
+		let restocked = 0;
+		let failed = 0;
+		const createdSkuIds = new Map<string, string>();
+		const reason = billRef.trim()
+			? `Bill import (${billRef.trim()}${supplierName.trim() ? ` · ${supplierName.trim()}` : ''})`
+			: `File import (${fileName || 'spreadsheet'})`;
+
+		for (const row of activeRows) {
+			if (row.dbMatch === 'review') {
+				failed++;
+				continue;
+			}
+			const existingId = row.matchedProductId ?? createdSkuIds.get(row.sku) ?? null;
+			if (existingId) {
+				if (row.qty > 0) {
+					const adj = await adjustStock({
+						productId: existingId,
+						quantityDelta: row.qty,
+						reason
+					});
+					if (adj.ok) restocked++;
+					else failed++;
+				}
+				continue;
+			}
+
+			const createdRes = await createProduct({
 				sku: row.sku,
-				name: row.name,
-				unit: row.unit,
-				unitPrice: row.unitPrice,
-				taxRate: row.taxRate,
+				name: row.name.trim(),
+				unit: row.unit || 'pcs',
+				unitPriceMinor: row.sellPriceMinor,
+				taxRateBps: row.taxRateBps,
 				reorderLevel: row.reorderLevel
 			});
-			if (!parsed.ok) {
-				failed += 1;
+			if (!createdRes.ok) {
+				failed++;
 				continue;
 			}
-			const res = await createProduct(parsed.value);
-			if (!res.ok) {
-				failed += 1;
-				row.error = res.error.message;
-				continue;
-			}
-			if (row.openingStock > 0) {
-				await adjustStock({
-					productId: res.data.id,
-					quantityDelta: row.openingStock,
-					reason: 'Inventory import'
+			createdSkuIds.set(row.sku, createdRes.data.id);
+			created++;
+			if (row.qty > 0) {
+				const adj = await adjustStock({
+					productId: createdRes.data.id,
+					quantityDelta: row.qty,
+					reason
 				});
+				if (adj.ok) restocked++;
+				else failed++;
 			}
-			created += 1;
 		}
 
 		importing = false;
-		importResult = `Imported ${created} product(s)${failed > 0 ? `, ${failed} skipped` : ''}.`;
+		rows = [];
+		analysis = null;
+		rawMatrix = [];
+		await loadExistingProducts();
+		importResult = `Committed: ${created} new SKU(s), ${restocked} stock receipt(s)${failed > 0 ? `, ${failed} skipped/needs review` : ''}.`;
+	}
+
+	function handleShortcut(event: KeyboardEvent) {
+		if (event.key !== 'F9' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+		if (document.querySelector('[role="dialog"]')) return;
+		const target = event.target as HTMLElement | null;
+		if (target?.id === 'quick-agent-input' || target?.hasAttribute('data-global-search')) return;
+		event.preventDefault();
+		void commitImport();
 	}
 </script>
 
 <svelte:head>
 	<title>Import Inventory · Desktop Billing</title>
 </svelte:head>
+<svelte:window onkeydown={handleShortcut} />
 
-<AppShell title="Import Inventory" subtitle="Upload CSV, Excel, PDF, or supplier bill" currentPath="/inventory/import">
-	<div class="space-y-gutter-lg">
-		<div class="flex flex-col gap-gutter-md sm:flex-row sm:items-end sm:justify-between">
-			<div>
-				<h1 class="font-heading text-headline-lg font-bold text-on-surface">
-					Import Inventory (Bill / Excel / PDF / CSV)
-				</h1>
-				<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-					Upload a supplier catalog or stock sheet to preview and add products in bulk.
-				</p>
+<AppShell title="Import Inventory" subtitle="Upload Excel, CSV, or supplier bills" currentPath="/inventory/import">
+	<div class="flex flex-col gap-gutter-md">
+		<!-- Stitch Header with Back to Inventory -->
+		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
+			<div class="flex items-center gap-gutter-sm">
+				<a
+					href="/"
+					aria-label="Back to Inventory"
+					class="inline-flex size-8 items-center justify-center rounded-sm border border-outline-variant bg-surface text-on-surface hover:bg-surface-container-low"
+				>
+					<ArrowLeft class="size-4" aria-hidden="true" />
+				</a>
+				<div>
+					<h1 class="font-heading text-headline-lg font-bold text-on-surface">
+						Import Inventory from Bill or File
+					</h1>
+					<p class="text-body-sm text-on-surface-variant">
+						Upload your Excel (.xlsx) or CSV in your own format — we detect columns, clean data, and cross-check Total rows automatically.
+					</p>
+				</div>
 			</div>
-			<Button href="/" variant="outline" class="rounded-sm">Back to Inventory</Button>
+			{#if analysis}
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					class="rounded-sm bg-surface"
+					onclick={() => (showSchemaMapper = !showSchemaMapper)}
+				>
+					<SlidersHorizontal class="size-4" />
+					{showSchemaMapper ? 'Hide Column Mapper' : 'Map Excel Columns'}
+				</Button>
+			{/if}
 		</div>
 
-		<section class="rounded-card border border-dashed border-outline bg-surface p-gutter-xl text-center">
-			<FileSpreadsheet class="mx-auto size-10 text-primary" />
-			<h2 class="mt-gutter-md font-heading text-headline-md font-semibold text-on-surface">
-				Choose a CSV, Excel (.xlsx), PDF, or Bill file
-			</h2>
-			<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-				CSV columns: <span class="tabular-mono">sku,name,unit,unit_price,tax_rate,reorder_level,opening_stock</span> (max 10 MB)
-			</p>
-			<div class="mt-gutter-md">
-				<label
-					for="inventory-file-upload"
-					class="inline-flex min-h-10 cursor-pointer items-center gap-gutter-sm rounded-sm bg-primary px-gutter-md py-gutter-sm text-label-lg font-semibold text-on-primary hover:bg-primary-container"
-				>
-					<FileUp class="size-4" />
-					Select File
-				</label>
-				<input
-					id="inventory-file-upload"
-					name="inventoryFile"
-					type="file"
-					accept=".csv,.xlsx,.pdf,image/*"
-					class="sr-only"
-					onchange={handleFileSelect}
-				/>
-			</div>
-			{#if fileName}
-				<p class="mt-gutter-sm text-label-sm text-on-surface-variant">Selected: {fileName}</p>
-			{/if}
-		</section>
-
 		{#if fileError}
-			<div class="rounded-card border border-warning bg-warning-container p-gutter-md text-body-sm text-on-warning-container" role="alert">
+			<div class="rounded-card border border-error bg-error-container p-gutter-md text-body-sm text-on-error-container" role="alert">
 				{fileError}
 			</div>
 		{/if}
 		{#if importResult}
 			<div class="flex items-center gap-gutter-sm rounded-card border border-success bg-success-container p-gutter-md text-body-sm text-on-success-container" role="status">
 				<CheckCircle2 class="size-4 shrink-0" />
-				{importResult}
+				<span>{importResult}</span>
 			</div>
 		{/if}
 
-		{#if rows.length > 0}
-			<section class="rounded-card border border-outline-variant bg-surface p-gutter-lg space-y-gutter-md">
-				<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
-					<h2 class="font-heading text-headline-md font-semibold">
-						Import Preview ({rows.length} rows)
-					</h2>
-					<Button class="rounded-sm" disabled={importing} onclick={commitImport}>
-						{importing ? 'Importing…' : 'Confirm & Import Valid Rows'}
-					</Button>
-				</div>
-				<Table>
-					<TableHeader class="bg-surface-container-low">
-						<TableRow>
-							<TableHead>SKU</TableHead>
-							<TableHead>Product</TableHead>
-							<TableHead class="text-right">Price</TableHead>
-							<TableHead class="text-right">GST %</TableHead>
-							<TableHead class="text-right">Opening Stock</TableHead>
-							<TableHead>Status</TableHead>
-						</TableRow>
-					</TableHeader>
-					<TableBody>
-						{#each rows as row (row.rowNumber)}
-							<TableRow>
-								<TableCell class="tabular-mono font-semibold">{row.sku}</TableCell>
-								<TableCell>{row.name}</TableCell>
-								<TableCell class="tabular-mono text-right">{row.unitPrice}</TableCell>
-								<TableCell class="tabular-mono text-right">{row.taxRate}%</TableCell>
-								<TableCell class="tabular-mono text-right">{row.openingStock}</TableCell>
-								<TableCell>
-									{#if row.error}
-										<Badge class="bg-error-container text-on-error-container">{row.error}</Badge>
-									{:else}
-										<Badge class="bg-success-container text-on-success-container">Ready</Badge>
+		<!-- Stitch Top Zone: 7-col Dropzone + 5-col Supplier Bill Details -->
+		<section class="grid grid-cols-1 items-stretch gap-gutter-md lg:grid-cols-12">
+			<!-- Dropzone (7 cols) -->
+			<div class="flex flex-col justify-between gap-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg lg:col-span-7">
+				<label
+					for="bill-file-input"
+					class="flex cursor-pointer flex-col items-center justify-center gap-gutter-xs rounded-card border-2 border-dashed border-outline-variant bg-surface-container-low p-gutter-lg text-center transition-colors hover:border-primary"
+				>
+					<FileUp class="size-7 text-primary" aria-hidden="true" />
+					<span class="font-heading text-title-md font-semibold text-on-surface">
+						Drop supplier bill, Excel (.xlsx), or CSV here
+					</span>
+					<span class="text-body-sm text-on-surface-variant">
+						Supports .xlsx, .csv (sample ready in <span class="tabular-mono">asset/inventory-sample.xlsx</span>) · Max 10 MB
+					</span>
+					<input
+						id="bill-file-input"
+						type="file"
+						accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg"
+						class="sr-only"
+						onchange={handleFileSelect}
+					/>
+				</label>
+
+				{#if fileName}
+					<div class="flex items-center justify-between gap-gutter-sm rounded-sm border border-primary/20 bg-primary-tint/50 px-gutter-md py-gutter-sm">
+						<div class="flex min-w-0 items-center gap-gutter-sm">
+							<FileSpreadsheet class="size-5 shrink-0 text-primary" aria-hidden="true" />
+							<div class="min-w-0">
+								<div class="truncate text-body-sm font-semibold text-on-surface">{fileName}</div>
+								<div class="tabular-mono text-mono-sm text-on-surface-variant">
+									{fileSizeLabel} · {activeRows.length} line items extracted
+									{#if analysis && analysis.skippedBlankRows > 0}
+										· {analysis.skippedBlankRows} blank rows cleaned
 									{/if}
-								</TableCell>
-							</TableRow>
-						{/each}
-					</TableBody>
-				</Table>
+								</div>
+							</div>
+						</div>
+						<Badge class="bg-success-container text-on-success-container">
+							{parsing ? 'Parsing…' : 'Parsed'}
+						</Badge>
+					</div>
+				{/if}
+			</div>
+
+			<!-- Supplier & Bill Metadata (5 cols) -->
+			<div class="flex flex-col justify-between gap-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg lg:col-span-5">
+				<h2 class="font-heading text-headline-md font-semibold text-on-surface">Supplier Bill Details</h2>
+				<div class="grid grid-cols-1 gap-gutter-sm sm:grid-cols-2">
+					<div class="space-y-1 sm:col-span-2">
+						<Label for="import-supplier" class="text-label-sm font-semibold text-on-surface-variant uppercase">
+							Creditor / Supplier
+						</Label>
+						<Input
+							id="import-supplier"
+							placeholder="Supplier or distributor name…"
+							class="rounded-sm"
+							bind:value={supplierName}
+						/>
+					</div>
+					<div class="space-y-1">
+						<Label for="import-bill-ref" class="text-label-sm font-semibold text-on-surface-variant uppercase">
+							Bill / PO Reference
+						</Label>
+						<Input
+							id="import-bill-ref"
+							placeholder="BILL-4418"
+							class="tabular-mono rounded-sm"
+							bind:value={billRef}
+						/>
+					</div>
+					<div class="space-y-1">
+						<Label for="import-bill-date" class="text-label-sm font-semibold text-on-surface-variant uppercase">
+							Bill Date
+						</Label>
+						<Input id="import-bill-date" class="tabular-mono rounded-sm" bind:value={billDate} />
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<!-- Total-Row Self-Verification Banner (utilizing Total rows for calculation check!) -->
+		{#if analysis && analysis.totalCheck.status !== 'not-found'}
+			{@const tc = analysis.totalCheck}
+			<section
+				role="status"
+				class="flex flex-wrap items-center justify-between gap-gutter-md rounded-card border p-gutter-md text-body-sm {tc.status ===
+				'verified'
+					? 'border-success bg-success-container text-on-success-container'
+					: 'border-warning bg-warning-container text-on-warning-container'}"
+			>
+				<div class="flex items-center gap-gutter-sm">
+					{#if tc.status === 'verified'}
+						<CheckCircle2 class="size-5 shrink-0" aria-hidden="true" />
+					{:else}
+						<TriangleAlert class="size-5 shrink-0" aria-hidden="true" />
+					{/if}
+					<div>
+						<p class="font-semibold">
+							{tc.status === 'verified'
+								? `Sheet "${tc.label}" Row Verified (Row ${tc.rowNumber})`
+								: `Sheet "${tc.label}" Row Mismatch Detected (Row ${tc.rowNumber})`}
+						</p>
+						<p class="tabular-mono text-mono-sm">
+							Computed sum: ₹{formatMinorUnits(tc.computedAmountMinor)} ({tc.computedQty} qty)
+							{#if tc.sheetAmountMinor !== null}
+								· Sheet total: ₹{formatMinorUnits(tc.sheetAmountMinor)}
+							{/if}
+							{#if tc.sheetQty !== null}
+								({tc.sheetQty} qty)
+							{/if}
+							{#if tc.amountDeltaMinor !== null && tc.amountDeltaMinor !== 0}
+								· Difference: ₹{formatMinorUnits(Math.abs(tc.amountDeltaMinor))}
+							{/if}
+						</p>
+					</div>
+				</div>
+				<Badge class="bg-surface text-on-surface">Self-Check Eval</Badge>
 			</section>
 		{/if}
+
+		<!-- Interactive Excel Schema Mapper (User's Format -> DB Schema) -->
+		{#if analysis && showSchemaMapper}
+			<section class="space-y-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg">
+				<div>
+					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+						Detected Spreadsheet Structure → Database Mapping
+					</h2>
+					<p class="text-body-sm text-on-surface-variant">
+						We read your Excel headers automatically. Adjust any mapping below to re-clean and re-verify immediately.
+					</p>
+				</div>
+				<div class="grid gap-gutter-sm sm:grid-cols-2 lg:grid-cols-4">
+					{#each analysis.columns as col (col.index)}
+						<label class="flex flex-col gap-1 rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+							<span class="truncate text-label-sm font-semibold text-on-surface">
+								{col.header || `Column ${col.index + 1}`}
+							</span>
+							<span class="tabular-mono truncate text-mono-sm text-on-surface-variant">
+								e.g. {col.sampleValue || '—'}
+							</span>
+							<select
+								value={col.mappedTo}
+								onchange={(e) =>
+									updateColumnMapping(col.index, e.currentTarget.value as CanonicalColumn)}
+								class="mt-1 h-8 rounded-sm border border-outline-variant bg-surface px-2 text-body-sm text-on-surface"
+							>
+								{#each COLUMN_OPTIONS as opt (opt.value)}
+									<option value={opt.value}>{opt.label}</option>
+								{/each}
+							</select>
+						</label>
+					{/each}
+				</div>
+			</section>
+		{/if}
+
+		<!-- Stitch Extracted Products Review Table -->
+		<section class="overflow-hidden rounded-card border border-outline-variant bg-surface">
+			<div class="flex flex-wrap items-center justify-between gap-gutter-md border-b border-outline-variant px-gutter-lg py-gutter-md">
+				<div>
+					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+						Extracted Products Review
+					</h2>
+					<p class="text-body-sm text-on-surface-variant">
+						Edit any name, qty, cost, or selling price inline — click a row chevron to inspect raw spreadsheet data.
+					</p>
+				</div>
+				<div class="tabular-mono flex flex-wrap items-center gap-gutter-sm text-mono-sm text-on-surface-variant">
+					<span>{matchedCount} Matched</span>
+					<span>·</span>
+					<span class="font-semibold text-primary">{newCount} New SKUs</span>
+					{#if reviewCount > 0}
+						<span>·</span>
+						<span class="font-semibold text-warning">{reviewCount} Needs Review</span>
+					{/if}
+				</div>
+			</div>
+
+			<div class="overflow-x-auto">
+				<table class="w-full border-collapse text-left">
+					<thead class="border-b border-outline-variant bg-surface-container-low">
+						<tr>
+							<th scope="col" class="w-10 px-gutter-sm py-2"><span class="sr-only">Inspect</span></th>
+							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Product Name & SKU</th>
+							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Category</th>
+							<th scope="col" class="w-24 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Qty</th>
+							<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Unit Cost</th>
+							<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Sell Price</th>
+							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">DB Match</th>
+							<th scope="col" class="w-12 px-gutter-sm py-2"><span class="sr-only">Skip</span></th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-outline-variant">
+						{#if pagedRows.length === 0}
+							<tr>
+								<td colspan={8} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
+									Upload an Excel (<span class="tabular-mono">.xlsx</span>) or CSV file above to inspect and clean items before committing.
+								</td>
+							</tr>
+						{:else}
+							{#each pagedRows as row (row.id)}
+								{@const isOpen = expandedRowId === row.id}
+								<tr
+									class="transition-colors {row.dbMatch === 'review'
+										? 'bg-warning-container/25 hover:bg-warning-container/35'
+										: row.dbMatch === 'new'
+											? 'bg-primary-tint/20 hover:bg-primary-tint/30'
+											: 'hover:bg-surface-container-low'}"
+								>
+									<td class="px-gutter-sm py-2.5 text-center">
+										<button
+											type="button"
+											aria-expanded={isOpen}
+											aria-label={`Inspect raw row ${row.rowNumber}`}
+											onclick={() => (expandedRowId = isOpen ? null : row.id)}
+											class="inline-flex size-7 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
+										>
+											<ChevronRight
+												class="size-4 transition-transform duration-150 {isOpen ? 'rotate-90' : ''}"
+												aria-hidden="true"
+											/>
+										</button>
+									</td>
+									<td class="px-gutter-md py-2.5">
+										<input
+											type="text"
+											value={row.name}
+											aria-label={`Product name for ${row.sku}`}
+											onchange={(e) => updateRowField(row.id, 'name', e.currentTarget.value)}
+											class="w-full rounded-sm border border-outline-variant bg-surface px-2 py-1 text-body-sm font-semibold text-on-surface"
+										/>
+										<div class="mt-0.5 flex flex-wrap items-center gap-2">
+											<span class="tabular-mono text-mono-sm {row.dbMatch === 'new' ? 'text-primary' : 'text-on-surface-variant'}">
+												{row.dbMatch === 'new' ? 'NEW ' : ''}SKU: {row.sku}
+											</span>
+											{#if row.warning}
+												<span role="alert" class="text-body-sm text-warning">{row.warning}</span>
+											{/if}
+										</div>
+									</td>
+									<td class="px-gutter-md py-2.5 text-body-sm text-on-surface-variant">{row.category}</td>
+									<td class="px-gutter-md py-2.5 text-right">
+										<input
+											type="number"
+											min={0}
+											value={row.qty}
+											aria-label={`Quantity for ${row.sku}`}
+											onchange={(e) => updateRowField(row.id, 'qty', e.currentTarget.value)}
+											class="tabular-mono w-20 rounded-sm border border-outline-variant bg-surface px-2 py-1 text-right text-mono-sm"
+										/>
+									</td>
+									<td class="px-gutter-md py-2.5 text-right">
+										<input
+											type="text"
+											value={formatMinorUnits(row.unitCostMinor)}
+											aria-label={`Unit cost for ${row.sku}`}
+											onchange={(e) => updateRowField(row.id, 'unitCost', e.currentTarget.value)}
+											class="tabular-mono w-24 rounded-sm border border-outline-variant bg-surface px-2 py-1 text-right text-mono-sm"
+										/>
+									</td>
+									<td class="px-gutter-md py-2.5 text-right">
+										<input
+											type="text"
+											value={formatMinorUnits(row.sellPriceMinor)}
+											aria-label={`Sell price for ${row.sku}`}
+											aria-invalid={row.sellPriceMinor <= 0}
+											onchange={(e) => updateRowField(row.id, 'sellPrice', e.currentTarget.value)}
+											class="tabular-mono w-24 rounded-sm border bg-surface px-2 py-1 text-right text-mono-sm {row.sellPriceMinor <=
+											0
+												? 'border-warning'
+												: 'border-outline-variant'}"
+										/>
+									</td>
+									<td class="px-gutter-md py-2.5">
+										{#if row.dbMatch === 'matched'}
+											<Badge class="bg-success-container text-on-success-container">Matched SKU</Badge>
+										{:else if row.dbMatch === 'new'}
+											<Badge class="bg-primary-tint text-on-primary-tint">New SKU</Badge>
+										{:else}
+											<Badge class="bg-warning-container text-on-warning-container">Needs Review</Badge>
+										{/if}
+									</td>
+									<td class="px-gutter-sm py-2.5 text-center">
+										<button
+											type="button"
+											aria-label={`Skip ${row.sku}`}
+											onclick={() => skipRow(row.id)}
+											class="inline-flex size-7 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-error-container hover:text-error"
+										>
+											<X class="size-4" aria-hidden="true" />
+										</button>
+									</td>
+								</tr>
+								{#if isOpen}
+									<tr class="bg-surface-container-low">
+										<td colspan={8} class="px-gutter-xl py-2.5 text-body-sm text-on-surface-variant">
+											Raw row #{row.rowNumber}:
+											<span class="tabular-mono text-mono-sm text-on-surface">"{row.rawLine}"</span>
+											{#if row.existingStock !== null}
+												· Current stock: <span class="tabular-mono font-semibold">{row.existingStock}</span> →
+												New stock: <span class="tabular-mono font-semibold text-success">{row.existingStock + row.qty}</span>
+											{:else}
+												· New catalog item (unit: {row.unit}, reorder: {row.reorderLevel})
+											{/if}
+										</td>
+									</tr>
+								{/if}
+							{/each}
+						{/if}
+					</tbody>
+				</table>
+			</div>
+
+			{#if activeRows.length > PAGE_SIZE}
+				<div class="flex flex-wrap items-center justify-between gap-gutter-sm border-t border-outline-variant bg-surface-container-low px-gutter-lg py-gutter-sm">
+					<span class="tabular-mono text-mono-sm text-on-surface-variant">
+						Page {pageIndex + 1} of {totalPages} · {activeRows.length} items ready
+					</span>
+					<div class="flex items-center gap-1">
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							class="h-7 rounded-sm text-label-sm"
+							disabled={pageIndex === 0}
+							onclick={() => (pageIndex = Math.max(0, pageIndex - 1))}
+						>
+							Prev
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							class="h-7 rounded-sm text-label-sm"
+							disabled={pageIndex >= totalPages - 1}
+							onclick={() => (pageIndex = Math.min(totalPages - 1, pageIndex + 1))}
+						>
+							Next
+						</Button>
+					</div>
+				</div>
+			{/if}
+		</section>
 	</div>
+
+	<!-- Stitch Sticky Bottom Commit Footer -->
+	{#snippet footer()}
+		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
+			<div class="flex items-center gap-gutter-md text-body-sm">
+				<span><strong class="tabular-mono text-mono-md">{activeRows.length}</strong> items extracted</span>
+				<span class="text-on-surface-variant">·</span>
+				<span>Bill Total: <strong class="tabular-mono text-mono-md text-on-surface">₹{formatMinorUnits(billTotalMinor)}</strong></span>
+			</div>
+			<div class="flex items-center gap-gutter-sm">
+				<Button href="/" variant="outline" size="sm" class="min-h-9 rounded-sm">Cancel</Button>
+				<Button
+					type="button"
+					size="sm"
+					class="min-h-9 rounded-sm px-gutter-lg"
+					disabled={importing || activeRows.length === 0}
+					onclick={commitImport}
+				>
+					<span>{importing ? 'Committing…' : 'Commit to Inventory'}</span>
+					<kbd class="tabular-mono ml-1 rounded-sm bg-primary-container px-1.5 py-0.5 text-mono-sm text-on-primary-container">F9</kbd>
+				</Button>
+			</div>
+		</div>
+	{/snippet}
 </AppShell>
