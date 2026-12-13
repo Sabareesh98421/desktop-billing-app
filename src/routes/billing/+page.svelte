@@ -1,22 +1,16 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Plus from '@lucide/svelte/icons/plus';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
-	import Search from '@lucide/svelte/icons/search';
+	import ScanBarcode from '@lucide/svelte/icons/scan-barcode';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import UserSearch from '@lucide/svelte/icons/user-search';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import {
-		Table,
-		TableBody,
-		TableCell,
-		TableHead,
-		TableHeader,
-		TableRow
-	} from '$lib/components/ui/table';
 	import type { Invoice, InvoiceTaxMode, Party, Product, TaxSettings } from '$lib/domain';
 	import {
 		createInvoice,
@@ -37,6 +31,12 @@
 		quantity: number;
 	}
 
+	const invoiceDateLabel = new Intl.DateTimeFormat('en-IN', {
+		day: 'numeric',
+		month: 'short',
+		year: 'numeric'
+	}).format(new Date());
+
 	let products = $state<Product[]>([]);
 	let parties = $state<Party[]>([]);
 	let invoices = $state<Invoice[]>([]);
@@ -44,10 +44,14 @@
 
 	let selectedPartyId = $state('');
 	let newCustomerName = $state('');
+	let showQuickAddParty = $state(false);
 	let taxMode = $state<InvoiceTaxMode>('intra-state');
 	let productQuery = $state('');
+	let searchFocused = $state(false);
+	let activeResultIndex = $state(0);
 	let searchInput = $state<HTMLInputElement | null>(null);
 	let cart = $state<CartLine[]>([]);
+	let expandedLineId = $state<string | null>(null);
 
 	let loading = $state(true);
 	let submitting = $state(false);
@@ -62,10 +66,18 @@
 
 	let matchingProducts = $derived.by(() => {
 		const q = productQuery.trim().toLowerCase();
-		return products
-			.filter((p) => p.stockOnHand > 0)
-			.filter((p) => !q || p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
-			.slice(0, 8);
+		if (!q && !searchFocused) return [];
+		const matches = products.filter(
+			(p) => !q || p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)
+		);
+		if (q) {
+			matches.sort((a, b) => {
+				const aExact = a.sku.toLowerCase() === q ? 0 : 1;
+				const bExact = b.sku.toLowerCase() === q ? 0 : 1;
+				return aExact - bExact;
+			});
+		}
+		return matches.slice(0, 8);
 	});
 
 	let totals = $derived.by(() => {
@@ -75,13 +87,7 @@
 		let igst = 0;
 		let total = 0;
 		for (const item of cart) {
-			const effectiveRate = taxMode === 'none' ? 0 : item.product.taxRateBps;
-			const g = calculateGstBreakdown(
-				item.product.unitPriceMinor * item.quantity,
-				effectiveRate,
-				taxMode === 'inter-state',
-				taxSettings
-			);
+			const g = lineBreakdown(item);
 			taxable += g.taxableMinor;
 			sgst += g.sgstMinor;
 			cgst += g.cgstMinor;
@@ -137,38 +143,55 @@
 		parties = [...parties, res.data];
 		selectedPartyId = res.data.id;
 		newCustomerName = '';
+		showQuickAddParty = false;
 	}
 
 	function addToCart(product: Product) {
+		productQuery = '';
+		searchFocused = false;
+		activeResultIndex = 0;
+		if (product.stockOnHand <= 0) {
+			errorMessage = `${product.name} is out of stock. Add stock in Inventory first.`;
+			return;
+		}
+		errorMessage = '';
 		const existing = cart.find((c) => c.product.id === product.id);
 		if (existing) {
 			if (existing.quantity < product.stockOnHand) {
 				cart = cart.map((c) =>
 					c.product.id === product.id ? { ...c, quantity: c.quantity + 1 } : c
 				);
+			} else {
+				errorMessage = `Only ${product.stockOnHand} ${product.unit} available in stock for ${product.name}.`;
 			}
 			return;
 		}
 		cart = [...cart, { product, quantity: 1 }];
-		productQuery = '';
 	}
 
-	function updateQuantity(productId: string, rawQty: string, inputEl: HTMLInputElement) {
+	function commitQuantity(productId: string, rawQty: string, inputEl: HTMLInputElement) {
 		const item = cart.find((c) => c.product.id === productId);
 		if (!item) return;
-		const qty = Number(rawQty);
-		if (!Number.isSafeInteger(qty) || qty <= 0) {
+		const parsed = Number(rawQty.trim());
+		if (!Number.isSafeInteger(parsed) || parsed <= 0) {
 			inputEl.value = String(item.quantity);
 			return;
 		}
-		const clamped = Math.min(qty, item.product.stockOnHand);
-		inputEl.value = String(clamped);
-		cart = cart.map((c) => (c.product.id === productId ? { ...c, quantity: clamped } : c));
+		if (parsed > item.product.stockOnHand) {
+			const clamped = Math.max(1, item.product.stockOnHand);
+			errorMessage = `Only ${item.product.stockOnHand} ${item.product.unit} available in stock for ${item.product.name}.`;
+			inputEl.value = String(clamped);
+			cart = cart.map((c) => (c.product.id === productId ? { ...c, quantity: clamped } : c));
+			return;
+		}
+		errorMessage = '';
+		cart = cart.map((c) => (c.product.id === productId ? { ...c, quantity: parsed } : c));
 	}
 
 	function removeFromCart(productId: string) {
 		const removed = cart.find((c) => c.product.id === productId);
 		cart = cart.filter((c) => c.product.id !== productId);
+		if (expandedLineId === productId) expandedLineId = null;
 		if (!removed) return;
 		if (undoRemoved) clearTimeout(undoRemoved.timer);
 		const timer = setTimeout(() => {
@@ -188,7 +211,7 @@
 	}
 
 	async function handleSaveInvoice() {
-		if (submitting) return;
+		if (submitting || loading) return;
 		errorMessage = '';
 		successMessage = '';
 		if (!selectedPartyId) {
@@ -215,9 +238,12 @@
 			undoRemoved = null;
 		}
 		cart = [];
+		expandedLineId = null;
 		taxMode = 'intra-state';
-		successMessage = `Invoice saved (₹${formatMinorUnits(res.data.grandTotalMinor)}). Stock & ledger updated.`;
 		await loadAll();
+		if (!errorMessage) {
+			successMessage = `Invoice saved (₹${formatMinorUnits(res.data.grandTotalMinor)}). Stock & ledger updated.`;
+		}
 	}
 
 	async function handleReverse(invoiceId: string) {
@@ -226,25 +252,47 @@
 		errorMessage = '';
 		successMessage = '';
 		const res = await reverseInvoice(invoiceId);
-		reversingId = null;
 		if (!res.ok) {
+			reversingId = null;
 			errorMessage = res.error.message;
 			return;
 		}
-		successMessage = 'Invoice reversed — stock restored and credit entry posted.';
 		await loadAll();
+		reversingId = null;
+		if (!errorMessage) {
+			successMessage = 'Invoice reversed — stock restored and credit entry posted.';
+		}
 	}
 
 	function handleKeys(event: KeyboardEvent) {
+		if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
 		const target = event.target as HTMLElement | null;
 		if (target?.id === 'quick-agent-input' || target?.hasAttribute('data-global-search')) return;
 		if (event.key === 'F2') {
 			event.preventDefault();
+			searchFocused = true;
 			searchInput?.focus();
 		} else if (event.key === 'F9') {
 			event.preventDefault();
 			void handleSaveInvoice();
 		}
+	}
+
+	function handleSearchFocusOut(event: FocusEvent) {
+		const container = event.currentTarget as HTMLElement | null;
+		if (!container?.contains(event.relatedTarget as Node | null)) {
+			searchFocused = false;
+		}
+	}
+
+	function lineBreakdown(item: CartLine) {
+		const effectiveRate = taxMode === 'none' ? 0 : item.product.taxRateBps;
+		return calculateGstBreakdown(
+			item.product.unitPriceMinor * item.quantity,
+			effectiveRate,
+			taxMode === 'inter-state',
+			taxSettings
+		);
 	}
 </script>
 
@@ -253,24 +301,53 @@
 </svelte:head>
 <svelte:window onkeydown={handleKeys} />
 
-<AppShell title="Billing Counter" subtitle="Keyboard-first invoicing (F2 search · F9 save)" currentPath="/billing">
-	<div class="space-y-gutter-md">
-		<!-- Stitch Counter Header with Keyboard Hints -->
+<AppShell title="Billing Counter" subtitle="Keyboard-first invoicing" currentPath="/billing">
+	<div class="flex flex-col gap-gutter-md">
+		<!-- Stitch Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
-			<div class="flex items-center gap-gutter-sm">
+			<div class="flex flex-wrap items-center gap-gutter-sm">
 				<h1 class="font-heading text-headline-lg font-bold text-on-surface">Billing Counter</h1>
 				<span class="tabular-mono rounded-sm bg-surface-container px-gutter-sm py-0.5 text-mono-sm text-on-surface-variant">
-					{taxMode === 'intra-state' ? 'GST (SGST+CGST)' : taxMode === 'inter-state' ? 'IGST' : 'NON-GST'}
+					NEW · {taxMode === 'intra-state' ? 'GST' : taxMode === 'inter-state' ? 'IGST' : 'NON-GST'}
 				</span>
 			</div>
-			<span class="hidden text-body-sm text-on-surface-variant md:inline">
-				<kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F2</kbd>
-				Add item
-				<span class="mx-1.5">·</span>
-				<kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F9</kbd>
-				Save invoice
-			</span>
+
+			<div class="flex flex-wrap items-center gap-gutter-md">
+				<!-- Compact 3-way Tax Mode Toggle (crisp contrast) -->
+				<div
+					class="inline-flex rounded-sm border border-outline-variant bg-surface p-0.5"
+					role="group"
+					aria-label="Invoice tax mode"
+				>
+					{#each [
+						{ id: 'intra-state', label: 'GST (SGST+CGST)' },
+						{ id: 'inter-state', label: 'IGST' },
+						{ id: 'none', label: 'Non-GST' }
+					] as mode (mode.id)}
+						<button
+							type="button"
+							aria-pressed={taxMode === mode.id}
+							onclick={() => (taxMode = mode.id as InvoiceTaxMode)}
+							class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {taxMode ===
+							mode.id
+								? 'bg-primary text-on-primary'
+								: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
+						>
+							{mode.label}
+						</button>
+					{/each}
+				</div>
+
+				<span class="hidden text-body-sm text-on-surface-variant lg:inline">
+					<kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F2</kbd>
+					Add item
+					<span class="mx-1.5">·</span>
+					<kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F9</kbd>
+					Save invoice
+				</span>
+			</div>
 		</div>
+
 		{#if errorMessage}
 			<div class="rounded-card border border-error bg-error-container p-gutter-md text-body-sm text-on-error-container" role="alert">
 				{errorMessage}
@@ -282,16 +359,53 @@
 			</div>
 		{/if}
 
-		<div class="grid gap-gutter-lg lg:grid-cols-12">
-			<!-- Left: Product Entry & Cart -->
-			<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg lg:col-span-8">
-				<div class="grid gap-gutter-md sm:grid-cols-2">
-					<div class="space-y-gutter-xs">
-						<Label for="party-select">Customer</Label>
+		<!-- Stitch Top Full-Width Strip: Customer / Party + Terms + Date -->
+		<section
+			aria-label="Customer details"
+			class="flex flex-col justify-between gap-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-md md:flex-row md:items-end"
+		>
+			<div class="flex-1 space-y-gutter-xs">
+				<div class="flex items-center justify-between gap-gutter-sm">
+					<Label for={showQuickAddParty ? 'quick-party' : 'party-select'} class="text-label-lg font-semibold text-on-surface">
+						Customer / Party
+					</Label>
+					<button
+						type="button"
+						onclick={() => (showQuickAddParty = !showQuickAddParty)}
+						class="cursor-pointer text-label-sm font-semibold text-primary hover:underline"
+					>
+						{showQuickAddParty ? 'Cancel new customer' : '+ New customer'}
+					</button>
+				</div>
+
+				{#if showQuickAddParty}
+					<form
+						class="flex gap-gutter-xs"
+						onsubmit={(e) => {
+							e.preventDefault();
+							void quickAddCustomer();
+						}}
+					>
+						<Input
+							id="quick-party"
+							class="rounded-sm"
+							placeholder="Enter customer / clinic / store name…"
+							bind:value={newCustomerName}
+						/>
+						<Button type="submit" size="sm" class="min-h-10 rounded-sm">
+							<Plus class="size-4" /> Add
+						</Button>
+					</form>
+				{:else}
+					<div class="relative">
+						<UserSearch
+							class="pointer-events-none absolute top-1/2 left-gutter-sm size-4 -translate-y-1/2 text-on-surface-variant"
+							aria-hidden="true"
+						/>
 						<select
 							id="party-select"
 							bind:value={selectedPartyId}
-							class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md"
+							class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface pr-gutter-md pl-9 text-body-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
 						>
 							<option value="">Select customer…</option>
 							{#each parties as party (party.id)}
@@ -299,257 +413,320 @@
 							{/each}
 						</select>
 					</div>
-					<div class="space-y-gutter-xs">
-						<Label for="quick-party">Quick add customer</Label>
-						<form
-							class="flex gap-gutter-xs"
-							onsubmit={(e) => {
-								e.preventDefault();
-								void quickAddCustomer();
-							}}
-						>
-							<Input id="quick-party" class="rounded-sm" placeholder="Walk-in / Clinic name" bind:value={newCustomerName} />
-							<Button type="submit" variant="outline" class="rounded-sm">
-								<Plus /> Add
-							</Button>
-						</form>
-					</div>
+				{/if}
+			</div>
+
+			<div class="flex shrink-0 items-center gap-gutter-lg">
+				<div>
+					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Terms</span>
+					<span class="text-body-md text-on-surface">Immediate / Cash</span>
+				</div>
+				<div>
+					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Invoice Date</span>
+					<span class="tabular-mono text-mono-sm text-on-surface">{invoiceDateLabel}</span>
+				</div>
+			</div>
+		</section>
+
+		<!-- Stitch Full-Width Line-Item Entry & Table -->
+		<section
+			aria-label="Invoice line items"
+			class="rounded-card border border-outline-variant bg-surface"
+		>
+			<div
+				class="flex flex-col gap-gutter-xs rounded-t-card border-b border-outline-variant bg-surface-container-low p-gutter-md"
+				onfocusout={handleSearchFocusOut}
+			>
+				<div class="flex items-center justify-between gap-gutter-sm">
+					<Label for="counter-search" class="text-label-lg font-semibold text-on-surface">
+						Add line item
+					</Label>
+					<span class="tabular-mono text-mono-sm text-on-surface-variant">
+						Press F2 to focus · Enter to add
+					</span>
 				</div>
 
-				<div class="space-y-gutter-xs">
-					<Label for="counter-search">Scan or search product (F2)</Label>
-					<div class="relative">
-						<Search class="pointer-events-none absolute top-1/2 left-gutter-sm size-4 -translate-y-1/2 text-on-surface-variant" />
-						<Input
-							bind:ref={searchInput}
-							id="counter-search"
-							type="search"
-							placeholder="Type SKU or product name, press Enter to add…"
-							class="rounded-sm pl-gutter-xl"
-							bind:value={productQuery}
-							onkeydown={(e) => {
-								if (e.key === 'Enter' && matchingProducts.length > 0) {
-									e.preventDefault();
-									addToCart(matchingProducts[0]);
-								}
-							}}
-						/>
-					</div>
-					{#if matchingProducts.length > 0}
-						<div class="mt-gutter-xs flex flex-wrap gap-gutter-xs">
-							{#each matchingProducts as p (p.id)}
-								<Button type="button" size="sm" variant="outline" class="rounded-sm" onclick={() => addToCart(p)}>
-									<span class="tabular-mono font-semibold">{p.sku}</span>
-									<span>{p.name}</span>
-									<span class="tabular-mono text-on-surface-variant">({p.stockOnHand})</span>
-								</Button>
-							{/each}
+				<div class="relative">
+					<ScanBarcode
+						class="pointer-events-none absolute top-1/2 left-gutter-sm size-4 -translate-y-1/2 text-on-surface-variant"
+						aria-hidden="true"
+					/>
+					<Input
+						bind:ref={searchInput}
+						id="counter-search"
+						type="search"
+						role="combobox"
+						aria-expanded={searchFocused}
+						aria-controls="counter-search-results"
+						aria-autocomplete="list"
+						placeholder="Scan barcode or type product name / SKU…"
+						class="rounded-sm bg-surface pl-9"
+						bind:value={productQuery}
+						onfocus={() => {
+							searchFocused = true;
+							activeResultIndex = 0;
+						}}
+						oninput={() => {
+							searchFocused = true;
+							activeResultIndex = 0;
+						}}
+						onkeydown={(e) => {
+							if (e.key === 'ArrowDown' && matchingProducts.length > 0) {
+								e.preventDefault();
+								searchFocused = true;
+								activeResultIndex = (activeResultIndex + 1) % matchingProducts.length;
+							} else if (e.key === 'ArrowUp' && matchingProducts.length > 0) {
+								e.preventDefault();
+								searchFocused = true;
+								activeResultIndex = (activeResultIndex - 1 + matchingProducts.length) % matchingProducts.length;
+							} else if (e.key === 'Enter' && matchingProducts.length > 0) {
+								e.preventDefault();
+								addToCart(matchingProducts[activeResultIndex] ?? matchingProducts[0]);
+							} else if (e.key === 'Escape') {
+								searchFocused = false;
+							}
+						}}
+					/>
+
+					{#if searchFocused}
+						<div
+							id="counter-search-results"
+							role="listbox"
+							aria-label="Matching products"
+							class="absolute inset-x-0 top-full z-40 mt-1 overflow-hidden rounded-sm border border-outline-variant bg-surface shadow-sm"
+						>
+							{#if matchingProducts.length === 0}
+								<div class="flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm text-body-sm text-on-surface-variant">
+									<span>
+										{productQuery.trim()
+											? `No products matching "${productQuery.trim()}".`
+											: 'No products in inventory yet.'}
+									</span>
+									<a href="/" class="text-label-sm font-semibold text-primary hover:underline">
+										Open Inventory →
+									</a>
+								</div>
+							{:else}
+								<div class="divide-y divide-outline-variant">
+									{#each matchingProducts as p, idx (p.id)}
+										<button
+											type="button"
+											role="option"
+											aria-selected={idx === activeResultIndex}
+											onclick={() => addToCart(p)}
+											class="flex w-full cursor-pointer items-center justify-between gap-gutter-md px-gutter-md py-2 text-left text-body-sm transition-colors hover:bg-surface-container-low {idx ===
+											activeResultIndex
+												? 'bg-primary-tint/50'
+												: ''} {p.stockOnHand <= 0 ? 'opacity-65' : ''}"
+										>
+											<div class="min-w-0">
+												<span class="font-semibold text-on-surface">{p.name}</span>
+												<span class="tabular-mono ml-2 text-mono-sm text-on-surface-variant">{p.sku}</span>
+											</div>
+											<div class="tabular-mono flex shrink-0 items-center gap-gutter-md text-mono-sm">
+												<span class="text-on-surface">₹{formatMinorUnits(p.unitPriceMinor)}</span>
+												<span class={p.stockOnHand > 0 ? 'text-success' : 'text-error'}>
+													{p.stockOnHand > 0 ? `${p.stockOnHand} in stock` : 'Out of stock'}
+												</span>
+											</div>
+										</button>
+									{/each}
+								</div>
+							{/if}
 						</div>
 					{/if}
 				</div>
+			</div>
 
-				<Table>
-					<TableHeader class="bg-surface-container-low">
-						<TableRow>
-							<TableHead>Item</TableHead>
-							<TableHead class="text-right">Qty</TableHead>
-							<TableHead class="text-right">Rate</TableHead>
-							<TableHead class="text-right">GST</TableHead>
-							<TableHead class="text-right">Remove</TableHead>
-						</TableRow>
-					</TableHeader>
-					<TableBody>
+			<!-- Line Items Table (Stitch full-width columns) -->
+			<div class="overflow-x-auto">
+				<table class="w-full border-collapse text-left">
+					<thead class="border-b border-outline-variant bg-surface-container-low">
+						<tr>
+							<th scope="col" class="w-10 px-gutter-sm py-gutter-sm"><span class="sr-only">Details</span></th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Product</th>
+							<th scope="col" class="w-28 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Qty</th>
+							<th scope="col" class="w-32 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Unit Price</th>
+							<th scope="col" class="w-24 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">GST</th>
+							<th scope="col" class="w-36 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Line Total</th>
+							<th scope="col" class="w-12 px-gutter-sm py-gutter-sm"><span class="sr-only">Remove</span></th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-outline-variant">
 						{#if cart.length === 0}
-							<TableRow>
-								<TableCell colspan={5} class="py-gutter-lg text-center text-body-sm text-on-surface-variant">
-									Pick a product above or press F2 to start billing.
-								</TableCell>
-							</TableRow>
+							<tr>
+								<td colspan={7} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
+									Scan a barcode or press <kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F2</kbd> to add your first line item.
+								</td>
+							</tr>
 						{:else}
 							{#each cart as item (item.product.id)}
-								<TableRow>
-									<TableCell>
-										<span class="tabular-mono text-label-sm text-on-surface-variant">{item.product.sku}</span>
-										<p class="font-medium">{item.product.name}</p>
-									</TableCell>
-									<TableCell class="text-right">
-										<Input
+								{@const bd = lineBreakdown(item)}
+								{@const isOpen = expandedLineId === item.product.id}
+								<tr class="transition-colors hover:bg-surface-container-low">
+									<td class="px-gutter-sm py-gutter-sm text-center">
+										<button
+											type="button"
+											aria-expanded={isOpen}
+											aria-label={`Tax details for ${item.product.name}`}
+											onclick={() => (expandedLineId = isOpen ? null : item.product.id)}
+											class="inline-flex size-7 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
+										>
+											<ChevronRight
+												class="size-4 transition-transform duration-150 {isOpen ? 'rotate-90' : ''}"
+												aria-hidden="true"
+											/>
+										</button>
+									</td>
+									<td class="px-gutter-md py-gutter-sm">
+										<div class="text-body-md font-semibold text-on-surface">{item.product.name}</div>
+										<div class="tabular-mono text-mono-sm text-on-surface-variant">
+											{item.product.sku} · Stock: {item.product.stockOnHand} {item.product.unit}
+										</div>
+									</td>
+									<td class="px-gutter-md py-gutter-sm text-right">
+										<input
 											type="number"
 											min={1}
 											max={item.product.stockOnHand}
 											aria-label={`Quantity for ${item.product.name}`}
-											class="tabular-mono ml-auto w-20 rounded-sm text-right"
-											value={String(item.quantity)}
-											oninput={(e) => updateQuantity(item.product.id, e.currentTarget.value, e.currentTarget)}
+											class="tabular-mono ml-auto h-8 w-20 rounded-sm border border-outline-variant bg-surface px-2 text-right text-mono-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+											value={item.quantity}
+											onchange={(e) => commitQuantity(item.product.id, e.currentTarget.value, e.currentTarget)}
+											onblur={(e) => commitQuantity(item.product.id, e.currentTarget.value, e.currentTarget)}
 										/>
-									</TableCell>
-									<TableCell class="tabular-mono text-right">₹{formatMinorUnits(item.product.unitPriceMinor)}</TableCell>
-									<TableCell class="tabular-mono text-right">
+									</td>
+									<td class="tabular-mono px-gutter-md py-gutter-sm text-right text-mono-md text-on-surface">
+										₹{formatMinorUnits(item.product.unitPriceMinor)}
+									</td>
+									<td class="tabular-mono px-gutter-md py-gutter-sm text-right text-mono-sm text-on-surface-variant">
 										{taxMode === 'none' ? '0%' : formatTaxRate(item.product.taxRateBps)}
-									</TableCell>
-									<TableCell class="text-right">
-										<Button
+									</td>
+									<td class="tabular-mono px-gutter-md py-gutter-sm text-right text-mono-md font-semibold text-on-surface">
+										₹{formatMinorUnits(bd.totalMinor)}
+									</td>
+									<td class="px-gutter-sm py-gutter-sm text-center">
+										<button
 											type="button"
-											size="icon-sm"
-											variant="ghost"
 											aria-label={`Remove ${item.product.name}`}
 											onclick={() => removeFromCart(item.product.id)}
+											class="inline-flex size-8 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-error-container hover:text-error"
 										>
-											<Trash2 class="size-4" />
-										</Button>
-									</TableCell>
-								</TableRow>
+											<Trash2 class="size-4" aria-hidden="true" />
+										</button>
+									</td>
+								</tr>
+								{#if isOpen}
+									<tr class="bg-surface-container-low">
+										<td colspan={7} class="px-gutter-xl py-gutter-sm text-body-sm text-on-surface-variant">
+											<div class="tabular-mono flex flex-wrap items-center gap-gutter-lg text-mono-sm">
+												<span>Taxable: ₹{formatMinorUnits(bd.taxableMinor)}</span>
+												{#if taxMode === 'intra-state'}
+													<span>SGST: +₹{formatMinorUnits(bd.sgstMinor)}</span>
+													<span>CGST: +₹{formatMinorUnits(bd.cgstMinor)}</span>
+												{:else if taxMode === 'inter-state'}
+													<span>IGST: +₹{formatMinorUnits(bd.igstMinor)}</span>
+												{:else}
+													<span>Non-GST Bill (₹0.00 tax)</span>
+												{/if}
+											</div>
+										</td>
+									</tr>
+								{/if}
 							{/each}
 						{/if}
-					</TableBody>
-				</Table>
-			</section>
-
-			<!-- Right: Live GST Totals & Save -->
-			<aside class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg lg:col-span-4">
-				<div class="flex items-center justify-between gap-gutter-sm">
-					<h2 class="font-heading text-headline-md font-semibold">Invoice Summary</h2>
-					{#if taxMode === 'none'}
-						<Badge class="bg-warning-container text-on-warning-container">Non-GST Bill</Badge>
-					{/if}
-				</div>
-				<div class="grid grid-cols-3 gap-gutter-xs" role="group" aria-label="Invoice tax mode">
-					<Button
-						type="button"
-						size="sm"
-						variant={taxMode === 'intra-state' ? 'default' : 'outline'}
-						aria-pressed={taxMode === 'intra-state'}
-						title="Intra-State (SGST + CGST)"
-						class="rounded-sm px-gutter-xs text-label-sm"
-						onclick={() => (taxMode = 'intra-state')}
-					>
-						GST
-					</Button>
-					<Button
-						type="button"
-						size="sm"
-						variant={taxMode === 'inter-state' ? 'default' : 'outline'}
-						aria-pressed={taxMode === 'inter-state'}
-						class="rounded-sm px-gutter-xs text-label-sm"
-						onclick={() => (taxMode = 'inter-state')}
-					>
-						IGST
-					</Button>
-					<Button
-						type="button"
-						size="sm"
-						variant={taxMode === 'none' ? 'default' : 'outline'}
-						aria-pressed={taxMode === 'none'}
-						class="rounded-sm px-gutter-xs text-label-sm"
-						onclick={() => (taxMode = 'none')}
-					>
-						No GST
-					</Button>
-				</div>
-
-				<dl class="space-y-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md text-body-sm">
-					<div class="flex justify-between">
-						<dt class="text-on-surface-variant">{taxMode === 'none' ? 'Subtotal' : 'Taxable Subtotal'}</dt>
-						<dd class="tabular-mono">₹{formatMinorUnits(totals.taxable)}</dd>
-					</div>
-					{#if taxMode === 'intra-state'}
-						<div class="flex justify-between">
-							<dt class="text-on-surface-variant">State GST (SGST)</dt>
-							<dd class="tabular-mono">+₹{formatMinorUnits(totals.sgst)}</dd>
-						</div>
-						<div class="flex justify-between">
-							<dt class="text-on-surface-variant">Central GST (CGST)</dt>
-							<dd class="tabular-mono">+₹{formatMinorUnits(totals.cgst)}</dd>
-						</div>
-					{:else if taxMode === 'inter-state'}
-						<div class="flex justify-between">
-							<dt class="text-on-surface-variant">Integrated GST (IGST)</dt>
-							<dd class="tabular-mono">+₹{formatMinorUnits(totals.igst)}</dd>
-						</div>
-					{:else}
-						<div class="flex justify-between">
-							<dt class="text-on-surface-variant">GST (Exempt / Non-GST)</dt>
-							<dd class="tabular-mono">₹0.00</dd>
-						</div>
-					{/if}
-					<div class="flex justify-between border-t border-outline-variant pt-gutter-sm font-bold text-on-surface">
-						<dt>Grand Total</dt>
-						<dd class="tabular-mono text-mono-md">₹{formatMinorUnits(totals.total)}</dd>
-					</div>
-				</dl>
-			</aside>
-		</div>
+					</tbody>
+				</table>
+			</div>
+		</section>
 
 		<!-- Recent Invoices (with append-only Reversal) -->
-		<section class="rounded-card border border-outline-variant bg-surface p-gutter-lg space-y-gutter-md">
-			<h2 class="font-heading text-headline-md font-semibold">Recent Invoices</h2>
-			<Table>
-				<TableHeader class="bg-surface-container-low">
-					<TableRow>
-						<TableHead>Customer</TableHead>
-						<TableHead>Status</TableHead>
-						<TableHead class="text-right">Total</TableHead>
-						<TableHead class="text-right">Action</TableHead>
-					</TableRow>
-				</TableHeader>
-				<TableBody>
-					{#if invoices.length === 0}
-						<TableRow>
-							<TableCell colspan={4} class="py-gutter-md text-center text-body-sm text-on-surface-variant">
-								No invoices posted yet.
-							</TableCell>
-						</TableRow>
-					{:else}
-						{#each invoices as inv (inv.id)}
-							<TableRow>
-								<TableCell class="font-medium">{inv.partyName}</TableCell>
-								<TableCell>
-									{#if reversedInvoiceIds.has(inv.id)}
-										<Badge class="bg-warning-container text-on-warning-container">reversed</Badge>
-									{:else}
-										<Badge class={inv.status === 'posted' ? 'bg-success-container text-on-success-container' : 'bg-error-container text-on-error-container'}>
-											{inv.status}
-										</Badge>
-									{/if}
-								</TableCell>
-								<TableCell class="tabular-mono text-right font-semibold">₹{formatMinorUnits(inv.grandTotalMinor)}</TableCell>
-								<TableCell class="text-right">
-									{#if inv.status === 'posted' && !inv.reversalOfId && !reversedInvoiceIds.has(inv.id)}
-										<Button
-											type="button"
-											size="sm"
-											variant="outline"
-											class="rounded-sm"
-											disabled={reversingId === inv.id}
-											onclick={() => handleReverse(inv.id)}
-										>
-											<RotateCcw class="size-4" /> {reversingId === inv.id ? 'Reversing…' : 'Reverse'}
-										</Button>
-									{/if}
-								</TableCell>
-							</TableRow>
-						{/each}
-					{/if}
-				</TableBody>
-			</Table>
+		<section class="overflow-hidden rounded-card border border-outline-variant bg-surface">
+			<div class="border-b border-outline-variant px-gutter-lg py-gutter-md">
+				<h2 class="font-heading text-headline-md font-semibold text-on-surface">Recent Invoices</h2>
+			</div>
+			<div class="overflow-x-auto">
+				<table class="w-full border-collapse text-left">
+					<thead class="border-b border-outline-variant bg-surface-container-low">
+						<tr>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Customer</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Status</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Total</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Action</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-outline-variant">
+						{#if invoices.length === 0}
+							<tr>
+								<td colspan={4} class="px-gutter-lg py-gutter-lg text-center text-body-sm text-on-surface-variant">
+									No invoices posted yet.
+								</td>
+							</tr>
+						{:else}
+							{#each invoices as inv (inv.id)}
+								<tr class="hover:bg-surface-container-low">
+									<td class="px-gutter-md py-gutter-sm text-body-md font-medium text-on-surface">{inv.partyName}</td>
+									<td class="px-gutter-md py-gutter-sm">
+										{#if reversedInvoiceIds.has(inv.id)}
+											<Badge class="bg-warning-container text-on-warning-container">Reversed</Badge>
+										{:else if inv.reversalOfId}
+											<Badge class="bg-error-container text-on-error-container">Reversal Entry</Badge>
+										{:else}
+											<Badge class="bg-success-container text-on-success-container">{inv.status}</Badge>
+										{/if}
+									</td>
+									<td class="tabular-mono px-gutter-md py-gutter-sm text-right text-mono-md font-semibold text-on-surface">
+										₹{formatMinorUnits(inv.grandTotalMinor)}
+									</td>
+									<td class="px-gutter-md py-gutter-sm text-right">
+										{#if inv.status === 'posted' && !inv.reversalOfId && !reversedInvoiceIds.has(inv.id)}
+											<Button
+												type="button"
+												size="sm"
+												variant="outline"
+												class="rounded-sm"
+												disabled={reversingId === inv.id}
+												onclick={() => handleReverse(inv.id)}
+											>
+												<RotateCcw class="size-4" /> {reversingId === inv.id ? 'Reversing…' : 'Reverse'}
+											</Button>
+										{/if}
+									</td>
+								</tr>
+							{/each}
+						{/if}
+					</tbody>
+				</table>
+			</div>
 		</section>
 	</div>
 
+	<!-- Stitch Sticky Bottom Totals Footer -->
 	{#snippet footer()}
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md" aria-label="Live invoice totals">
-			<div class="flex flex-wrap items-center gap-gutter-lg">
+			<div class="flex flex-wrap items-center gap-gutter-xl">
 				<div>
 					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Subtotal</span>
 					<span class="tabular-mono text-mono-md text-on-surface">₹{formatMinorUnits(totals.taxable)}</span>
 				</div>
-				<div>
-					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">
-						{taxMode === 'intra-state' ? 'SGST + CGST' : taxMode === 'inter-state' ? 'IGST' : 'Tax'}
-					</span>
-					<span class="tabular-mono text-mono-md text-on-surface">
-						₹{formatMinorUnits(totals.sgst + totals.cgst + totals.igst)}
-					</span>
-				</div>
+				{#if taxMode === 'intra-state'}
+					<div>
+						<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">SGST + CGST</span>
+						<span class="tabular-mono text-mono-md text-on-surface">
+							₹{formatMinorUnits(totals.sgst + totals.cgst)}
+						</span>
+					</div>
+				{:else if taxMode === 'inter-state'}
+					<div>
+						<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">IGST</span>
+						<span class="tabular-mono text-mono-md text-on-surface">₹{formatMinorUnits(totals.igst)}</span>
+					</div>
+				{:else}
+					<div>
+						<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Tax</span>
+						<span class="tabular-mono text-mono-md text-on-surface-variant">Non-GST</span>
+					</div>
+				{/if}
 				<div>
 					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Total</span>
 					<span class="tabular-mono text-mono-lg font-semibold text-on-surface">
@@ -569,7 +746,7 @@
 		</div>
 	{/snippet}
 
-	<!-- Stitch Reversible Undo Toast (centered above sticky footer so it never collides with bottom-right Agent FAB) -->
+	<!-- Stitch Reversible Undo Toast -->
 	{#if undoRemoved}
 		<div
 			role="status"
