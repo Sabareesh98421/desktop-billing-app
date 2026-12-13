@@ -3,16 +3,42 @@
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import FileUp from '@lucide/svelte/icons/file-up';
+	import Plus from '@lucide/svelte/icons/plus';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import X from '@lucide/svelte/icons/x';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import MetricCharts from '$lib/components/metric-charts.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
+	import {
+		Dialog,
+		DialogContent,
+		DialogDescription,
+		DialogHeader,
+		DialogTitle
+	} from '$lib/components/ui/dialog';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
 	import type { Invoice, Product } from '$lib/domain';
+	import type { AgentQueryResult } from '$lib/features/agent/engine';
 	import { listInvoices } from '$lib/features/billing';
 	import { formatMinorUnits, getStockStatus, listProducts } from '$lib/features/inventory';
 	import { computeReportsAnalytics } from '$lib/features/reports/analytics';
-	import { tr } from '$lib/i18n/state.svelte';
+	import { getAppLanguage, tr } from '$lib/i18n/state.svelte';
 	import { loadPageState, savePageState } from '$lib/state/persist';
+
+	interface CustomDashboardView {
+		id: string;
+		name: string;
+		showKpis: boolean;
+		showCharts: boolean;
+		showActivity: boolean;
+		showPinnedAgent: boolean;
+	}
+
+	interface SavedAgentWidget extends AgentQueryResult {
+		pinned?: boolean;
+	}
 
 	let products = $state<Product[]>([]);
 	let invoices = $state<Invoice[]>([]);
@@ -20,6 +46,28 @@
 	let offlineNotice = $state(false);
 	let expandedId = $state<string | null>(null);
 	let stateHydrated = $state(false);
+	let customDashboards = $state<CustomDashboardView[]>([]);
+	let activeDashId = $state<string>('default');
+	let pinnedAgentWidgets = $state<SavedAgentWidget[]>([]);
+
+	let createModalOpen = $state(false);
+	let newDashName = $state('');
+	let newDashShowKpis = $state(true);
+	let newDashShowCharts = $state(true);
+	let newDashShowActivity = $state(true);
+	let newDashShowPinnedAgent = $state(true);
+
+	let activeCustomDash = $derived(
+		activeDashId === 'default'
+			? null
+			: (customDashboards.find((d) => d.id === activeDashId) ?? null)
+	);
+	let showKpis = $derived(activeCustomDash ? activeCustomDash.showKpis : true);
+	let showCharts = $derived(activeCustomDash ? activeCustomDash.showCharts : true);
+	let showActivity = $derived(activeCustomDash ? activeCustomDash.showActivity : true);
+	let showPinnedAgent = $derived(activeCustomDash ? activeCustomDash.showPinnedAgent : pinnedAgentWidgets.length > 0);
+	let pageHeading = $derived(activeCustomDash ? activeCustomDash.name : tr('dashboard.title'));
+	let lang = $derived(getAppLanguage());
 	let analytics = $derived(computeReportsAnalytics(products, invoices));
 
 	// Live 7-day sales sparkline points computed from netInvoices
@@ -88,15 +136,57 @@
 
 	$effect(() => {
 		if (!stateHydrated) return;
-		savePageState('dashboard', { expandedId });
+		savePageState('dashboard', { expandedId, activeDashId, customDashboards });
 	});
 
 	onMount(() => {
-		const saved = loadPageState<{ expandedId: string | null }>('dashboard', { expandedId: null });
+		const saved = loadPageState<{
+			expandedId: string | null;
+			activeDashId: string;
+			customDashboards: CustomDashboardView[];
+		}>('dashboard', {
+			expandedId: null,
+			activeDashId: 'default',
+			customDashboards: []
+		});
 		expandedId = saved.expandedId;
+		customDashboards = Array.isArray(saved.customDashboards) ? saved.customDashboards : [];
+		activeDashId =
+			saved.activeDashId === 'default' ||
+			customDashboards.some((d) => d.id === saved.activeDashId)
+				? saved.activeDashId
+				: 'default';
+
+		const savedAgent = loadPageState<{ history: SavedAgentWidget[] }>('agent', { history: [] });
+		pinnedAgentWidgets = Array.isArray(savedAgent.history)
+			? savedAgent.history.filter((h) => h.pinned)
+			: [];
+
 		stateHydrated = true;
 		void load();
 	});
+
+	function createDashboardView(event: SubmitEvent) {
+		event.preventDefault();
+		const name = newDashName.trim() || 'Custom Dashboard';
+		const view: CustomDashboardView = {
+			id: crypto.randomUUID(),
+			name,
+			showKpis: newDashShowKpis,
+			showCharts: newDashShowCharts,
+			showActivity: newDashShowActivity,
+			showPinnedAgent: newDashShowPinnedAgent
+		};
+		customDashboards = [...customDashboards, view];
+		activeDashId = view.id;
+		newDashName = '';
+		createModalOpen = false;
+	}
+
+	function deleteCustomDashboard(id: string) {
+		customDashboards = customDashboards.filter((d) => d.id !== id);
+		if (activeDashId === id) activeDashId = 'default';
+	}
 
 	async function load() {
 		loading = true;
@@ -136,14 +226,69 @@
 		<!-- Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
 			<div>
-				<h1 class="font-heading text-headline-lg font-bold text-on-surface">{tr('dashboard.title')}</h1>
+				<h1 class="font-heading text-headline-lg font-bold text-on-surface">{pageHeading}</h1>
 				<p class="text-body-sm text-on-surface-variant">{tr('dashboard.workspace')} · {todayLabel}</p>
 			</div>
-			<div class="flex items-center gap-gutter-sm">
+			<div class="flex flex-wrap items-center gap-gutter-sm">
 				<Button href="/inventory/import" variant="outline" size="sm" class="rounded-sm bg-surface">
 					<FileUp class="size-4" /> {tr('inventory.importFile')}
 				</Button>
+				<Button
+					type="button"
+					size="sm"
+					class="rounded-sm"
+					onclick={() => (createModalOpen = true)}
+				>
+					<Plus class="size-4" />
+					{lang === 'ta' ? 'புதிய முகப்பு' : 'New Dashboard'}
+				</Button>
 			</div>
+		</div>
+
+		<!-- Stitch Dashboard View Switcher -->
+		<div class="flex items-center gap-gutter-xs overflow-x-auto border-b border-outline-variant pb-2">
+			<button
+				type="button"
+				aria-pressed={activeDashId === 'default'}
+				onclick={() => (activeDashId = 'default')}
+				class="shrink-0 cursor-pointer rounded-sm px-gutter-md py-1 text-label-sm font-semibold transition-colors {activeDashId ===
+				'default'
+					? 'bg-primary-tint text-on-primary-tint'
+					: 'border border-outline-variant bg-surface text-on-surface-variant hover:text-on-surface'}"
+			>
+				{lang === 'ta' ? 'முதன்மை முகப்பு' : 'Main Overview'}
+			</button>
+			{#each customDashboards as view (view.id)}
+				<div
+					class="inline-flex shrink-0 items-center overflow-hidden rounded-sm {activeDashId === view.id
+						? 'bg-primary-tint text-on-primary-tint'
+						: 'border border-outline-variant bg-surface text-on-surface-variant'}"
+				>
+					<button
+						type="button"
+						aria-pressed={activeDashId === view.id}
+						onclick={() => (activeDashId = view.id)}
+						class="cursor-pointer px-gutter-md py-1 text-label-sm font-semibold hover:text-on-surface"
+					>
+						{view.name}
+					</button>
+					<button
+						type="button"
+						aria-label={`Remove ${view.name}`}
+						onclick={() => deleteCustomDashboard(view.id)}
+						class="cursor-pointer px-1.5 py-1 opacity-75 hover:opacity-100"
+					>
+						<X class="size-3.5" aria-hidden="true" />
+					</button>
+				</div>
+			{/each}
+			<a
+				href="/agent"
+				class="ml-auto inline-flex shrink-0 items-center gap-1 text-label-sm font-semibold text-primary hover:underline"
+			>
+				<SlidersHorizontal class="size-3.5" aria-hidden="true" />
+				<span>{lang === 'ta' ? 'தனிப்பயன் உருவாக்கி' : 'Custom Builder'}</span>
+			</a>
 		</div>
 
 		{#if offlineNotice}
@@ -156,6 +301,7 @@
 		{/if}
 
 		<!-- Stitch Asymmetric Summary Row: 3 / 3 / 6 of 12 cols -->
+		{#if showKpis}
 		<section aria-label="Business summary" class="grid grid-cols-1 items-stretch gap-gutter-md md:grid-cols-12">
 			<!-- Narrow Card 1: Today's Sales (3 cols) -->
 			<article
@@ -262,11 +408,36 @@
 				</div>
 			</article>
 		</section>
+		{/if}
 
 		<!-- Live Metric & Bar Charts (7-Day Sales Trend + Top SKUs Stock Value) -->
-		<MetricCharts {analytics} showReportsLink={true} />
+		{#if showCharts}
+			<MetricCharts {analytics} showReportsLink={true} />
+		{/if}
+
+		{#if showPinnedAgent && pinnedAgentWidgets.length > 0}
+			<section class="space-y-gutter-sm">
+				<div class="flex items-center justify-between gap-gutter-sm">
+					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+						{tr('agent.pinnedTitle')} ({pinnedAgentWidgets.length})
+					</h2>
+					<a href="/agent" class="text-label-sm font-semibold text-primary hover:underline">
+						{lang === 'ta' ? 'உதவியாளர் திற →' : 'Manage in Agent →'}
+					</a>
+				</div>
+				<div class="grid gap-gutter-md sm:grid-cols-2 lg:grid-cols-3">
+					{#each pinnedAgentWidgets as w (w.id)}
+						<article class="space-y-gutter-xs rounded-card border border-primary/30 bg-surface p-gutter-md">
+							<p class="text-label-lg font-semibold text-primary">{w.prompt}</p>
+							<p class="text-body-sm text-on-surface">{w.summary}</p>
+						</article>
+					{/each}
+				</div>
+			</section>
+		{/if}
 
 		<!-- Stitch Recent Activity Table with Single-Row Expandable Details -->
+		{#if showActivity}
 		<section
 			aria-label="Recent business activity"
 			class="overflow-hidden rounded-card border border-outline-variant bg-surface"
@@ -387,5 +558,63 @@
 				</table>
 			</div>
 		</section>
+		{/if}
 	</div>
+
+	<!-- Stitch Create New Dashboard Modal -->
+	<Dialog bind:open={createModalOpen}>
+		<DialogContent class="sm:max-w-md">
+			<DialogHeader>
+				<DialogTitle>{lang === 'ta' ? 'புதிய முகப்பு உருவாக்கு' : 'Create New Dashboard'}</DialogTitle>
+				<DialogDescription>
+					{lang === 'ta'
+						? 'உங்கள் பணியிடத்திற்கு தேவையான அளவீடுகளைத் தேர்ந்தெடுக்கவும்.'
+						: 'Pick a name and choose which live widgets to show in this view.'}
+				</DialogDescription>
+			</DialogHeader>
+			<form class="space-y-gutter-md" onsubmit={createDashboardView}>
+				<div class="space-y-gutter-xs">
+					<Label for="new-dash-name" class="text-label-sm font-semibold text-on-surface-variant uppercase">
+						{lang === 'ta' ? 'முகப்பு பெயர்' : 'Dashboard Name'}
+					</Label>
+					<Input
+						id="new-dash-name"
+						required
+						placeholder="e.g. Sales & GST Shift View"
+						class="rounded-sm"
+						bind:value={newDashName}
+					/>
+				</div>
+				<div class="space-y-2">
+					<p class="text-label-sm font-semibold text-on-surface-variant uppercase">
+						{lang === 'ta' ? 'சேர்க்க வேண்டிய பகுதிகள்' : 'Widgets to Include'}
+					</p>
+					<label class="flex cursor-pointer items-center gap-2 text-body-sm text-on-surface">
+						<input type="checkbox" bind:checked={newDashShowKpis} class="rounded-sm" />
+						<span>{lang === 'ta' ? 'இன்றைய விற்பனை & குறைந்த இருப்பு' : "Today's Sales, Low Stock & 7-Day Trend"}</span>
+					</label>
+					<label class="flex cursor-pointer items-center gap-2 text-body-sm text-on-surface">
+						<input type="checkbox" bind:checked={newDashShowCharts} class="rounded-sm" />
+						<span>{lang === 'ta' ? '7 நாள் விற்பனை & சரக்கு வரைபடங்கள்' : '7-Day Sales & Top SKUs Charts'}</span>
+					</label>
+					<label class="flex cursor-pointer items-center gap-2 text-body-sm text-on-surface">
+						<input type="checkbox" bind:checked={newDashShowActivity} class="rounded-sm" />
+						<span>{tr('dashboard.recentActivity')}</span>
+					</label>
+					<label class="flex cursor-pointer items-center gap-2 text-body-sm text-on-surface">
+						<input type="checkbox" bind:checked={newDashShowPinnedAgent} class="rounded-sm" />
+						<span>{tr('agent.pinnedTitle')}</span>
+					</label>
+				</div>
+				<div class="flex justify-end gap-gutter-sm pt-gutter-xs">
+					<Button type="button" variant="outline" size="sm" class="rounded-sm" onclick={() => (createModalOpen = false)}>
+						{tr('common.cancel')}
+					</Button>
+					<Button type="submit" size="sm" class="rounded-sm">
+						{lang === 'ta' ? 'உருவாக்கு' : 'Create Dashboard'}
+					</Button>
+				</div>
+			</form>
+		</DialogContent>
+	</Dialog>
 </AppShell>
