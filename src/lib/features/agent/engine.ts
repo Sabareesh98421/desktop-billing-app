@@ -136,7 +136,7 @@ export function runAgentQuery(
 		low.includes('சரக்கு') ||
 		low.includes('பொரு');
 	const asksSales =
-		/\b(sales?|revenue|today|earned|income|turnover|total)\b/i.test(low) ||
+		/\b(sales?|revenue|today|earned|income|turnover|sold)\b/i.test(low) ||
 		low.includes('விற்பனை') ||
 		low.includes('இன்று') ||
 		low.includes('இன்றைய');

@@ -79,6 +79,14 @@ describe('Agent query engine & internal self-eval', () => {
 		expect(res.evalReport.passedCount).toBe(3);
 	});
 
+	it('answers "How many total products are there ?" with product/stock count, NOT sales', () => {
+		const res = runAgentQuery('How many total products are there ?', SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en', NOW);
+		expect(res.summary).toContain('2 SKU(s)');
+		expect(res.summary).toContain('50 units');
+		expect(res.summary).not.toContain('Total net posted sales');
+		expect(res.evalReport.status).toBe('pass');
+	});
+
 	it('does not misroute "tell me about today\'s sales" to low stock', () => {
 		const res = runAgentQuery("tell me about today's sales", SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en', NOW);
 		expect(res.summary).toContain('1,180.00');

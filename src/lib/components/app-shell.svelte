@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
@@ -66,8 +66,10 @@
 	let lang = $state<AppLanguage>('en');
 	let agentQuery = $state('');
 	let agentRunning = $state(false);
+	let agentPendingPrompt = $state('');
 	let agentError = $state('');
-	let agentResult = $state<AgentQueryResult | null>(null);
+	let agentHistory = $state<AgentQueryResult[]>([]);
+	let agentScrollEl = $state<HTMLElement | null>(null);
 	let agentPos = $state<{ x: number; y: number } | null>(null);
 	let dragState = $state<{ startX: number; startY: number; origX: number; origY: number } | null>(
 		null
@@ -188,22 +190,39 @@
 		if (agentPos) agentPos = clampAgentPosition(agentPos.x, agentPos.y);
 	}
 
-	async function runQuickAgent(event: SubmitEvent) {
-		event.preventDefault();
-		const q = agentQuery.trim();
+	async function scrollAgentToBottom() {
+		await tick();
+		if (agentScrollEl) {
+			agentScrollEl.scrollTop = agentScrollEl.scrollHeight;
+		}
+	}
+
+	async function submitQuickPrompt(raw: string) {
+		const q = raw.trim();
 		if (!q || agentRunning) return;
+		agentQuery = '';
+		agentPendingPrompt = q;
 		agentRunning = true;
 		agentError = '';
+		await scrollAgentToBottom();
 		const [pRes, iRes] = await Promise.all([listProducts(), listInvoices()]);
 		agentRunning = false;
+		agentPendingPrompt = '';
 		if (!pRes.ok || !iRes.ok) {
-			agentResult = null;
 			agentError = t(lang, 'agent.offlineError');
+			await scrollAgentToBottom();
 			return;
 		}
 		searchProducts = pRes.data;
 		searchInvoices = iRes.data;
-		agentResult = runAgentQuery(q, pRes.data, iRes.data, lang);
+		const res = runAgentQuery(q, pRes.data, iRes.data, lang);
+		agentHistory = [...agentHistory.slice(-19), res];
+		await scrollAgentToBottom();
+	}
+
+	async function runQuickAgent(event: SubmitEvent) {
+		event.preventDefault();
+		await submitQuickPrompt(agentQuery);
 	}
 
 	const icons = {
@@ -672,7 +691,7 @@
 				bind:this={agentPanelEl}
 				aria-label="Quick Query Agent"
 				style={agentPos ? `left:${agentPos.x}px;top:${agentPos.y}px;right:auto;bottom:auto;` : undefined}
-				class="fixed right-gutter-lg z-50 flex w-[var(--layout-agent-drawer-width)] flex-col overflow-hidden rounded-card border border-outline-variant bg-surface shadow-sm {footer
+				class="fixed right-3 z-50 flex max-h-[min(32rem,calc(100dvh-6rem))] w-[min(25rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-card border border-outline-variant bg-surface shadow-sm sm:right-gutter-lg {footer
 					? 'bottom-24'
 					: 'bottom-gutter-lg'}"
 			>
@@ -681,13 +700,25 @@
 					tabindex="-1"
 					aria-label="Quick Query Agent controls"
 					onpointerdown={startAgentDrag}
-					class="flex touch-none cursor-move select-none items-center justify-between gap-gutter-sm border-b border-outline-variant bg-surface-container-low px-gutter-md py-1.5"
+					class="flex shrink-0 touch-none cursor-move select-none items-center justify-between gap-gutter-sm border-b border-outline-variant bg-surface-container-low px-gutter-md py-1.5"
 				>
 					<div class="flex items-center gap-1.5 text-label-sm font-semibold text-primary uppercase">
 						<GripHorizontal class="size-4" aria-hidden="true" />
 						<span>{t(lang, 'agent.dragTitle')}</span>
 					</div>
 					<div class="flex items-center gap-1">
+						{#if agentHistory.length > 0}
+							<button
+								type="button"
+								onclick={() => {
+									agentHistory = [];
+									agentError = '';
+								}}
+								class="cursor-pointer rounded-sm px-1.5 py-0.5 text-label-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
+							>
+								Clear
+							</button>
+						{/if}
 						<a
 							href="/agent"
 							title="Expand to full view"
@@ -709,13 +740,79 @@
 						</button>
 					</div>
 				</header>
-				<div class="max-h-72 flex-1 space-y-gutter-sm overflow-y-auto p-gutter-md text-body-sm">
-					<p class="text-on-surface-variant">
-						Ask in <span class="font-semibold text-on-surface">தமிழ்</span> or English — e.g.
-						<span class="tabular-mono">"how stocks that we have?"</span>,
-						<span class="tabular-mono">"இன்றைய விற்பனை?"</span>, or
-						<span class="tabular-mono">"low stock"</span>.
-					</p>
+				<div
+					bind:this={agentScrollEl}
+					class="min-h-40 flex-1 space-y-gutter-sm overflow-y-auto p-gutter-md text-body-sm"
+				>
+					{#if agentHistory.length === 0 && !agentPendingPrompt}
+						<p class="text-on-surface-variant">
+							Ask in <span class="font-semibold text-on-surface">தமிழ்</span> or English:
+						</p>
+						<div class="flex flex-wrap gap-1.5">
+							{#each (lang === 'ta'
+								? ['மொத்த இருப்பு எவ்வளவு?', 'இன்றைய விற்பனை?', 'குறைந்த இருப்பு']
+								: ['How many total products?', "Today's sales?", 'Low stock items']) as chip (chip)}
+								<button
+									type="button"
+									onclick={() => void submitQuickPrompt(chip)}
+									class="cursor-pointer rounded-sm border border-outline-variant bg-surface-container-low px-2 py-1 text-label-sm text-on-surface hover:border-primary hover:bg-primary-tint/40"
+								>
+									{chip}
+								</button>
+							{/each}
+						</div>
+					{/if}
+
+					{#each agentHistory as entry (entry.id)}
+						<div class="space-y-1.5">
+							<div class="flex justify-end">
+								<p class="max-w-[85%] rounded-sm bg-primary px-2.5 py-1.5 text-body-sm text-on-primary">
+									{entry.prompt}
+								</p>
+							</div>
+							<div
+								class="space-y-gutter-xs rounded-sm border p-gutter-sm {entry.blocked
+									? 'border-error bg-error-container text-on-error-container'
+									: 'border-outline-variant bg-surface-container-low text-on-surface'}"
+							>
+								<div class="flex items-center justify-between gap-gutter-xs">
+									<span class="text-label-sm font-semibold text-on-surface-variant">{t(lang, 'agent.answer')}</span>
+									<span
+										class="tabular-mono rounded-sm px-1.5 py-0.5 text-label-sm font-semibold {entry
+											.evalReport.status === 'pass'
+											? 'bg-success-container text-on-success-container'
+											: 'bg-error-container text-on-error-container'}"
+									>
+										Eval {entry.evalReport.passedCount}/{entry.evalReport.totalCount}
+									</span>
+								</div>
+								<p>{entry.summary}</p>
+								{#if entry.metrics.length > 0}
+									<div class="flex flex-wrap gap-1.5 pt-1">
+										{#each entry.metrics as m (m.label)}
+											<span class="tabular-mono rounded-sm border border-outline-variant bg-surface px-1.5 py-0.5 text-mono-sm">
+												{m.label}: <strong>{m.value}</strong>
+											</span>
+										{/each}
+									</div>
+								{/if}
+							</div>
+						</div>
+					{/each}
+
+					{#if agentPendingPrompt}
+						<div class="space-y-1.5">
+							<div class="flex justify-end">
+								<p class="max-w-[85%] rounded-sm bg-primary px-2.5 py-1.5 text-body-sm text-on-primary">
+									{agentPendingPrompt}
+								</p>
+							</div>
+							<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-body-sm text-on-surface-variant">
+								{t(lang, 'common.loading')}
+							</div>
+						</div>
+					{/if}
+
 					{#if agentError}
 						<div
 							role="alert"
@@ -724,37 +821,8 @@
 							{agentError}
 						</div>
 					{/if}
-					{#if agentResult}
-						<div
-							class="space-y-gutter-xs rounded-sm border p-gutter-sm {agentResult.blocked
-								? 'border-error bg-error-container text-on-error-container'
-								: 'border-outline-variant bg-surface-container-low text-on-surface'}"
-						>
-							<div class="flex items-center justify-between gap-gutter-xs">
-								<span class="text-label-sm font-semibold text-on-surface-variant">{t(lang, 'agent.answer')}</span>
-								<span
-									class="tabular-mono rounded-sm px-1.5 py-0.5 text-label-sm font-semibold {agentResult
-										.evalReport.status === 'pass'
-										? 'bg-success-container text-on-success-container'
-										: 'bg-error-container text-on-error-container'}"
-								>
-									Eval {agentResult.evalReport.passedCount}/{agentResult.evalReport.totalCount}
-								</span>
-							</div>
-							<p>{agentResult.summary}</p>
-							{#if agentResult.metrics.length > 0}
-								<div class="flex flex-wrap gap-1.5 pt-1">
-									{#each agentResult.metrics as m (m.label)}
-										<span class="tabular-mono rounded-sm border border-outline-variant bg-surface px-1.5 py-0.5 text-mono-sm">
-											{m.label}: <strong>{m.value}</strong>
-										</span>
-									{/each}
-								</div>
-							{/if}
-						</div>
-					{/if}
 				</div>
-				<form class="flex gap-gutter-xs border-t border-outline-variant p-gutter-sm" onsubmit={runQuickAgent}>
+				<form class="flex shrink-0 gap-gutter-xs border-t border-outline-variant p-gutter-sm" onsubmit={runQuickAgent}>
 					<Input
 						id="quick-agent-input"
 						name="agentQuery"
