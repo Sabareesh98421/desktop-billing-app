@@ -65,8 +65,23 @@ function pickText(lang: AppLanguage, promptHasTamil: boolean, en: string, ta: st
 	return en;
 }
 
-const ACTIVE_INVOICE_WHERE =
-	"status = 'posted' AND reversal_of_id IS NULL AND id NOT IN (SELECT reversal_of_id FROM invoices WHERE reversal_of_id IS NOT NULL)";
+const ACTIVE_INVOICE_WHERE = [
+	"status = 'posted'",
+	'  AND reversal_of_id IS NULL',
+	'  AND id NOT IN (',
+	'    SELECT reversal_of_id',
+	'    FROM invoices',
+	'    WHERE reversal_of_id IS NOT NULL',
+	'  )'
+].join('\n');
+
+export function prettifySql(sql: string): string {
+	const trimmed = sql.trim();
+	if (trimmed.includes('\n')) return trimmed;
+	return trimmed
+		.replace(/\s+(FROM|LEFT JOIN|INNER JOIN|RIGHT JOIN|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT)\b/gi, '\n$1')
+		.replace(/\s+(AND|OR)\b/gi, '\n  $1');
+}
 
 export function runAgentQuery(
 	rawPrompt: string,
@@ -166,7 +181,17 @@ export function runAgentQuery(
 		const status = getStockStatus(matchedProduct);
 		const safeSku = matchedProduct.sku.replace(/'/g, "''");
 		expectedToken = `${matchedProduct.stockOnHand} ${matchedProduct.unit}`;
-		sqlPreview = `SELECT p.sku, p.name, COALESCE(SUM(sm.quantity_delta), 0) AS stock_on_hand, p.unit_price_minor FROM products p LEFT JOIN stock_movements sm ON sm.product_id = p.id WHERE p.sku = '${safeSku}' GROUP BY p.id;`;
+		sqlPreview = [
+			'SELECT',
+			'  p.sku,',
+			'  p.name,',
+			'  COALESCE(SUM(sm.quantity_delta), 0) AS stock_on_hand,',
+			'  p.unit_price_minor',
+			'FROM products p',
+			'LEFT JOIN stock_movements sm ON sm.product_id = p.id',
+			`WHERE p.sku = '${safeSku}'`,
+			'GROUP BY p.id;'
+		].join('\n');
 		metrics = [
 			{ label: L('On Hand', 'கையிருப்பு'), value: expectedToken },
 			{ label: L('Unit Price', 'விலை'), value: `₹${formatMinorUnits(matchedProduct.unitPriceMinor)}` },
@@ -179,8 +204,18 @@ export function runAgentQuery(
 	} else if (asksLowStock) {
 		const flagged = [...outOfStockItems, ...lowStockItems];
 		expectedToken = `${flagged.length}`;
-		sqlPreview =
-			'SELECT p.sku, p.name, COALESCE(SUM(sm.quantity_delta), 0) AS stock_on_hand, p.reorder_level FROM products p LEFT JOIN stock_movements sm ON sm.product_id = p.id GROUP BY p.id HAVING stock_on_hand <= p.reorder_level ORDER BY stock_on_hand ASC;';
+		sqlPreview = [
+			'SELECT',
+			'  p.sku,',
+			'  p.name,',
+			'  COALESCE(SUM(sm.quantity_delta), 0) AS stock_on_hand,',
+			'  p.reorder_level',
+			'FROM products p',
+			'LEFT JOIN stock_movements sm ON sm.product_id = p.id',
+			'GROUP BY p.id',
+			'HAVING stock_on_hand <= p.reorder_level',
+			'ORDER BY stock_on_hand ASC;'
+		].join('\n');
 		metrics = [
 			{ label: L('Low Stock', 'குறைந்த இருப்பு'), value: `${lowStockItems.length} SKUs` },
 			{ label: L('Out of Stock', 'இருப்பு இல்லை'), value: `${outOfStockItems.length} SKUs` },
@@ -207,8 +242,21 @@ export function runAgentQuery(
 		const count = isToday ? todaysInvoices.length : netInvoices.length;
 		expectedToken = `₹${formatMinorUnits(amount)}`;
 		sqlPreview = isToday
-			? `SELECT COUNT(*) AS bill_count, COALESCE(SUM(grand_total_minor), 0) AS sales_minor FROM invoices WHERE ${ACTIVE_INVOICE_WHERE} AND date(created_at, 'localtime') = date('now', 'localtime');`
-			: `SELECT COUNT(*) AS bill_count, COALESCE(SUM(grand_total_minor), 0) AS sales_minor FROM invoices WHERE ${ACTIVE_INVOICE_WHERE};`;
+			? [
+					'SELECT',
+					'  COUNT(*) AS bill_count,',
+					'  COALESCE(SUM(grand_total_minor), 0) AS sales_minor',
+					'FROM invoices',
+					`WHERE ${ACTIVE_INVOICE_WHERE}`,
+					"  AND date(created_at, 'localtime') = date('now', 'localtime');"
+				].join('\n')
+			: [
+					'SELECT',
+					'  COUNT(*) AS bill_count,',
+					'  COALESCE(SUM(grand_total_minor), 0) AS sales_minor',
+					'FROM invoices',
+					`WHERE ${ACTIVE_INVOICE_WHERE};`
+				].join('\n');
 		metrics = [
 			{ label: isToday ? L("Today's Sales", 'இன்றைய விற்பனை') : L('Net Sales', 'நிகர விற்பனை'), value: expectedToken },
 			{ label: L('Posted Bills', 'பதிவான பில்கள்'), value: `${count}` },
@@ -225,8 +273,13 @@ export function runAgentQuery(
 				);
 	} else if (asksStock) {
 		expectedToken = `${totalUnits}`;
-		sqlPreview =
-			'SELECT COUNT(DISTINCT p.id) AS total_skus, COALESCE(SUM(sm.quantity_delta), 0) AS total_units FROM products p LEFT JOIN stock_movements sm ON sm.product_id = p.id;';
+		sqlPreview = [
+			'SELECT',
+			'  COUNT(DISTINCT p.id) AS total_skus,',
+			'  COALESCE(SUM(sm.quantity_delta), 0) AS total_units',
+			'FROM products p',
+			'LEFT JOIN stock_movements sm ON sm.product_id = p.id;'
+		].join('\n');
 		metrics = [
 			{ label: L('Total SKUs', 'மொத்த SKU'), value: `${totalSkus}` },
 			{ label: L('Total Units', 'மொத்த அளவு'), value: expectedToken },
@@ -250,7 +303,18 @@ export function runAgentQuery(
 		}
 	} else if (asksInvoiceOrDues) {
 		expectedToken = `₹${formatMinorUnits(totalSalesMinor)}`;
-		sqlPreview = `SELECT id, party_name, grand_total_minor, status, created_at FROM invoices WHERE ${ACTIVE_INVOICE_WHERE} ORDER BY created_at DESC LIMIT 10;`;
+		sqlPreview = [
+			'SELECT',
+			'  id,',
+			'  party_name,',
+			'  grand_total_minor,',
+			'  status,',
+			'  created_at',
+			'FROM invoices',
+			`WHERE ${ACTIVE_INVOICE_WHERE}`,
+			'ORDER BY created_at DESC',
+			'LIMIT 10;'
+		].join('\n');
 		const latest = netInvoices[0];
 		metrics = [
 			{ label: L('Active Invoices', 'செயலில் உள்ள பில்கள்'), value: `${netInvoices.length}` },
@@ -267,8 +331,46 @@ export function runAgentQuery(
 					'பில்கள் இன்னும் பதிவு செய்யப்படவில்லை (₹0.00). பில்லிங் கவுண்டரில் முதல் பில்லை உருவாக்கவும்.'
 				);
 	} else {
+		const asksOverview =
+			/\b(summary|snapshot|overview|report|store|shop|dashboard|business|status)\b/i.test(low) ||
+			low.includes('சுருக்கம்') ||
+			low.includes('கடை');
+		if (!asksOverview) {
+			const checks: AgentEvalCheck[] = [
+				{
+					id: 'read_only_sql',
+					label: L('Store Scope Guard', 'கடை வரம்பு சோதனை'),
+					passed: true,
+					detail: L(
+						'Skipped SQL execution because the prompt is outside billing, inventory, and invoice scope.',
+						'கேள்வி பில்லிங்/சரக்கு வரம்பிற்கு வெளியே உள்ளதால் SQL இயக்கப்படவில்லை.'
+					)
+				}
+			];
+			return {
+				id,
+				prompt,
+				summary: L(
+					'This assistant only answers questions about your store inventory, sales, low stock, and invoices. Try asking "How many total products?", "Today\'s sales?", or "Low stock items".',
+					'இந்த உதவியாளர் உங்கள் கடை சரக்கு, விற்பனை, குறைந்த இருப்பு மற்றும் பில்கள் குறித்து மட்டுமே பதிலளிக்கும். எ.கா: "மொத்த இருப்பு எவ்வளவு?" அல்லது "இன்றைய விற்பனை?"'
+				),
+				metrics: [],
+				sqlPreview: '-- No SQL generated (question is outside store billing & inventory scope)',
+				evalReport: { status: 'pass', passedCount: 1, totalCount: 1, checks },
+				blocked: false
+			};
+		}
 		expectedToken = `${totalUnits}`;
-		sqlPreview = `SELECT (SELECT COUNT(*) FROM products) AS skus, (SELECT COALESCE(SUM(quantity_delta), 0) FROM stock_movements) AS units, (SELECT COALESCE(SUM(grand_total_minor), 0) FROM invoices WHERE ${ACTIVE_INVOICE_WHERE}) AS net_sales_minor;`;
+		sqlPreview = [
+			'SELECT',
+			'  (SELECT COUNT(*) FROM products) AS skus,',
+			'  (SELECT COALESCE(SUM(quantity_delta), 0) FROM stock_movements) AS units,',
+			'  (',
+			'    SELECT COALESCE(SUM(grand_total_minor), 0)',
+			'    FROM invoices',
+			`    WHERE ${ACTIVE_INVOICE_WHERE}`,
+			'  ) AS net_sales_minor;'
+		].join('\n');
 		metrics = [
 			{ label: L('SKUs / Units', 'SKU / அளவு'), value: `${totalSkus} / ${totalUnits}` },
 			{ label: L('Low / Out', 'குறைவு / இல்லை'), value: `${lowStockItems.length} / ${outOfStockItems.length}` },

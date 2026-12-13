@@ -114,10 +114,17 @@ describe('Agent query engine & internal self-eval', () => {
 		expect(pragma.blocked).toBe(true);
 	});
 
-	it('supports bilingual en-ta output and invoice queries', () => {
+	it('supports bilingual en-ta output and invoice queries with prettified multi-line SQL', () => {
 		const res = runAgentQuery('show recent invoices', SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en-ta', NOW);
 		expect(res.summary).toContain('Sabareesh');
 		expect(res.summary).toContain('பில்கள்');
+		expect(res.sqlPreview).toContain('\nFROM invoices\n');
 		expect(res.evalReport.status).toBe('pass');
+	});
+
+	it('flags out-of-scope coding questions instead of returning a store snapshot', () => {
+		const res = runAgentQuery('Give me a python code to create a server ?', SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en', NOW);
+		expect(res.summary).toContain('only answers questions about your store');
+		expect(res.sqlPreview).toContain('No SQL generated');
 	});
 });

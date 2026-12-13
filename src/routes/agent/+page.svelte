@@ -284,7 +284,7 @@
 						{/if}
 
 						{#if item.sqlOpen}
-							<pre class="tabular-mono overflow-x-auto rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-mono-sm text-on-surface-variant">{item.sqlPreview}</pre>
+							<pre class="tabular-mono overflow-x-auto whitespace-pre-wrap rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md text-mono-sm leading-relaxed text-on-surface">{item.sqlPreview}</pre>
 						{/if}
 					</article>
 				{/each}
