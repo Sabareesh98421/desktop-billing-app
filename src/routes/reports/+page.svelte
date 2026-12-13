@@ -2,24 +2,31 @@
 	import { onMount } from 'svelte';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import AppShell from '$lib/components/app-shell.svelte';
-	import BillingFlowGraph from '$lib/components/billing-flow-graph.svelte';
+	import MetricCharts from '$lib/components/metric-charts.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import type { Invoice, Product } from '$lib/domain';
 	import { listInvoices } from '$lib/features/billing';
 	import { formatMinorUnits, listProducts } from '$lib/features/inventory';
-	import {
-		buildBillingFlowGraph,
-		type ReportGraphMode
-	} from '$lib/features/reports/flow-graph';
+	import { computeReportsAnalytics } from '$lib/features/reports/analytics';
 	import { getAppLanguage, tr } from '$lib/i18n/state.svelte';
 
 	let products = $state<Product[]>([]);
 	let invoices = $state<Invoice[]>([]);
 	let loading = $state(true);
 	let offlineNotice = $state(false);
-	let graphMode = $state<ReportGraphMode>('business-flow');
 
-	let graph = $derived(buildBillingFlowGraph(graphMode, products, invoices, getAppLanguage()));
+	let analytics = $derived(computeReportsAnalytics(products, invoices));
+	let lang = $derived(getAppLanguage());
+
+	let okPct = $derived(
+		analytics.totalSkus > 0 ? Math.round((analytics.okCount / analytics.totalSkus) * 100) : 0
+	);
+	let lowPct = $derived(
+		analytics.totalSkus > 0 ? Math.round((analytics.lowCount / analytics.totalSkus) * 100) : 0
+	);
+	let outPct = $derived(
+		analytics.totalSkus > 0 ? Math.max(0, 100 - okPct - lowPct) : 0
+	);
 
 	onMount(() => {
 		void load();
@@ -43,7 +50,7 @@
 	<title>{tr('nav.reports')} · SVP</title>
 </svelte:head>
 
-<AppShell title={tr('nav.reports')} subtitle="Svelte Flow" currentPath="/reports">
+<AppShell title={tr('nav.reports')} subtitle={tr('nav.reports')} currentPath="/reports">
 	<div class="flex flex-col gap-gutter-lg">
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
 			<div>
@@ -51,54 +58,23 @@
 					{tr('nav.reports')}
 				</h1>
 				<p class="text-body-sm text-on-surface-variant">
-					{getAppLanguage() === 'ta'
-						? 'நேரடி SQLite விற்பனை, GST மற்றும் சரக்கு ஓட்ட வரைபடங்கள் (Svelte Flow)'
-						: 'Interactive live SQLite sales, GST, and inventory flow graphs (powered by Svelte Flow)'}
+					{lang === 'ta'
+						? 'நேரடி SQLite விற்பனை, GST மற்றும் சரக்கு அளவீடுகள்'
+						: 'Live SQLite sales, GST, and inventory metric charts'}
 				</p>
 			</div>
 
-			<div class="flex flex-wrap items-center gap-gutter-sm">
-				<div
-					class="inline-flex rounded-sm border border-outline-variant bg-surface p-0.5"
-					role="group"
-					aria-label="Graph view"
-				>
-					<button
-						type="button"
-						aria-pressed={graphMode === 'business-flow'}
-						onclick={() => (graphMode = 'business-flow')}
-						class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {graphMode ===
-						'business-flow'
-							? 'bg-primary text-on-primary'
-							: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-					>
-						{getAppLanguage() === 'ta' ? 'விற்பனை & சரக்கு ஓட்டம்' : 'Money & Stock Flow'}
-					</button>
-					<button
-						type="button"
-						aria-pressed={graphMode === 'inventory-flow'}
-						onclick={() => (graphMode = 'inventory-flow')}
-						class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {graphMode ===
-						'inventory-flow'
-							? 'bg-primary text-on-primary'
-							: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-					>
-						{getAppLanguage() === 'ta' ? 'முக்கிய SKU மதிப்பு' : 'Top SKUs Value Flow'}
-					</button>
-				</div>
-
-				<Button
-					type="button"
-					size="sm"
-					variant="outline"
-					class="rounded-sm bg-surface"
-					disabled={loading}
-					onclick={load}
-				>
-					<RefreshCw class="size-4 {loading ? 'animate-spin' : ''}" />
-					{getAppLanguage() === 'ta' ? 'புதுப்பி' : 'Refresh'}
-				</Button>
-			</div>
+			<Button
+				type="button"
+				size="sm"
+				variant="outline"
+				class="rounded-sm bg-surface"
+				disabled={loading}
+				onclick={load}
+			>
+				<RefreshCw class="size-4 {loading ? 'animate-spin' : ''}" />
+				{lang === 'ta' ? 'புதுப்பி' : 'Refresh'}
+			</Button>
 		</div>
 
 		{#if offlineNotice}
@@ -114,25 +90,25 @@
 		<section class="grid grid-cols-1 gap-gutter-md sm:grid-cols-2 lg:grid-cols-4">
 			<article class="rounded-card border border-outline-variant bg-surface p-gutter-md">
 				<p class="text-label-sm font-semibold text-on-surface-variant uppercase">
-					{getAppLanguage() === 'ta' ? 'நிகர விற்பனை' : 'Net Posted Sales'}
+					{lang === 'ta' ? 'நிகர விற்பனை' : 'Net Posted Sales'}
 				</p>
 				<p class="tabular-mono mt-1 text-mono-lg font-semibold text-on-surface">
-					₹{formatMinorUnits(graph.summary.grandSalesMinor)}
+					₹{formatMinorUnits(analytics.grandSalesMinor)}
 				</p>
 				<p class="mt-0.5 text-label-sm text-on-surface-variant">
-					{graph.summary.netInvoiceCount} {tr('dashboard.bills')}
+					{analytics.netInvoiceCount} {tr('dashboard.bills')} · {analytics.reversedCount} {tr('dashboard.reversed')}
 				</p>
 			</article>
 
 			<article class="rounded-card border border-outline-variant bg-surface p-gutter-md">
 				<p class="text-label-sm font-semibold text-on-surface-variant uppercase">
-					{getAppLanguage() === 'ta' ? 'வசூலான GST' : 'GST Collected'}
+					{lang === 'ta' ? 'வசூலான GST' : 'GST Collected'}
 				</p>
 				<p class="tabular-mono mt-1 text-mono-lg font-semibold text-primary">
-					₹{formatMinorUnits(graph.summary.taxCollectedMinor)}
+					₹{formatMinorUnits(analytics.taxCollectedMinor)}
 				</p>
 				<p class="mt-0.5 text-label-sm text-on-surface-variant">
-					{tr('common.subtotal')}: ₹{formatMinorUnits(graph.summary.taxableSalesMinor)}
+					{tr('common.subtotal')}: ₹{formatMinorUnits(analytics.taxableSalesMinor)}
 				</p>
 			</article>
 
@@ -141,10 +117,10 @@
 					{tr('inventory.stockValue')}
 				</p>
 				<p class="tabular-mono mt-1 text-mono-lg font-semibold text-on-surface">
-					₹{formatMinorUnits(graph.summary.stockValueMinor)}
+					₹{formatMinorUnits(analytics.stockValueMinor)}
 				</p>
 				<p class="mt-0.5 text-label-sm text-on-surface-variant">
-					{graph.summary.totalSkus} SKUs · {graph.summary.totalUnits}
+					{analytics.totalSkus} SKUs · {analytics.totalUnits}
 				</p>
 			</article>
 
@@ -152,18 +128,41 @@
 				<p class="text-label-sm font-semibold text-on-surface-variant uppercase">
 					{tr('dashboard.lowStock')}
 				</p>
-				<p class="tabular-mono mt-1 text-mono-lg font-semibold {graph.summary.outCount > 0 ? 'text-error' : 'text-warning'}">
-					{graph.summary.lowCount + graph.summary.outCount} SKUs
+				<p class="tabular-mono mt-1 text-mono-lg font-semibold {analytics.outCount > 0 ? 'text-error' : 'text-warning'}">
+					{analytics.lowCount + analytics.outCount} SKUs
 				</p>
 				<p class="mt-0.5 text-label-sm text-on-surface-variant">
-					{graph.summary.lowCount} {tr('common.low')} · {graph.summary.outCount} {tr('common.out')}
+					{analytics.lowCount} {tr('common.low')} · {analytics.outCount} {tr('common.out')}
 				</p>
 			</article>
 		</section>
 
-		<!-- Interactive Svelte Flow Canvas -->
-		<section aria-label="Interactive business flow graph">
-			<BillingFlowGraph initialNodes={graph.nodes} initialEdges={graph.edges} />
+		<!-- Sales Trend & Top SKUs Metric Charts -->
+		<MetricCharts {analytics} />
+
+		<!-- Inventory Stock Health Breakdown -->
+		<section class="space-y-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg">
+			<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+				<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+					{lang === 'ta' ? 'சரக்கு இருப்பு நிலை' : 'Inventory Stock Health'}
+				</h2>
+				<div class="tabular-mono flex flex-wrap items-center gap-gutter-md text-mono-sm text-on-surface-variant">
+					<span class="text-success">{analytics.okCount} OK ({okPct}%)</span>
+					<span class="text-warning">{analytics.lowCount} {tr('common.low')} ({lowPct}%)</span>
+					<span class="text-error">{analytics.outCount} {tr('common.out')} ({outPct}%)</span>
+				</div>
+			</div>
+			<div class="flex h-3 w-full overflow-hidden rounded-sm bg-surface-container-low">
+				{#if okPct > 0}
+					<div style={`width: ${okPct}%`} class="h-full bg-success"></div>
+				{/if}
+				{#if lowPct > 0}
+					<div style={`width: ${lowPct}%`} class="h-full bg-warning"></div>
+				{/if}
+				{#if outPct > 0}
+					<div style={`width: ${outPct}%`} class="h-full bg-error"></div>
+				{/if}
+			</div>
 		</section>
 	</div>
 </AppShell>

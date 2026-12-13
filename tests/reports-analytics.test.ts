@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Invoice, Product } from '$lib/domain';
-import { buildBillingFlowGraph, computeReportsSummary } from '$lib/features/reports/flow-graph';
+import { computeReportsAnalytics } from '$lib/features/reports/analytics';
+
+const NOW = new Date('2026-12-13T12:00:00Z');
 
 const PRODUCTS: Product[] = [
 	{
@@ -60,35 +62,31 @@ const INVOICES: Invoice[] = [
 		subtotalMinor: -50000,
 		taxTotalMinor: -9000,
 		grandTotalMinor: -59000,
-		status: 'posted',
+		status: 'reversed',
 		reversalOfId: 'i2',
 		createdAt: '2026-12-13T10:10:00Z',
 		lines: []
 	}
 ];
 
-describe('Svelte Flow Reports Graph Builder', () => {
-	it('computes net totals excluding reversed originals', () => {
-		const s = computeReportsSummary(PRODUCTS, INVOICES);
-		expect(s.netInvoiceCount).toBe(1);
-		expect(s.reversedCount).toBe(1);
-		expect(s.grandSalesMinor).toBe(118000);
-		expect(s.taxCollectedMinor).toBe(18000);
-		expect(s.outCount).toBe(1);
-		expect(s.topCustomerName).toBe('Sabareesh');
+describe('Reports Metric & Chart Analytics', () => {
+	it('computes 7-day net sales buckets excluding reversed originals', () => {
+		const a = computeReportsAnalytics(PRODUCTS, INVOICES, NOW);
+		expect(a.netInvoiceCount).toBe(1);
+		expect(a.reversedCount).toBe(1);
+		expect(a.grandSalesMinor).toBe(118000);
+		expect(a.taxCollectedMinor).toBe(18000);
+		expect(a.dailySales).toHaveLength(7);
+		expect(a.dailySales[6].grandTotalMinor).toBe(118000);
+		expect(a.dailySales[6].heightPct).toBe(100);
 	});
 
-	it('builds business-flow nodes and edges for Svelte Flow', () => {
-		const { nodes, edges } = buildBillingFlowGraph('business-flow', PRODUCTS, INVOICES, 'en');
-		expect(nodes).toHaveLength(6);
-		expect(edges).toHaveLength(5);
-		expect(nodes.find((n) => n.id === 'billing')?.data.value).toBe('₹1,180.00');
-	});
-
-	it('builds inventory-flow graph with top SKUs and Tamil labels', () => {
-		const { nodes, edges } = buildBillingFlowGraph('inventory-flow', PRODUCTS, INVOICES, 'ta');
-		expect(nodes).toHaveLength(3);
-		expect(edges).toHaveLength(2);
-		expect(nodes[0].data.title).toContain('சரக்கு');
+	it('ranks top SKUs by stock value with accurate status counts', () => {
+		const a = computeReportsAnalytics(PRODUCTS, INVOICES, NOW);
+		expect(a.okCount).toBe(1);
+		expect(a.outCount).toBe(1);
+		expect(a.topSkus[0].sku).toBe('PVC-1');
+		expect(a.topSkus[0].stockValueMinor).toBe(300000);
+		expect(a.topSkus[0].widthPct).toBe(100);
 	});
 });

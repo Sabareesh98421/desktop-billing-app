@@ -4,23 +4,21 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import FileUp from '@lucide/svelte/icons/file-up';
 	import AppShell from '$lib/components/app-shell.svelte';
-	import BillingFlowGraph from '$lib/components/billing-flow-graph.svelte';
+	import MetricCharts from '$lib/components/metric-charts.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import type { Invoice, Product } from '$lib/domain';
 	import { listInvoices } from '$lib/features/billing';
 	import { formatMinorUnits, getStockStatus, listProducts } from '$lib/features/inventory';
-	import { buildBillingFlowGraph, type ReportGraphMode } from '$lib/features/reports/flow-graph';
-	import { getAppLanguage, tr } from '$lib/i18n/state.svelte';
+	import { computeReportsAnalytics } from '$lib/features/reports/analytics';
+	import { tr } from '$lib/i18n/state.svelte';
 
 	let products = $state<Product[]>([]);
 	let invoices = $state<Invoice[]>([]);
 	let loading = $state(true);
 	let offlineNotice = $state(false);
 	let expandedId = $state<string | null>(null);
-	let graphMode = $state<ReportGraphMode>('business-flow');
-
-	let flowGraph = $derived(buildBillingFlowGraph(graphMode, products, invoices, getAppLanguage()));
+	let analytics = $derived(computeReportsAnalytics(products, invoices));
 
 	// Live 7-day sales sparkline points computed from netInvoices
 	let sevenDaySpark = $derived.by(() => {
@@ -255,64 +253,8 @@
 			</article>
 		</section>
 
-		<!-- Live Interactive Business Flow Graph (Svelte Flow) -->
-		<section
-			aria-label="Live business flow graph"
-			class="overflow-hidden rounded-card border border-outline-variant bg-surface"
-		>
-			<div class="flex flex-wrap items-center justify-between gap-gutter-md border-b border-outline-variant px-gutter-lg py-gutter-md">
-				<div>
-					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
-						{getAppLanguage() === 'ta' ? 'விற்பனை & சரக்கு ஓட்ட வரைபடம்' : 'Live Business Flow'}
-					</h2>
-					<p class="text-body-sm text-on-surface-variant">
-						{getAppLanguage() === 'ta'
-							? 'SQLite நேரடி இருப்பு, பில்லிங் மற்றும் GST ஓட்டம் (Svelte Flow)'
-							: 'Interactive SQLite inventory, billing, and GST flow — drag, zoom, or switch view'}
-					</p>
-				</div>
-				<div class="flex flex-wrap items-center gap-gutter-sm">
-					<div
-						class="inline-flex rounded-sm border border-outline-variant bg-surface p-0.5"
-						role="group"
-						aria-label="Dashboard graph mode"
-					>
-						<button
-							type="button"
-							aria-pressed={graphMode === 'business-flow'}
-							onclick={() => (graphMode = 'business-flow')}
-							class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {graphMode ===
-							'business-flow'
-								? 'bg-primary text-on-primary'
-								: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-						>
-							{getAppLanguage() === 'ta' ? 'பணம் & சரக்கு' : 'Money & Stock'}
-						</button>
-						<button
-							type="button"
-							aria-pressed={graphMode === 'inventory-flow'}
-							onclick={() => (graphMode = 'inventory-flow')}
-							class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {graphMode ===
-							'inventory-flow'
-								? 'bg-primary text-on-primary'
-								: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-						>
-							{getAppLanguage() === 'ta' ? 'முக்கிய SKU' : 'Top SKUs'}
-						</button>
-					</div>
-					<a href="/reports" class="text-label-lg font-semibold text-primary hover:underline">
-						{getAppLanguage() === 'ta' ? 'முழு அறிக்கைகள் →' : 'Full Reports →'}
-					</a>
-				</div>
-			</div>
-			<div class="p-gutter-md">
-				<BillingFlowGraph
-					initialNodes={flowGraph.nodes}
-					initialEdges={flowGraph.edges}
-					heightClass="h-[clamp(18rem,38vh,24rem)]"
-				/>
-			</div>
-		</section>
+		<!-- Live Metric & Bar Charts (7-Day Sales Trend + Top SKUs Stock Value) -->
+		<MetricCharts {analytics} showReportsLink={true} />
 
 		<!-- Stitch Recent Activity Table with Single-Row Expandable Details -->
 		<section
