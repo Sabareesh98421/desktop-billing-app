@@ -420,6 +420,7 @@
 			return;
 		}
 		settings = taxRes.data;
+		window.dispatchEvent(new Event('desktop-billing:tax-changed'));
 		saveMessage = activeTab === 'general' ? 'General & store settings saved.' : 'GST & tax rules saved.';
 	}
 

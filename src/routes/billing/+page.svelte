@@ -18,6 +18,7 @@
 	import type { Invoice, InvoiceTaxMode, Party, Product, TaxSettings } from '$lib/domain';
 	import { tr } from '$lib/i18n/state.svelte';
 	import {
+		clearActiveDraft,
 		createInvoice,
 		createParty,
 		discardHeldBill,
@@ -26,10 +27,12 @@
 		holdBillDraft,
 		listInvoices,
 		listParties,
+		loadActiveDraft,
 		loadHeldBills,
 		resolveCustomerMatch,
 		resumeHeldBill,
 		reverseInvoice,
+		saveActiveDraft,
 		saveHeldBills,
 		type BillDraft,
 		type HeldBill
@@ -70,6 +73,7 @@
 	let searchInput = $state<HTMLInputElement | null>(null);
 	let cart = $state<CartLine[]>([]);
 	let heldBills = $state<HeldBill[]>([]);
+	let draftHydrated = $state(false);
 	let expandedLineId = $state<string | null>(null);
 
 	let loading = $state(true);
@@ -118,9 +122,25 @@
 		)
 	);
 
+	$effect(() => {
+		if (!draftHydrated) return;
+		saveActiveDraft({
+			customerName,
+			customerPhone,
+			taxMode,
+			items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity }))
+		});
+	});
+
 	onMount(() => {
 		heldBills = loadHeldBills();
 		void loadAll();
+		const syncTax = async () => {
+			const taxRes = await getTaxSettings();
+			if (taxRes.ok) taxSettings = taxRes.data;
+		};
+		window.addEventListener('desktop-billing:tax-changed', syncTax);
+		return () => window.removeEventListener('desktop-billing:tax-changed', syncTax);
 	});
 
 	onDestroy(() => {
@@ -145,6 +165,23 @@
 		parties = partyRes.data;
 		invoices = invRes.data;
 		taxSettings = taxRes.data;
+
+		if (!draftHydrated) {
+			const saved = loadActiveDraft();
+			if (saved) {
+				customerName = saved.customerName;
+				customerPhone = saved.customerPhone;
+				taxMode = saved.taxMode;
+				const productMap = new Map(products.map((p) => [p.id, p]));
+				cart = saved.items
+					.map((item) => {
+						const product = productMap.get(item.productId);
+						return product ? { product, quantity: Math.max(1, item.quantity) } : null;
+					})
+					.filter((line): line is CartLine => line !== null);
+			}
+			draftHydrated = true;
+		}
 	}
 
 	function selectCustomerSuggestion(party: Party) {
@@ -307,6 +344,7 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
+		clearActiveDraft();
 		await loadAll();
 		if (!errorMessage) {
 			successMessage = `Invoice saved (₹${formatMinorUnits(res.data.grandTotalMinor)}). Stock & ledger updated.`;
@@ -355,6 +393,7 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
+		clearActiveDraft();
 		successMessage = tr('billing.billHeldNotice');
 	}
 

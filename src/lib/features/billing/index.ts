@@ -11,11 +11,14 @@ export {
 } from './customer-match';
 
 export {
+	clearActiveDraft,
 	discardHeldBill,
 	hasDraftContent,
 	holdBillDraft,
+	loadActiveDraft,
 	loadHeldBills,
 	resumeHeldBill,
+	saveActiveDraft,
 	saveHeldBills,
 	type BillDraft,
 	type HeldBill,
