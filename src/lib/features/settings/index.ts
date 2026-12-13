@@ -17,12 +17,15 @@ export {
 
 export {
 	ALLOWED_LOCAL_AI_MODELS,
+	assessLocalAiCompatibility,
 	checkLocalAiEnvironment,
 	isAllowedLocalAiModel,
 	pullLocalAiModel,
 	recommendLocalAiModel,
 	type AllowedLocalAiModel,
+	type LocalAiCompatibility,
 	type LocalAiEnvironment,
+	type LocalAiGap,
 	type LocalAiRecommendation,
 	type SystemSpecs
 } from './ai';

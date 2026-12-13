@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	ALLOWED_LOCAL_AI_MODELS,
+	assessLocalAiCompatibility,
 	isAllowedLocalAiModel,
 	recommendLocalAiModel
 } from '../src/lib/features/settings/ai';
@@ -47,5 +48,31 @@ describe('recommendLocalAiModel (multitasking-aware sizing)', () => {
 		}
 		expect(isAllowedLocalAiModel('qwen2.5:7b; rm -rf /')).toBe(false);
 		expect(isAllowedLocalAiModel('')).toBe(false);
+	});
+
+	it('marks mobile or sub-4GB/single-core systems as unsupported', () => {
+		expect(
+			assessLocalAiCompatibility(
+				{ totalRamMb: 3072, freeDiskMb: 20_000, cpuCores: 4, ollamaInstalled: false },
+				false
+			)
+		).toEqual({ status: 'unsupported', gaps: [] });
+		expect(
+			assessLocalAiCompatibility(
+				{ totalRamMb: 8192, freeDiskMb: 20_000, cpuCores: 8, ollamaInstalled: false },
+				true
+			)
+		).toEqual({ status: 'unsupported', gaps: [] });
+	});
+
+	it('lists exact lacking upgrades (ram, disk, ollama) when upgradeable', () => {
+		expect(
+			assessLocalAiCompatibility({
+				totalRamMb: 4096,
+				freeDiskMb: 1500,
+				cpuCores: 4,
+				ollamaInstalled: false
+			})
+		).toEqual({ status: 'needs-upgrade', gaps: ['ram', 'disk', 'ollama'] });
 	});
 });

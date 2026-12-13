@@ -112,6 +112,18 @@ export type I18nKey =
 	| 'billing.reversing'
 	| 'billing.undo'
 	| 'billing.nonGst'
+	| 'billing.holdBill'
+	| 'billing.heldBills'
+	| 'billing.items'
+	| 'billing.billHeldNotice'
+	| 'billing.nothingToHold'
+	| 'ai.incompatibleTitle'
+	| 'ai.incompatibleDetail'
+	| 'ai.upgradeNeededTitle'
+	| 'ai.upgradeSuggestions'
+	| 'ai.ramLacking'
+	| 'ai.diskLacking'
+	| 'ai.ollamaLacking'
 	| 'inventory.title'
 	| 'inventory.subtitle'
 	| 'inventory.addProduct'
@@ -324,6 +336,18 @@ const EN: Record<I18nKey, string> = {
 	'billing.reversing': 'Reversing…',
 	'billing.undo': 'Undo',
 	'billing.nonGst': 'Non-GST',
+	'billing.holdBill': 'Hold Bill',
+	'billing.heldBills': 'Held / Parallel Bills',
+	'billing.items': 'items',
+	'billing.billHeldNotice': 'Bill put on hold — ready for next customer.',
+	'billing.nothingToHold': 'Add a customer or item before holding a bill.',
+	'ai.incompatibleTitle': 'Local AI is not compatible with this system',
+	'ai.incompatibleDetail': 'This device does not support local LLM execution (requires a 64-bit desktop OS with at least 6 GB RAM and 3 GB free disk space). Built-in offline Agent queries still work normally.',
+	'ai.upgradeNeededTitle': 'System upgrade needed for Local AI',
+	'ai.upgradeSuggestions': 'What is lacking to run Local AI smoothly:',
+	'ai.ramLacking': 'Upgrade RAM to at least 8 GB (minimum 6 GB required to keep multitasking smooth).',
+	'ai.diskLacking': 'Free up at least 3 GB of disk space (5–8 GB recommended for larger models).',
+	'ai.ollamaLacking': 'Install Ollama from https://ollama.com/download and re-check.',
 	'inventory.title': 'Inventory',
 	'inventory.subtitle': 'Catalog, stock levels, and movement history',
 	'inventory.addProduct': 'Add Product',
@@ -537,6 +561,18 @@ const TA: Record<I18nKey, string> = {
 	'billing.reversing': 'ரத்து செய்கிறது…',
 	'billing.undo': 'மீட்டெடு',
 	'billing.nonGst': 'GST இல்லை',
+	'billing.holdBill': 'பில் நிறுத்து',
+	'billing.heldBills': 'நிறுத்திவைத்த பில்கள்',
+	'billing.items': 'பொருட்கள்',
+	'billing.billHeldNotice': 'பில் நிறுத்தி வைக்கப்பட்டது — அடுத்த வாடிக்கையாளருக்குத் தயார்.',
+	'billing.nothingToHold': 'பில்லை நிறுத்த முதலில் வாடிக்கையாளர் அல்லது பொருளைச் சேர்க்கவும்.',
+	'ai.incompatibleTitle': 'இந்த சாதனத்தில் உள்ளூர் AI அம்சம் இயங்காது',
+	'ai.incompatibleDetail': 'இந்த சாதனம் உள்ளூர் LLM இயக்கத்திற்குப் பொருந்தாது (குறைந்தது 6 GB RAM மற்றும் 3 GB காலியிடம் கொண்ட டெஸ்க்டாப் தேவை). உள்ளக ஆஃப்லைன் உதவியாளர் வழக்கம் போல் செயல்படும்.',
+	'ai.upgradeNeededTitle': 'உள்ளூர் AI பயன்படுத்த மேம்பாடு தேவை',
+	'ai.upgradeSuggestions': 'குறைபாடுகள் & பரிந்துரைகள்:',
+	'ai.ramLacking': 'RAM-ஐ குறைந்தது 8 GB ஆக மேம்படுத்தவும் (குறைந்தபட்சம் 6 GB தேவை).',
+	'ai.diskLacking': 'குறைந்தது 3 GB வட்டு இடத்தைக் காலி செய்யவும் (5–8 GB பரிந்துரைக்கப்படுகிறது).',
+	'ai.ollamaLacking': 'https://ollama.com/download இலிருந்து Ollama நிறுவி மீண்டும் சரிபார்க்கவும்.',
 	'inventory.title': 'சரக்கு இருப்பு',
 	'inventory.subtitle': 'பொருள் பட்டியல், இருப்பு அளவுகள் மற்றும் நகர்வு வரலாறு',
 	'inventory.addProduct': 'பொருள் சேர்',

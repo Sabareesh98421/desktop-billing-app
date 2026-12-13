@@ -310,15 +310,12 @@
 			>
 				<Menu />
 			</Button>
-			<a href="/dashboard" class="flex items-center gap-gutter-sm">
+			<a href="/dashboard" aria-label="SVP" class="flex items-center">
 				<img
 					src="/company-logo.svg"
-					alt={appConfig.app.name}
-					class="h-8 w-auto shrink-0 object-contain"
+					alt="SVP"
+					class="h-9 w-auto shrink-0 object-contain"
 				/>
-				<span class="truncate font-heading text-title-md font-bold tracking-tight text-on-surface">
-					{appConfig.app.name}
-				</span>
 			</a>
 		</div>
 
@@ -531,9 +528,8 @@
 		aria-label="Primary navigation"
 	>
 		<div class="flex items-center justify-between border-b border-outline-variant p-gutter-sm lg:hidden">
-			<div class="flex items-center gap-gutter-xs px-gutter-xs">
-				<img src="/company-logo.svg" alt={appConfig.app.name} class="h-6 w-auto shrink-0 object-contain" />
-				<span class="font-heading text-title-md font-bold">{appConfig.app.name}</span>
+			<div class="flex items-center px-gutter-xs">
+				<img src="/company-logo.svg" alt="SVP" class="h-7 w-auto shrink-0 object-contain" />
 			</div>
 			<Button
 				variant="ghost"
@@ -792,7 +788,7 @@
 					/>
 					<div>
 						<h2 id="auth-gate-title" class="font-heading text-headline-md font-semibold text-on-surface">
-							{t(lang, 'auth.signInTitle')} · {appConfig.app.name}
+							{t(lang, 'auth.signInTitle')}
 						</h2>
 						<p class="text-body-sm text-on-surface-variant">
 							{t(lang, 'auth.signInSubtitle')}

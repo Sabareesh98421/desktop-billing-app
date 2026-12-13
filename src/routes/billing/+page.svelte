@@ -2,12 +2,14 @@
 	import { onDestroy, onMount } from 'svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import Pause from '@lucide/svelte/icons/pause';
 	import Phone from '@lucide/svelte/icons/phone';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import ScanBarcode from '@lucide/svelte/icons/scan-barcode';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import UserSearch from '@lucide/svelte/icons/user-search';
+	import X from '@lucide/svelte/icons/x';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -18,11 +20,19 @@
 	import {
 		createInvoice,
 		createParty,
+		discardHeldBill,
 		filterCustomerSuggestions,
+		hasDraftContent,
+		holdBillDraft,
 		listInvoices,
 		listParties,
+		loadHeldBills,
 		resolveCustomerMatch,
-		reverseInvoice
+		resumeHeldBill,
+		reverseInvoice,
+		saveHeldBills,
+		type BillDraft,
+		type HeldBill
 	} from '$lib/features/billing';
 	import { formatMinorUnits, formatTaxRate, listProducts } from '$lib/features/inventory';
 	import {
@@ -57,6 +67,7 @@
 	let activeResultIndex = $state(0);
 	let searchInput = $state<HTMLInputElement | null>(null);
 	let cart = $state<CartLine[]>([]);
+	let heldBills = $state<HeldBill[]>([]);
 	let expandedLineId = $state<string | null>(null);
 
 	let loading = $state(true);
@@ -111,6 +122,7 @@
 	});
 
 	onMount(() => {
+		heldBills = loadHeldBills();
 		void loadAll();
 	});
 
@@ -322,14 +334,70 @@
 		}
 	}
 
+	function currentDraftSnapshot(): BillDraft {
+		return {
+			customerName,
+			customerPhone,
+			taxMode,
+			items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity }))
+		};
+	}
+
+	function handleHoldBill() {
+		errorMessage = '';
+		successMessage = '';
+		const draft = currentDraftSnapshot();
+		if (!hasDraftContent(draft)) {
+			errorMessage = tr('billing.nothingToHold');
+			return;
+		}
+		heldBills = holdBillDraft(heldBills, draft);
+		saveHeldBills(heldBills);
+		cart = [];
+		expandedLineId = null;
+		customerName = '';
+		customerPhone = '';
+		taxMode = 'intra-state';
+		successMessage = tr('billing.billHeldNotice');
+	}
+
+	function handleResumeHeld(id: string) {
+		errorMessage = '';
+		successMessage = '';
+		const { resumed, heldBills: nextHeld } = resumeHeldBill(heldBills, id, currentDraftSnapshot());
+		if (!resumed) return;
+		heldBills = nextHeld;
+		saveHeldBills(heldBills);
+		customerName = resumed.customerName;
+		customerPhone = resumed.customerPhone;
+		taxMode = resumed.taxMode;
+		const productMap = new Map(products.map((p) => [p.id, p]));
+		cart = resumed.items
+			.map((item) => {
+				const product = productMap.get(item.productId);
+				return product ? { product, quantity: Math.max(1, item.quantity) } : null;
+			})
+			.filter((line): line is CartLine => line !== null);
+		expandedLineId = null;
+	}
+
+	function handleDiscardHeld(id: string) {
+		heldBills = discardHeldBill(heldBills, id);
+		saveHeldBills(heldBills);
+	}
+
 	function handleKeys(event: KeyboardEvent) {
 		if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+		if (document.querySelector('[role="dialog"]')) return;
 		const target = event.target as HTMLElement | null;
 		if (target?.id === 'quick-agent-input' || target?.hasAttribute('data-global-search')) return;
 		if (event.key === 'F2') {
 			event.preventDefault();
 			searchFocused = true;
 			searchInput?.focus();
+		} else if (event.key === 'F4') {
+			event.preventDefault();
+			handleHoldBill();
 		} else if (event.key === 'F9') {
 			event.preventDefault();
 			void handleSaveInvoice();
@@ -415,6 +483,39 @@
 			<div class="rounded-card border border-success bg-success-container p-gutter-md text-body-sm text-on-success-container" role="status">
 				{successMessage}
 			</div>
+		{/if}
+
+		{#if heldBills.length > 0}
+			<section
+				aria-label={tr('billing.heldBills')}
+				class="flex flex-wrap items-center gap-gutter-xs rounded-card border border-primary/25 bg-primary-tint/35 px-gutter-md py-gutter-sm"
+			>
+				<span class="mr-1 text-label-sm font-semibold text-primary uppercase">
+					{tr('billing.heldBills')} ({heldBills.length})
+				</span>
+				{#each heldBills as hb (hb.id)}
+					<div class="inline-flex items-center overflow-hidden rounded-sm border border-primary/30 bg-surface">
+						<button
+							type="button"
+							onclick={() => handleResumeHeld(hb.id)}
+							class="flex cursor-pointer items-center gap-1.5 px-2.5 py-1 text-label-sm font-semibold text-on-surface hover:bg-primary-tint/50"
+						>
+							<span class="max-w-36 truncate">{hb.label}</span>
+							<span class="tabular-mono text-mono-sm text-on-surface-variant">
+								· {hb.items.length} {tr('billing.items')}
+							</span>
+						</button>
+						<button
+							type="button"
+							aria-label={`Discard ${hb.label}`}
+							onclick={() => handleDiscardHeld(hb.id)}
+							class="cursor-pointer border-l border-outline-variant px-1.5 py-1 text-on-surface-variant hover:bg-error-container hover:text-error"
+						>
+							<X class="size-3.5" aria-hidden="true" />
+						</button>
+					</div>
+				{/each}
+			</section>
 		{/if}
 
 		<!-- Stitch Top Full-Width Strip: Type-Directly Customer Name & Phone + Terms + Date -->
@@ -944,15 +1045,28 @@
 					</span>
 				</div>
 			</div>
-			<Button
-				type="button"
-				class="min-h-10 rounded-sm px-gutter-lg"
-				disabled={submitting || loading}
-				onclick={handleSaveInvoice}
-			>
-				<span>{submitting ? tr('billing.saving') : tr('billing.saveInvoice')}</span>
-				<kbd class="tabular-mono ml-1 rounded-sm bg-primary-container px-1.5 py-0.5 text-mono-sm text-on-primary-container">F9</kbd>
-			</Button>
+			<div class="flex items-center gap-gutter-sm">
+				<Button
+					type="button"
+					variant="outline"
+					class="min-h-10 rounded-sm bg-surface"
+					disabled={submitting || loading}
+					onclick={handleHoldBill}
+				>
+					<Pause class="size-4" />
+					<span>{tr('billing.holdBill')}</span>
+					<kbd class="tabular-mono ml-1 rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm text-on-surface-variant">F4</kbd>
+				</Button>
+				<Button
+					type="button"
+					class="min-h-10 rounded-sm px-gutter-lg"
+					disabled={submitting || loading}
+					onclick={handleSaveInvoice}
+				>
+					<span>{submitting ? tr('billing.saving') : tr('billing.saveInvoice')}</span>
+					<kbd class="tabular-mono ml-1 rounded-sm bg-primary-container px-1.5 py-0.5 text-mono-sm text-on-primary-container">F9</kbd>
+				</Button>
+			</div>
 		</div>
 	{/snippet}
 

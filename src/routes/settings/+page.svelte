@@ -27,6 +27,7 @@
 		ALLOWED_LOCAL_AI_MODELS,
 		INDIAN_STATES,
 		applyGeneralPreferences,
+		assessLocalAiCompatibility,
 		calculateGstBreakdown,
 		checkLocalAiEnvironment,
 		defaultGeneralPreferences,
@@ -717,14 +718,35 @@
 					{/if}
 
 					{#if aiEnv}
-						{#if !aiEnv.ollamaInstalled}
-							<div class="space-y-gutter-xs rounded-sm border border-warning bg-warning-container p-gutter-md text-body-sm text-on-warning-container">
-								<p class="font-semibold">Ollama is not installed on this computer</p>
-								<p>
-									To use Local AI offline, please install Ollama from
-									<span class="tabular-mono font-semibold">https://ollama.com/download</span>
-									and then click <strong>Check System & Ollama</strong> again.
-								</p>
+						{@const isMobileHost = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)}
+						{@const compat = assessLocalAiCompatibility(aiEnv, isMobileHost)}
+
+						{#if compat.status === 'unsupported'}
+							<div
+								role="status"
+								class="space-y-gutter-xs rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md text-body-sm text-on-surface-variant"
+							>
+								<p class="font-semibold text-on-surface">{t(general.language, 'ai.incompatibleTitle')}</p>
+								<p>{t(general.language, 'ai.incompatibleDetail')}</p>
+							</div>
+						{:else if compat.status === 'needs-upgrade'}
+							<div
+								role="status"
+								class="space-y-gutter-xs rounded-sm border border-warning bg-warning-container p-gutter-md text-body-sm text-on-warning-container"
+							>
+								<p class="font-semibold">{t(general.language, 'ai.upgradeNeededTitle')}</p>
+								<p>{t(general.language, 'ai.upgradeSuggestions')}</p>
+								<ul class="list-disc space-y-1 pl-5">
+									{#if compat.gaps.includes('ram')}
+										<li>{t(general.language, 'ai.ramLacking')}</li>
+									{/if}
+									{#if compat.gaps.includes('disk')}
+										<li>{t(general.language, 'ai.diskLacking')}</li>
+									{/if}
+									{#if compat.gaps.includes('ollama')}
+										<li>{t(general.language, 'ai.ollamaLacking')}</li>
+									{/if}
+								</ul>
 							</div>
 						{/if}
 

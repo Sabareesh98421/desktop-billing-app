@@ -10,6 +10,18 @@ export {
 	type CustomerMatchResult
 } from './customer-match';
 
+export {
+	discardHeldBill,
+	hasDraftContent,
+	holdBillDraft,
+	loadHeldBills,
+	resumeHeldBill,
+	saveHeldBills,
+	type BillDraft,
+	type HeldBill,
+	type HeldBillItem
+} from './hold-bills';
+
 export function createParty(
 	input: NewParty,
 	client: TransportClient = transport

@@ -126,6 +126,30 @@ export function recommendLocalAiModel(specs: SystemSpecs): LocalAiRecommendation
 	};
 }
 
+export type LocalAiGap = 'ram' | 'disk' | 'ollama';
+
+export interface LocalAiCompatibility {
+	status: 'compatible' | 'needs-upgrade' | 'unsupported';
+	gaps: LocalAiGap[];
+}
+
+export function assessLocalAiCompatibility(
+	env: Pick<LocalAiEnvironment, 'totalRamMb' | 'freeDiskMb' | 'cpuCores' | 'ollamaInstalled'>,
+	isMobilePlatform = false
+): LocalAiCompatibility {
+	// Mobile platforms (Android/iOS) or sub-4GB / single-core hardware cannot run local LLMs safely
+	if (isMobilePlatform || env.totalRamMb < 4096 || env.cpuCores < 2) {
+		return { status: 'unsupported', gaps: [] };
+	}
+
+	const gaps: LocalAiGap[] = [];
+	if (env.totalRamMb < 6144) gaps.push('ram');
+	if (env.freeDiskMb < 3072) gaps.push('disk');
+	if (!env.ollamaInstalled) gaps.push('ollama');
+
+	return gaps.length === 0 ? { status: 'compatible', gaps: [] } : { status: 'needs-upgrade', gaps };
+}
+
 export async function checkLocalAiEnvironment(
 	client: TransportClient = transport
 ): Promise<Result<LocalAiEnvironment>> {
