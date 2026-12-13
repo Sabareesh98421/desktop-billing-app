@@ -22,6 +22,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import type { Product, StockMovement } from '$lib/domain';
+	import { tr } from '$lib/i18n/state.svelte';
 	import {
 		adjustStock,
 		createProduct,
@@ -253,29 +254,29 @@
 </script>
 
 <svelte:head>
-	<title>Inventory · Desktop Billing</title>
+	<title>{tr('inventory.title')} · Desktop Billing</title>
 	<meta name="description" content="Manage products and stock in the local billing workspace." />
 </svelte:head>
 <svelte:window onkeydown={handleSearchShortcut} />
 
-<AppShell title="Inventory" subtitle="Stock & SKUs" currentPath="/">
+<AppShell title={tr('inventory.title')} subtitle={tr('nav.stockSkus')} currentPath="/">
 	<div class="flex flex-col gap-gutter-md">
 		<!-- Stitch Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
 			<div>
-				<h1 class="font-heading text-headline-lg font-bold text-on-surface">Inventory</h1>
+				<h1 class="font-heading text-headline-lg font-bold text-on-surface">{tr('inventory.title')}</h1>
 				<p class="text-body-sm text-on-surface-variant">
-					{products.length} active SKUs · {lowCount} Low · {outCount} Out
+					{products.length} SKUs · {lowCount} {tr('common.low')} · {outCount} {tr('common.out')}
 				</p>
 			</div>
 			<div class="flex items-center gap-gutter-sm">
 				<Button href="/inventory/import" variant="outline" size="sm" class="rounded-sm bg-surface">
 					<FileUp class="size-4" />
-					Import Bill / File
+					{tr('inventory.importFile')}
 				</Button>
 				<Button size="sm" class="rounded-sm" onclick={openAddDialog}>
 					<PackagePlus class="size-4" />
-					Add Product
+					{tr('inventory.addProduct')}
 				</Button>
 			</div>
 		</div>
@@ -309,7 +310,7 @@
 							bind:ref={searchInput}
 							id="product-search"
 							type="search"
-							placeholder="Filter by name or SKU… (/)"
+							placeholder={tr('inventory.filterPlaceholder')}
 							class="h-8 rounded-sm bg-surface-container-low pr-2 pl-8 text-body-sm focus:bg-surface"
 							bind:value={searchQuery}
 						/>
@@ -321,7 +322,7 @@
 						class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-sm border border-outline-variant bg-surface px-gutter-sm text-label-lg font-semibold text-on-surface hover:bg-surface-container-low"
 					>
 						<Filter class="size-3.5" aria-hidden="true" />
-						<span>Filters</span>
+						<span>{tr('inventory.filters')}</span>
 						{#if statusFilter !== 'All'}
 							<span class="tabular-mono rounded-sm bg-primary-tint px-1.5 text-mono-sm text-on-primary-tint">1</span>
 						{/if}
@@ -330,18 +331,22 @@
 
 				{#if filterPanelOpen}
 					<div class="flex flex-wrap items-center gap-gutter-sm border-b border-outline-variant bg-surface-container-low p-gutter-sm">
-						<span class="text-label-sm font-semibold text-on-surface-variant uppercase">Status:</span>
-						{#each ['All', 'Low', 'Out'] as tab (tab)}
+						<span class="text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.status')}:</span>
+						{#each [
+							{ id: 'All', label: tr('common.all') },
+							{ id: 'Low', label: tr('common.low') },
+							{ id: 'Out', label: tr('common.out') }
+						] as tab (tab.id)}
 							<button
 								type="button"
-								aria-pressed={statusFilter === tab}
-								onclick={() => (statusFilter = tab as 'All' | 'Low' | 'Out')}
+								aria-pressed={statusFilter === tab.id}
+								onclick={() => (statusFilter = tab.id as 'All' | 'Low' | 'Out')}
 								class="cursor-pointer rounded-sm border px-2 py-0.5 text-label-sm font-semibold transition-colors {statusFilter ===
-								tab
+								tab.id
 									? 'border-primary/20 bg-primary-tint text-on-primary-tint'
 									: 'border-outline-variant bg-surface text-on-surface-variant hover:text-on-surface'}"
 							>
-								{tab}
+								{tab.label}
 							</button>
 						{/each}
 						<span class="tabular-mono ml-auto text-mono-sm text-on-surface-variant">
@@ -359,22 +364,19 @@
 				{:else if products.length === 0}
 					<div class="flex flex-col items-center px-gutter-lg py-gutter-xl text-center">
 						<PackageOpen class="size-8 text-on-surface-variant" aria-hidden="true" />
-						<h2 class="mt-gutter-md font-heading text-headline-md font-semibold">No products yet</h2>
+						<h2 class="mt-gutter-md font-heading text-headline-md font-semibold">{tr('inventory.noProducts')}</h2>
 						<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-							Add your first SKU to start tracking stock and billing.
+							{tr('inventory.noProductsHint')}
 						</p>
 						<Button size="sm" class="mt-gutter-md rounded-sm" onclick={openAddDialog}>
-							<PackagePlus class="size-4" /> Add Product
+							<PackagePlus class="size-4" /> {tr('inventory.addProduct')}
 						</Button>
 					</div>
 				{:else if visibleProducts.length === 0}
 					<div class="px-gutter-lg py-gutter-xl text-center">
-						<p class="font-heading text-title-md font-semibold">No matching products</p>
-						<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-							Adjust your search or status filter.
-						</p>
+						<p class="font-heading text-title-md font-semibold">{tr('inventory.noMatching')}</p>
 						<Button variant="outline" size="sm" class="mt-gutter-md rounded-sm" onclick={clearFilters}>
-							Clear filters
+							{tr('inventory.clearFilters')}
 						</Button>
 					</div>
 				{:else}
@@ -383,10 +385,10 @@
 							<thead class="border-b border-outline-variant bg-surface-container-low">
 								<tr>
 									<th scope="col" class="w-8 px-2 py-2"><span class="sr-only">Inspect</span></th>
-									<th scope="col" class="px-gutter-sm py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Product / SKU</th>
-									<th scope="col" class="px-gutter-sm py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Stock</th>
-									<th scope="col" class="px-gutter-sm py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Reorder</th>
-									<th scope="col" class="px-gutter-sm py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Status</th>
+									<th scope="col" class="px-gutter-sm py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.productSku')}</th>
+									<th scope="col" class="px-gutter-sm py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.stock')}</th>
+									<th scope="col" class="px-gutter-sm py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.reorder')}</th>
+									<th scope="col" class="px-gutter-sm py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.status')}</th>
 								</tr>
 							</thead>
 							<tbody class="divide-y divide-outline-variant">
@@ -458,7 +460,7 @@
 														}}
 														class="cursor-pointer text-label-sm font-semibold text-primary hover:underline"
 													>
-														Adjust stock →
+														{tr('inventory.adjustStock')}
 													</button>
 												</div>
 											</td>
@@ -498,7 +500,7 @@
 								class="rounded-sm"
 								onclick={() => openAdjustDialog(activeProduct, 'in')}
 							>
-								<Plus class="size-4" /> Stock In
+								<Plus class="size-4" /> {tr('inventory.stockIn')}
 							</Button>
 							<Button
 								type="button"
@@ -507,7 +509,7 @@
 								class="rounded-sm"
 								onclick={() => openAdjustDialog(activeProduct, 'out')}
 							>
-								<Minus class="size-4" /> Stock Out
+								<Minus class="size-4" /> {tr('inventory.stockOut')}
 							</Button>
 						</div>
 					</div>
@@ -515,31 +517,31 @@
 					<!-- Product Attribute Grid (Stitch 3-column layout) -->
 					<dl class="grid grid-cols-1 gap-gutter-md sm:grid-cols-3">
 						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
-							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Unit Price (₹)</dt>
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.unitPrice')}</dt>
 							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
 								₹{formatMinorUnits(activeProduct.unitPriceMinor)}
 							</dd>
 						</div>
 						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
-							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Stock on Hand</dt>
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.stockOnHand')}</dt>
 							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
 								{activeProduct.stockOnHand} {activeProduct.unit}
 							</dd>
 						</div>
 						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
-							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Re-stock Alert Level</dt>
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.restockLevel')}</dt>
 							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
 								{activeProduct.reorderLevel} {activeProduct.unit}
 							</dd>
 						</div>
 						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
-							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">GST Slab</dt>
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.gstSlab')}</dt>
 							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
 								{formatTaxRate(activeProduct.taxRateBps)}
 							</dd>
 						</div>
 						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm sm:col-span-2">
-							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Stock Value (Est.)</dt>
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.stockValue')}</dt>
 							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
 								₹{formatMinorUnits(activeProduct.unitPriceMinor * activeProduct.stockOnHand)}
 							</dd>
@@ -549,12 +551,12 @@
 					<!-- Stitch Full Stock-Movement History Table (Paginated) -->
 					<div id="full-history" class="flex flex-col gap-gutter-sm">
 						<div class="flex items-center justify-between">
-							<h3 class="font-heading text-title-md font-semibold text-on-surface">Stock Movement History</h3>
+							<h3 class="font-heading text-title-md font-semibold text-on-surface">{tr('inventory.movementHistory')}</h3>
 							<span class="tabular-mono text-mono-sm text-on-surface-variant">
 								{#if movements.length === 0}
-									0 movements
+									0
 								{:else}
-									Showing {movementPage * MOVEMENT_PAGE_SIZE + 1}–{Math.min((movementPage + 1) * MOVEMENT_PAGE_SIZE, movements.length)} of {movements.length}
+									{movementPage * MOVEMENT_PAGE_SIZE + 1}–{Math.min((movementPage + 1) * MOVEMENT_PAGE_SIZE, movements.length)} / {movements.length}
 								{/if}
 							</span>
 						</div>
@@ -562,18 +564,18 @@
 							<table class="w-full border-collapse text-left">
 								<thead class="border-b border-outline-variant bg-surface-container-low">
 									<tr>
-										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Date</th>
-										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Reference</th>
-										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Type / Reason</th>
-										<th scope="col" class="px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Qty</th>
-										<th scope="col" class="px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Balance</th>
+										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.date')}</th>
+										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.reference')}</th>
+										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.typeReason')}</th>
+										<th scope="col" class="px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.qty')}</th>
+										<th scope="col" class="px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.balance')}</th>
 									</tr>
 								</thead>
 								<tbody class="divide-y divide-outline-variant">
 									{#if movementsLoading}
 										<tr>
 											<td colspan={5} class="px-gutter-md py-gutter-md text-center text-body-sm text-on-surface-variant">
-												Loading stock movements…
+												{tr('inventory.loadingMovements')}
 											</td>
 										</tr>
 									{:else if pagedMovements.length === 0}
@@ -621,7 +623,7 @@
 									disabled={movementPage === 0}
 									onclick={() => (movementPage = Math.max(0, movementPage - 1))}
 								>
-									Previous
+									{tr('common.previous')}
 								</Button>
 								<Button
 									type="button"
@@ -631,7 +633,7 @@
 									disabled={movementPage >= totalMovementPages - 1}
 									onclick={() => (movementPage = Math.min(totalMovementPages - 1, movementPage + 1))}
 								>
-									Next
+									{tr('common.next')}
 								</Button>
 							</div>
 						{/if}
@@ -640,10 +642,10 @@
 					<div class="flex flex-col items-center justify-center py-gutter-xl text-center">
 						<PackageOpen class="size-8 text-on-surface-variant" aria-hidden="true" />
 						<p class="mt-gutter-sm font-heading text-title-md font-semibold text-on-surface">
-							Select a product to inspect
+							{tr('inventory.selectProduct')}
 						</p>
 						<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-							Click any SKU on the left to view pricing, GST slab, stock value, and quick adjustments.
+							{tr('inventory.selectProductHint')}
 						</p>
 					</div>
 				{/if}

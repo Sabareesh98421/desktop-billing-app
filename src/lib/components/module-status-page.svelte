@@ -4,6 +4,7 @@
 	import AppShell from './app-shell.svelte';
 	import { Badge } from './ui/badge';
 	import { Button } from './ui/button';
+	import { tr } from '$lib/i18n/state.svelte';
 
 	let {
 		title,
@@ -18,7 +19,7 @@
 	<meta name="description" content={`${title} module status in Desktop Billing.`} />
 </svelte:head>
 
-<AppShell {title} {currentPath} subtitle="Module status">
+<AppShell {title} {currentPath} subtitle={status}>
 	<section class="max-w-3xl space-y-gutter-lg">
 		<div>
 			<Badge class="bg-surface-container text-on-surface-variant">{status}</Badge>
@@ -32,13 +33,13 @@
 					<Package class="size-5" />
 				</div>
 				<div>
-					<h2 class="font-heading text-headline-md font-semibold">Inventory is ready for workflow testing</h2>
+					<h2 class="font-heading text-headline-md font-semibold">{tr('status.inventoryReady')}</h2>
 					<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-						Product creation, catalog search, and stock adjustments are available in the current build. This module's own workflows are not implemented yet.
+						{tr('status.inventoryReadyDesc')}
 					</p>
 					<Button href="/" class="mt-gutter-md rounded-sm">
 						<ArrowLeft />
-						Open Inventory
+						{tr('common.openInventory')}
 					</Button>
 				</div>
 			</div>

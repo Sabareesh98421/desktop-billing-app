@@ -25,6 +25,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import type { AuthStatus, Invoice, Product } from '$lib/domain';
+	import { runAgentQuery, type AgentQueryResult } from '$lib/features/agent/engine';
 	import { getAuthStatus, loginWithOtp, logout } from '$lib/features/auth';
 	import { listInvoices } from '$lib/features/billing';
 	import { formatMinorUnits, listProducts } from '$lib/features/inventory';
@@ -64,7 +65,9 @@
 	let aiEnabled = $state(false);
 	let lang = $state<AppLanguage>('en');
 	let agentQuery = $state('');
-	let agentReply = $state('');
+	let agentRunning = $state(false);
+	let agentError = $state('');
+	let agentResult = $state<AgentQueryResult | null>(null);
 	let agentPos = $state<{ x: number; y: number } | null>(null);
 	let dragState = $state<{ startX: number; startY: number; origX: number; origY: number } | null>(
 		null
@@ -185,11 +188,22 @@
 		if (agentPos) agentPos = clampAgentPosition(agentPos.x, agentPos.y);
 	}
 
-	function runQuickAgent(event: SubmitEvent) {
+	async function runQuickAgent(event: SubmitEvent) {
 		event.preventDefault();
 		const q = agentQuery.trim();
-		if (!q) return;
-		agentReply = `Read-only query queued: "${q}" (connect local SQLite read-only sandbox to execute Tamil & SQL reports).`;
+		if (!q || agentRunning) return;
+		agentRunning = true;
+		agentError = '';
+		const [pRes, iRes] = await Promise.all([listProducts(), listInvoices()]);
+		agentRunning = false;
+		if (!pRes.ok || !iRes.ok) {
+			agentResult = null;
+			agentError = t(lang, 'agent.offlineError');
+			return;
+		}
+		searchProducts = pRes.data;
+		searchInvoices = iRes.data;
+		agentResult = runAgentQuery(q, pRes.data, iRes.data, lang);
 	}
 
 	const icons = {
@@ -232,7 +246,7 @@
 		if (loginPending) return;
 		loginError = '';
 		if (!loginMobile.trim() || !loginOtp.trim()) {
-			loginError = 'Enter both mobile number and OTP.';
+			loginError = t(lang, 'auth.enterBoth');
 			return;
 		}
 		loginPending = true;
@@ -297,12 +311,11 @@
 				<Menu />
 			</Button>
 			<a href="/dashboard" class="flex items-center gap-gutter-sm">
-				<div
-					class="flex size-8 shrink-0 items-center justify-center rounded-sm bg-primary text-on-primary"
-					aria-hidden="true"
-				>
-					<ReceiptText class="size-4" />
-				</div>
+				<img
+					src="/company-logo.svg"
+					alt={appConfig.app.name}
+					class="h-8 w-auto shrink-0 object-contain"
+				/>
 				<span class="truncate font-heading text-title-md font-bold tracking-tight text-on-surface">
 					{appConfig.app.name}
 				</span>
@@ -347,7 +360,7 @@
 					{#if matchedProducts.length > 0}
 						<div class="p-gutter-xs">
 							<p class="px-gutter-sm py-1 text-label-sm font-semibold text-on-surface-variant uppercase">
-								Products
+								{t(lang, 'topbar.products')}
 							</p>
 							{#each matchedProducts as p (p.id)}
 								<a
@@ -371,7 +384,7 @@
 					{#if matchedInvoices.length > 0}
 						<div class="p-gutter-xs">
 							<p class="px-gutter-sm py-1 text-label-sm font-semibold text-on-surface-variant uppercase">
-								Invoices
+								{t(lang, 'topbar.invoices')}
 							</p>
 							{#each matchedInvoices as inv (inv.id)}
 								<a
@@ -395,11 +408,11 @@
 					<div class="p-gutter-xs">
 						{#if searchMatches.length === 0 && matchedProducts.length === 0 && matchedInvoices.length === 0}
 							<p class="px-gutter-sm py-gutter-sm text-body-sm text-on-surface-variant">
-								No matches for "{globalSearch}".
+								{t(lang, 'topbar.noMatches')}
 							</p>
 						{:else if searchMatches.length > 0}
 							<p class="px-gutter-sm py-1 text-label-sm font-semibold text-on-surface-variant uppercase">
-								Screens
+								{t(lang, 'topbar.screens')}
 							</p>
 							{#each searchMatches as match (match.href)}
 								<a
@@ -518,7 +531,10 @@
 		aria-label="Primary navigation"
 	>
 		<div class="flex items-center justify-between border-b border-outline-variant p-gutter-sm lg:hidden">
-			<span class="px-gutter-sm font-heading text-title-md font-bold">{appConfig.app.name}</span>
+			<div class="flex items-center gap-gutter-xs px-gutter-xs">
+				<img src="/company-logo.svg" alt={appConfig.app.name} class="h-6 w-auto shrink-0 object-contain" />
+				<span class="font-heading text-title-md font-bold">{appConfig.app.name}</span>
+			</div>
 			<Button
 				variant="ghost"
 				size="icon-sm"
@@ -673,7 +689,7 @@
 				>
 					<div class="flex items-center gap-1.5 text-label-sm font-semibold text-primary uppercase">
 						<GripHorizontal class="size-4" aria-hidden="true" />
-						<span>Agent · Drag to float</span>
+						<span>{t(lang, 'agent.dragTitle')}</span>
 					</div>
 					<div class="flex items-center gap-1">
 						<a
@@ -699,13 +715,46 @@
 				</header>
 				<div class="max-h-72 flex-1 space-y-gutter-sm overflow-y-auto p-gutter-md text-body-sm">
 					<p class="text-on-surface-variant">
-						Ask in <span class="font-semibold text-on-surface">தமிழ்</span>, English, or read-only SQL — e.g.
-						<span class="tabular-mono">"இன்று மொத்த விற்பனை?"</span> or
-						<span class="tabular-mono">"low stock items"</span>.
+						Ask in <span class="font-semibold text-on-surface">தமிழ்</span> or English — e.g.
+						<span class="tabular-mono">"how stocks that we have?"</span>,
+						<span class="tabular-mono">"இன்றைய விற்பனை?"</span>, or
+						<span class="tabular-mono">"low stock"</span>.
 					</p>
-					{#if agentReply}
-						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-on-surface">
-							{agentReply}
+					{#if agentError}
+						<div
+							role="alert"
+							class="rounded-sm border border-warning bg-warning-container p-gutter-sm text-body-sm text-on-warning-container"
+						>
+							{agentError}
+						</div>
+					{/if}
+					{#if agentResult}
+						<div
+							class="space-y-gutter-xs rounded-sm border p-gutter-sm {agentResult.blocked
+								? 'border-error bg-error-container text-on-error-container'
+								: 'border-outline-variant bg-surface-container-low text-on-surface'}"
+						>
+							<div class="flex items-center justify-between gap-gutter-xs">
+								<span class="text-label-sm font-semibold text-on-surface-variant">{t(lang, 'agent.answer')}</span>
+								<span
+									class="tabular-mono rounded-sm px-1.5 py-0.5 text-label-sm font-semibold {agentResult
+										.evalReport.status === 'pass'
+										? 'bg-success-container text-on-success-container'
+										: 'bg-error-container text-on-error-container'}"
+								>
+									Eval {agentResult.evalReport.passedCount}/{agentResult.evalReport.totalCount}
+								</span>
+							</div>
+							<p>{agentResult.summary}</p>
+							{#if agentResult.metrics.length > 0}
+								<div class="flex flex-wrap gap-1.5 pt-1">
+									{#each agentResult.metrics as m (m.label)}
+										<span class="tabular-mono rounded-sm border border-outline-variant bg-surface px-1.5 py-0.5 text-mono-sm">
+											{m.label}: <strong>{m.value}</strong>
+										</span>
+									{/each}
+								</div>
+							{/if}
 						</div>
 					{/if}
 				</div>
@@ -713,12 +762,14 @@
 					<Input
 						id="quick-agent-input"
 						name="agentQuery"
-						aria-label="Ask Quick Query Agent"
-						placeholder="Ask about sales, stock, or dues…"
+						aria-label={t(lang, 'agent.quickPlaceholder')}
+						placeholder={t(lang, 'agent.quickPlaceholder')}
 						class="rounded-sm"
 						bind:value={agentQuery}
 					/>
-					<Button type="submit" size="sm" class="min-h-10 rounded-sm">Ask</Button>
+					<Button type="submit" size="sm" class="min-h-10 rounded-sm" disabled={agentRunning}>
+						{agentRunning ? '…' : t(lang, 'agent.askBtn')}
+					</Button>
 				</form>
 			</aside>
 		{/if}
@@ -734,15 +785,17 @@
 		>
 			<div class="w-full max-w-md space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg shadow-sm">
 				<div class="flex items-center gap-gutter-sm">
-					<div class="flex size-9 items-center justify-center rounded-sm bg-primary text-on-primary">
-						<ShieldCheck class="size-5" aria-hidden="true" />
-					</div>
+					<img
+						src="/company-logo.svg"
+						alt={appConfig.app.name}
+						class="h-10 w-auto shrink-0 object-contain"
+					/>
 					<div>
 						<h2 id="auth-gate-title" class="font-heading text-headline-md font-semibold text-on-surface">
-							Sign in to {appConfig.app.name}
+							{t(lang, 'auth.signInTitle')} · {appConfig.app.name}
 						</h2>
 						<p class="text-body-sm text-on-surface-variant">
-							Mobile number + Admin OTP (or Default Safe-Mode OTP for data entry only)
+							{t(lang, 'auth.signInSubtitle')}
 						</p>
 					</div>
 				</div>
@@ -755,34 +808,34 @@
 
 				<form class="space-y-gutter-md" onsubmit={handleOtpLogin}>
 					<div class="space-y-gutter-xs">
-						<Label for="auth-mobile">Mobile Number</Label>
+						<Label for="auth-mobile">{t(lang, 'auth.mobileLabel')}</Label>
 						<Input
 							id="auth-mobile"
 							type="tel"
 							inputmode="tel"
 							autocomplete="tel"
-							placeholder="Enter registered mobile number"
+							placeholder={t(lang, 'auth.mobilePlaceholder')}
 							class="tabular-mono rounded-sm"
 							bind:value={loginMobile}
 						/>
 					</div>
 					<div class="space-y-gutter-xs">
-						<Label for="auth-otp">OTP</Label>
+						<Label for="auth-otp">{t(lang, 'auth.otpLabel')}</Label>
 						<Input
 							id="auth-otp"
 							type="password"
 							inputmode="numeric"
 							autocomplete="one-time-code"
-							placeholder="Admin OTP or Default Safe-Mode OTP"
+							placeholder={t(lang, 'auth.otpPlaceholder')}
 							class="tabular-mono rounded-sm"
 							bind:value={loginOtp}
 						/>
 						<p class="text-label-sm text-on-surface-variant">
-							Safe-Mode OTP allows billing & stock entry while blocking deletions and reversals.
+							{t(lang, 'auth.safeModeHint')}
 						</p>
 					</div>
 					<Button type="submit" class="min-h-10 w-full rounded-sm" disabled={loginPending}>
-						{loginPending ? 'Verifying…' : 'Sign In'}
+						{loginPending ? t(lang, 'auth.verifying') : t(lang, 'auth.signInBtn')}
 					</Button>
 				</form>
 			</div>

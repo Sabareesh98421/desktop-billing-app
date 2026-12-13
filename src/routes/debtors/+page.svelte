@@ -1,10 +1,11 @@
 <script lang="ts">
 	import ModuleStatusPage from '$lib/components/module-status-page.svelte';
+	import { tr } from '$lib/i18n/state.svelte';
 </script>
 
 <ModuleStatusPage
-	title="Debtors"
+	title={tr('nav.debtors')}
 	currentPath="/debtors"
-	status="Coming soon"
-	description="Customer accounts receivable, overdue tracking, ledger running balances, and payment receipts."
+	status={tr('common.comingSoon')}
+	description={tr('status.debtorsDesc')}
 />

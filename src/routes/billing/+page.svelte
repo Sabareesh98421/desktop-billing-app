@@ -14,6 +14,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import type { Invoice, InvoiceTaxMode, Party, Product, TaxSettings } from '$lib/domain';
+	import { tr } from '$lib/i18n/state.svelte';
 	import {
 		createInvoice,
 		createParty,
@@ -354,18 +355,18 @@
 </script>
 
 <svelte:head>
-	<title>Billing Counter · Desktop Billing</title>
+	<title>{tr('billing.title')} · Desktop Billing</title>
 </svelte:head>
 <svelte:window onkeydown={handleKeys} />
 
-<AppShell title="Billing Counter" subtitle="Keyboard-first invoicing" currentPath="/billing">
+<AppShell title={tr('billing.title')} subtitle={tr('billing.title')} currentPath="/billing">
 	<div class="flex flex-col gap-gutter-md">
 		<!-- Stitch Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
 			<div class="flex flex-wrap items-center gap-gutter-sm">
-				<h1 class="font-heading text-headline-lg font-bold text-on-surface">Billing Counter</h1>
+				<h1 class="font-heading text-headline-lg font-bold text-on-surface">{tr('billing.title')}</h1>
 				<span class="tabular-mono rounded-sm bg-surface-container px-gutter-sm py-0.5 text-mono-sm text-on-surface-variant">
-					NEW · {taxMode === 'intra-state' ? 'GST' : taxMode === 'inter-state' ? 'IGST' : 'NON-GST'}
+					{tr('billing.new')} · {taxMode === 'intra-state' ? 'GST' : taxMode === 'inter-state' ? 'IGST' : tr('billing.nonGst')}
 				</span>
 			</div>
 
@@ -379,7 +380,7 @@
 					{#each [
 						{ id: 'intra-state', label: 'GST (SGST+CGST)' },
 						{ id: 'inter-state', label: 'IGST' },
-						{ id: 'none', label: 'Non-GST' }
+						{ id: 'none', label: tr('billing.nonGst') }
 					] as mode (mode.id)}
 						<button
 							type="button"
@@ -397,10 +398,10 @@
 
 				<span class="hidden text-body-sm text-on-surface-variant lg:inline">
 					<kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F2</kbd>
-					Add item
+					{tr('billing.addItem')}
 					<span class="mx-1.5">·</span>
 					<kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F9</kbd>
-					Save invoice
+					{tr('billing.saveInvoice')}
 				</span>
 			</div>
 		</div>
@@ -427,17 +428,17 @@
 					<div class="flex flex-wrap items-center justify-between gap-gutter-xs">
 						<div class="flex items-center gap-gutter-sm">
 							<Label for="customer-name-input" class="text-label-lg font-semibold text-on-surface">
-								Customer Name
+								{tr('billing.customerName')}
 							</Label>
 							{#if customerMatch.kind === 'existing'}
 								<span class="rounded-sm bg-success-container px-1.5 py-0.5 text-label-sm font-semibold text-on-success-container">
-									Existing customer
+									{tr('billing.existingCustomer')}
 								</span>
 							{:else if customerMatch.kind === 'new'}
 								<span class="rounded-sm bg-primary-tint px-1.5 py-0.5 text-label-sm font-semibold text-on-primary-tint">
 									{customerMatch.reason === 'phone-mismatch'
-										? 'New customer (different phone)'
-										: 'New customer'}
+										? tr('billing.newCustomerDiffPhone')
+										: tr('billing.newCustomer')}
 								</span>
 							{/if}
 						</div>
@@ -446,7 +447,7 @@
 							onclick={fillWalkInCustomer}
 							class="cursor-pointer text-label-sm font-semibold text-primary hover:underline"
 						>
-							Walk-in customer
+							{tr('billing.walkIn')}
 						</button>
 					</div>
 
@@ -463,7 +464,7 @@
 							aria-controls="customer-name-suggestions"
 							aria-autocomplete="list"
 							autocomplete="off"
-							placeholder="Type or select customer name…"
+							placeholder={tr('billing.customerPlaceholder')}
 							class="rounded-sm bg-surface pr-9 pl-9"
 							bind:value={customerName}
 							onfocus={() => {
@@ -526,7 +527,7 @@
 
 				<div class="relative space-y-gutter-xs sm:col-span-5">
 					<Label for="customer-phone-input" class="text-label-lg font-semibold text-on-surface">
-						Phone Number
+						{tr('billing.phoneNumber')}
 					</Label>
 					<div class="relative">
 						<Phone
@@ -542,7 +543,7 @@
 							aria-controls="customer-phone-suggestions"
 							aria-autocomplete="list"
 							autocomplete="off"
-							placeholder="Type or select phone number…"
+							placeholder={tr('billing.phonePlaceholder')}
 							class="tabular-mono rounded-sm bg-surface pr-9 pl-9"
 							bind:value={customerPhone}
 							onfocus={() => {
@@ -606,11 +607,11 @@
 
 			<div class="flex shrink-0 items-center gap-gutter-lg">
 				<div>
-					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Terms</span>
-					<span class="text-body-md text-on-surface">Immediate / Cash</span>
+					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">{tr('billing.terms')}</span>
+					<span class="text-body-md text-on-surface">{tr('billing.immediateCash')}</span>
 				</div>
 				<div>
-					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Invoice Date</span>
+					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">{tr('billing.invoiceDate')}</span>
 					<span class="tabular-mono text-mono-sm text-on-surface">{invoiceDateLabel}</span>
 				</div>
 			</div>
@@ -627,10 +628,10 @@
 			>
 				<div class="flex items-center justify-between gap-gutter-sm">
 					<Label for="counter-search" class="text-label-lg font-semibold text-on-surface">
-						Add line item
+						{tr('billing.addLineItem')}
 					</Label>
 					<span class="tabular-mono text-mono-sm text-on-surface-variant">
-						Press F2 to focus · Enter to add
+						{tr('billing.f2Hint')}
 					</span>
 				</div>
 
@@ -647,7 +648,7 @@
 						aria-expanded={searchFocused}
 						aria-controls="counter-search-results"
 						aria-autocomplete="list"
-						placeholder="Scan barcode or type product name / SKU…"
+						placeholder={tr('billing.scanPlaceholder')}
 						class="rounded-sm bg-surface pl-9"
 						bind:value={productQuery}
 						onfocus={() => {
@@ -732,11 +733,11 @@
 					<thead class="border-b border-outline-variant bg-surface-container-low">
 						<tr>
 							<th scope="col" class="w-10 px-gutter-sm py-gutter-sm"><span class="sr-only">Details</span></th>
-							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Product</th>
-							<th scope="col" class="w-28 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Qty</th>
-							<th scope="col" class="w-32 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Unit Price</th>
-							<th scope="col" class="w-24 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">GST</th>
-							<th scope="col" class="w-36 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Line Total</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('billing.product')}</th>
+							<th scope="col" class="w-28 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.qty')}</th>
+							<th scope="col" class="w-32 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('billing.unitPrice')}</th>
+							<th scope="col" class="w-24 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('billing.gst')}</th>
+							<th scope="col" class="w-36 px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('billing.lineTotal')}</th>
 							<th scope="col" class="w-12 px-gutter-sm py-gutter-sm"><span class="sr-only">Remove</span></th>
 						</tr>
 					</thead>
@@ -744,7 +745,7 @@
 						{#if cart.length === 0}
 							<tr>
 								<td colspan={7} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
-									Scan a barcode or press <kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F2</kbd> to add your first line item.
+									{tr('billing.emptyCart')}
 								</td>
 							</tr>
 						{:else}
@@ -852,23 +853,23 @@
 		<!-- Recent Invoices (with append-only Reversal) -->
 		<section class="overflow-hidden rounded-card border border-outline-variant bg-surface">
 			<div class="border-b border-outline-variant px-gutter-lg py-gutter-md">
-				<h2 class="font-heading text-headline-md font-semibold text-on-surface">Recent Invoices</h2>
+				<h2 class="font-heading text-headline-md font-semibold text-on-surface">{tr('billing.recentInvoices')}</h2>
 			</div>
 			<div class="overflow-x-auto">
 				<table class="w-full border-collapse text-left">
 					<thead class="border-b border-outline-variant bg-surface-container-low">
 						<tr>
-							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Customer</th>
-							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Status</th>
-							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Total</th>
-							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Action</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('billing.customer')}</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.status')}</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.total')}</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.action')}</th>
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-outline-variant">
 						{#if invoices.length === 0}
 							<tr>
 								<td colspan={4} class="px-gutter-lg py-gutter-lg text-center text-body-sm text-on-surface-variant">
-									No invoices posted yet.
+									{tr('billing.noInvoicesPosted')}
 								</td>
 							</tr>
 						{:else}
@@ -877,9 +878,9 @@
 									<td class="px-gutter-md py-gutter-sm text-body-md font-medium text-on-surface">{inv.partyName}</td>
 									<td class="px-gutter-md py-gutter-sm">
 										{#if reversedInvoiceIds.has(inv.id)}
-											<Badge class="bg-warning-container text-on-warning-container">Reversed</Badge>
+											<Badge class="bg-warning-container text-on-warning-container">{tr('dashboard.reversed')}</Badge>
 										{:else if inv.reversalOfId}
-											<Badge class="bg-error-container text-on-error-container">Reversal Entry</Badge>
+											<Badge class="bg-error-container text-on-error-container">{tr('dashboard.reversalEntry')}</Badge>
 										{:else}
 											<Badge class="bg-success-container text-on-success-container">{inv.status}</Badge>
 										{/if}
@@ -897,7 +898,7 @@
 												disabled={reversingId === inv.id}
 												onclick={() => handleReverse(inv.id)}
 											>
-												<RotateCcw class="size-4" /> {reversingId === inv.id ? 'Reversing…' : 'Reverse'}
+												<RotateCcw class="size-4" /> {reversingId === inv.id ? tr('billing.reversing') : tr('billing.reverse')}
 											</Button>
 										{/if}
 									</td>
@@ -915,7 +916,7 @@
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md" aria-label="Live invoice totals">
 			<div class="flex flex-wrap items-center gap-gutter-xl">
 				<div>
-					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Subtotal</span>
+					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.subtotal')}</span>
 					<span class="tabular-mono text-mono-md text-on-surface">₹{formatMinorUnits(totals.taxable)}</span>
 				</div>
 				{#if taxMode === 'intra-state'}
@@ -932,12 +933,12 @@
 					</div>
 				{:else}
 					<div>
-						<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Tax</span>
-						<span class="tabular-mono text-mono-md text-on-surface-variant">Non-GST</span>
+						<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.tax')}</span>
+						<span class="tabular-mono text-mono-md text-on-surface-variant">{tr('billing.nonGst')}</span>
 					</div>
 				{/if}
 				<div>
-					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Total</span>
+					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.total')}</span>
 					<span class="tabular-mono text-mono-lg font-semibold text-on-surface">
 						₹{formatMinorUnits(totals.total)}
 					</span>
@@ -949,7 +950,7 @@
 				disabled={submitting || loading}
 				onclick={handleSaveInvoice}
 			>
-				<span>{submitting ? 'Saving…' : 'Save Invoice'}</span>
+				<span>{submitting ? tr('billing.saving') : tr('billing.saveInvoice')}</span>
 				<kbd class="tabular-mono ml-1 rounded-sm bg-primary-container px-1.5 py-0.5 text-mono-sm text-on-primary-container">F9</kbd>
 			</Button>
 		</div>
@@ -962,13 +963,13 @@
 			aria-live="polite"
 			class="fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-gutter-md rounded-card bg-inverse-surface px-gutter-md py-gutter-sm text-body-sm text-inverse-on-surface shadow-sm"
 		>
-			<span>Removed {undoRemoved.line.product.name}</span>
+			<span>{undoRemoved.line.product.name}</span>
 			<button
 				type="button"
 				onclick={undoRemove}
 				class="cursor-pointer text-label-lg font-semibold text-primary-tint hover:underline"
 			>
-				Undo
+				{tr('billing.undo')}
 			</button>
 		</div>
 	{/if}

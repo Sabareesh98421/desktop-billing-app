@@ -9,6 +9,7 @@
 	import type { Invoice, Product } from '$lib/domain';
 	import { listInvoices } from '$lib/features/billing';
 	import { formatMinorUnits, getStockStatus, listProducts } from '$lib/features/inventory';
+	import { tr } from '$lib/i18n/state.svelte';
 
 	let products = $state<Product[]>([]);
 	let invoices = $state<Invoice[]>([]);
@@ -92,20 +93,20 @@
 </script>
 
 <svelte:head>
-	<title>Dashboard · Desktop Billing</title>
+	<title>{tr('dashboard.title')} · Desktop Billing</title>
 </svelte:head>
 
-<AppShell title="Dashboard" subtitle={todayLabel} currentPath="/dashboard">
+<AppShell title={tr('dashboard.title')} subtitle={todayLabel} currentPath="/dashboard">
 	<div class="flex flex-col gap-gutter-lg">
 		<!-- Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
 			<div>
-				<h1 class="font-heading text-headline-lg font-bold text-on-surface">Dashboard</h1>
-				<p class="text-body-sm text-on-surface-variant">Local Workspace · {todayLabel}</p>
+				<h1 class="font-heading text-headline-lg font-bold text-on-surface">{tr('dashboard.title')}</h1>
+				<p class="text-body-sm text-on-surface-variant">{tr('dashboard.workspace')} · {todayLabel}</p>
 			</div>
 			<div class="flex items-center gap-gutter-sm">
 				<Button href="/inventory/import" variant="outline" size="sm" class="rounded-sm bg-surface">
-					<FileUp class="size-4" /> Import Bill / File
+					<FileUp class="size-4" /> {tr('inventory.importFile')}
 				</Button>
 			</div>
 		</div>
@@ -115,7 +116,7 @@
 				class="rounded-card border border-warning bg-warning-container p-gutter-md text-body-sm text-on-warning-container"
 				role="status"
 			>
-				Preview mode: open the desktop app to view live SQLite sales and stock metrics.
+				{tr('common.previewMode')}
 			</div>
 		{/if}
 
@@ -126,11 +127,11 @@
 				class="cascade-1 flex h-full flex-col justify-between gap-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg md:col-span-3"
 			>
 				<header class="flex items-center justify-between gap-gutter-xs">
-					<h2 class="text-label-lg font-semibold text-on-surface-variant">Today's Sales</h2>
+					<h2 class="text-label-lg font-semibold text-on-surface-variant">{tr('dashboard.todaysSales')}</h2>
 					<span
 						class="tabular-mono rounded-sm bg-success-container px-1.5 py-0.5 text-mono-sm text-on-success-container"
 					>
-						{activeInvoiceCount} bills
+						{activeInvoiceCount} {tr('dashboard.bills')}
 					</span>
 				</header>
 				<div>
@@ -138,7 +139,7 @@
 						₹{formatMinorUnits(todaysSalesMinor)}
 					</p>
 					<p class="mt-1 text-body-sm text-on-surface-variant">
-						Total posted: ₹{formatMinorUnits(postedTotalMinor)}
+						{tr('dashboard.totalPosted')}: ₹{formatMinorUnits(postedTotalMinor)}
 					</p>
 				</div>
 			</article>
@@ -148,13 +149,13 @@
 				class="cascade-2 flex h-full flex-col justify-between gap-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg md:col-span-3"
 			>
 				<header class="flex items-center justify-between gap-gutter-xs">
-					<h2 class="text-label-lg font-semibold text-on-surface-variant">Low Stock</h2>
+					<h2 class="text-label-lg font-semibold text-on-surface-variant">{tr('dashboard.lowStock')}</h2>
 					<span
 						class="tabular-mono rounded-sm px-1.5 py-0.5 text-mono-sm {outOfStockCount > 0
 							? 'bg-error-container text-on-error-container'
 							: 'bg-warning-container text-on-warning-container'}"
 					>
-						{outOfStockCount} Out
+						{outOfStockCount} {tr('common.out')}
 					</span>
 				</header>
 				<div>
@@ -169,7 +170,7 @@
 						href="/"
 						class="mt-1 inline-flex items-center gap-1 text-body-sm text-primary hover:underline"
 					>
-						Review reorder list
+						{tr('dashboard.reviewReorder')}
 						<ArrowRight class="size-3.5" aria-hidden="true" />
 					</a>
 				</div>
@@ -181,24 +182,24 @@
 			>
 				<header class="flex items-center justify-between gap-gutter-sm">
 					<div class="flex items-center gap-gutter-sm">
-						<h2 class="text-label-lg font-semibold text-on-surface-variant">Debtors & Credit</h2>
+						<h2 class="text-label-lg font-semibold text-on-surface-variant">{tr('dashboard.debtorsCredit')}</h2>
 						<span
 							class="rounded-sm bg-surface-container px-gutter-sm py-0.5 text-label-sm font-semibold text-on-surface-variant"
 						>
-							Ledger synced
+							{tr('dashboard.ledgerSynced')}
 						</span>
 					</div>
 					<a href="/debtors" class="text-label-lg font-semibold text-primary hover:underline">
-						Open Debtors
+						{tr('dashboard.openDebtors')}
 					</a>
 				</header>
 				<div class="flex flex-wrap items-end justify-between gap-gutter-md">
 					<div>
 						<p class="tabular-mono text-mono-lg font-semibold text-on-surface">
-							{reversedInvoiceIds.size} reversed · {activeInvoiceCount} settled
+							{reversedInvoiceIds.size} {tr('dashboard.reversed')} · {activeInvoiceCount} {tr('dashboard.bills')}
 						</p>
 						<p class="mt-1 text-body-sm text-on-surface-variant">
-							Customer credit balances and 30-day overdue alerts will appear here as credit terms are recorded.
+							{tr('dashboard.debtorsNote')}
 						</p>
 					</div>
 				</div>
@@ -214,13 +215,13 @@
 				class="flex flex-wrap items-center justify-between gap-gutter-md border-b border-outline-variant px-gutter-lg py-gutter-md"
 			>
 				<div>
-					<h2 class="font-heading text-headline-md font-semibold text-on-surface">Recent Activity</h2>
+					<h2 class="font-heading text-headline-md font-semibold text-on-surface">{tr('dashboard.recentActivity')}</h2>
 					<p class="text-body-sm text-on-surface-variant">
-						Latest invoices — click any row to inspect tax breakdown and quick actions
+						{tr('dashboard.recentSubtitle')}
 					</p>
 				</div>
 				<span class="tabular-mono text-mono-sm text-on-surface-variant">
-					Showing {Math.min(invoices.length, 8)} of {invoices.length}
+					{Math.min(invoices.length, 8)} / {invoices.length}
 				</span>
 			</div>
 
@@ -229,24 +230,24 @@
 					<thead class="border-b border-outline-variant bg-surface-container-low">
 						<tr>
 							<th scope="col" class="w-10 px-gutter-sm py-gutter-sm"><span class="sr-only">Expand</span></th>
-							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Time</th>
-							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Type</th>
-							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Party</th>
-							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Amount</th>
-							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Status</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('dashboard.time')}</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('dashboard.type')}</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('dashboard.party')}</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('dashboard.amount')}</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.status')}</th>
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-outline-variant">
 						{#if loading}
 							<tr>
 								<td colspan={6} class="px-gutter-lg py-gutter-lg text-center text-body-sm text-on-surface-variant">
-									Loading activity…
+									{tr('dashboard.loadingActivity')}
 								</td>
 							</tr>
 						{:else if invoices.length === 0}
 							<tr>
 								<td colspan={6} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
-									No invoices yet. Press <kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">Ctrl+B</kbd> or click <strong>Counter</strong> to create your first sale.
+									{tr('dashboard.noInvoices')}
 								</td>
 							</tr>
 						{:else}
@@ -278,7 +279,7 @@
 										{formatDateTime(inv.createdAt)}
 									</td>
 									<td class="px-gutter-md py-gutter-sm text-body-sm text-on-surface whitespace-nowrap">
-										{inv.reversalOfId ? 'Reversal' : 'Invoice'} ·
+										{inv.reversalOfId ? tr('dashboard.reversal') : tr('dashboard.invoice')} ·
 										<span class="tabular-mono text-mono-sm text-on-surface-variant">{inv.id.slice(0, 8).toUpperCase()}</span>
 									</td>
 									<td class="px-gutter-md py-gutter-sm text-body-md font-semibold text-on-surface">
@@ -289,9 +290,9 @@
 									</td>
 									<td class="px-gutter-md py-gutter-sm">
 										{#if isReversedOriginal}
-											<Badge class="bg-warning-container text-on-warning-container">Reversed</Badge>
+											<Badge class="bg-warning-container text-on-warning-container">{tr('dashboard.reversed')}</Badge>
 										{:else if inv.reversalOfId}
-											<Badge class="bg-error-container text-on-error-container">Reversal Entry</Badge>
+											<Badge class="bg-error-container text-on-error-container">{tr('dashboard.reversalEntry')}</Badge>
 										{:else}
 											<Badge class="bg-success-container text-on-success-container">{inv.status}</Badge>
 										{/if}
@@ -303,17 +304,17 @@
 											<div class="flex flex-wrap items-center justify-between gap-gutter-md text-body-sm">
 												<div class="flex flex-col gap-0.5">
 													<span class="font-semibold text-on-surface">
-														Invoice {inv.id.slice(0, 8).toUpperCase()} · {inv.partyName}
+														{tr('dashboard.invoice')} {inv.id.slice(0, 8).toUpperCase()} · {inv.partyName}
 													</span>
 													<span class="text-on-surface-variant">
-														Recorded {formatDateTime(inv.createdAt)}
+														{formatDateTime(inv.createdAt)}
 													</span>
 												</div>
 												<div class="tabular-mono flex flex-wrap items-center gap-gutter-md text-mono-sm text-on-surface-variant">
-													<span>Subtotal: ₹{formatMinorUnits(inv.subtotalMinor)}</span>
-													<span>Tax: ₹{formatMinorUnits(inv.taxTotalMinor)}</span>
+													<span>{tr('common.subtotal')}: ₹{formatMinorUnits(inv.subtotalMinor)}</span>
+													<span>{tr('common.tax')}: ₹{formatMinorUnits(inv.taxTotalMinor)}</span>
 													<a href="/billing" class="font-sans text-label-lg font-semibold text-primary hover:underline">
-														Open in Counter
+														{tr('dashboard.openInCounter')}
 													</a>
 												</div>
 											</div>

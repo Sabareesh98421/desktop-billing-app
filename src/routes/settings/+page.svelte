@@ -1134,7 +1134,7 @@
 					<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
 						<div>
 							<h2 class="font-heading text-headline-md font-semibold text-on-surface">
-								Push Notifications
+								{t(general.language, 'settings.pushTitle')}
 							</h2>
 							<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
 								Receive low-stock and out-of-stock alerts across Android, Windows, and Web.
@@ -1214,7 +1214,7 @@
 				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
 					<div class="flex items-center justify-between gap-gutter-sm">
 						<span class="flex items-center gap-gutter-xs font-heading text-headline-md font-semibold text-on-surface">
-							<Mail class="size-4 text-primary" /> Email Alerts
+							<Mail class="size-4 text-primary" /> {t(general.language, 'settings.emailTitle')}
 						</span>
 						<Button
 							type="button"
@@ -1251,7 +1251,7 @@
 				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
 					<div class="flex items-center justify-between gap-gutter-sm">
 						<span class="flex items-center gap-gutter-xs font-heading text-headline-md font-semibold text-on-surface">
-							<Send class="size-4 text-primary" /> Telegram Alerts
+							<Send class="size-4 text-primary" /> {t(general.language, 'settings.telegramTitle')}
 						</span>
 						<Button
 							type="button"
@@ -1281,7 +1281,7 @@
 		<div class="fixed inset-x-0 bottom-0 z-30 border-t border-outline-variant bg-surface p-gutter-md sm:hidden">
 			<Button class="min-h-11 w-full rounded-sm" disabled={saving || loading} onclick={handleSave}>
 				<Save />
-				{saving ? 'Saving…' : 'Save Settings'}
+				{saving ? t(general.language, 'settings.saving') : t(general.language, 'settings.save')}
 			</Button>
 		</div>
 	</div>

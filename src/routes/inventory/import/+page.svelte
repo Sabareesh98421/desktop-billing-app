@@ -15,6 +15,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import type { Product } from '$lib/domain';
+	import { tr } from '$lib/i18n/state.svelte';
 	import { tryAsync } from '$lib/errors';
 	import {
 		adjustStock,
@@ -284,11 +285,11 @@
 </script>
 
 <svelte:head>
-	<title>Import Inventory · Desktop Billing</title>
+	<title>{tr('import.title')} · Desktop Billing</title>
 </svelte:head>
 <svelte:window onkeydown={handleShortcut} />
 
-<AppShell title="Import Inventory" subtitle="Upload Excel, CSV, or supplier bills" currentPath="/inventory/import">
+<AppShell title={tr('import.title')} subtitle={tr('import.subtitle')} currentPath="/inventory/import">
 	<div class="flex flex-col gap-gutter-md">
 		<!-- Stitch Header with Back to Inventory -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -302,10 +303,10 @@
 				</a>
 				<div>
 					<h1 class="font-heading text-headline-lg font-bold text-on-surface">
-						Import Inventory from Bill or File
+						{tr('import.title')}
 					</h1>
 					<p class="text-body-sm text-on-surface-variant">
-						Upload your Excel (.xlsx) or CSV in your own format — we detect columns, clean data, and cross-check Total rows automatically.
+						{tr('import.subtitle')}
 					</p>
 				</div>
 			</div>
@@ -318,7 +319,7 @@
 					onclick={() => (showSchemaMapper = !showSchemaMapper)}
 				>
 					<SlidersHorizontal class="size-4" />
-					{showSchemaMapper ? 'Hide Column Mapper' : 'Map Excel Columns'}
+					{showSchemaMapper ? tr('import.hideMapper') : tr('import.mapColumns')}
 				</Button>
 			{/if}
 		</div>
@@ -345,10 +346,10 @@
 				>
 					<FileUp class="size-7 text-primary" aria-hidden="true" />
 					<span class="font-heading text-title-md font-semibold text-on-surface">
-						Drop supplier bill, Excel (.xlsx), or CSV here
+						{tr('import.dropTitle')}
 					</span>
 					<span class="text-body-sm text-on-surface-variant">
-						Supports .xlsx, .csv (sample ready in <span class="tabular-mono">asset/inventory-sample.xlsx</span>) · Max 10 MB
+						{tr('import.dropHint')} (<span class="tabular-mono">asset/inventory-sample.xlsx</span>)
 					</span>
 					<input
 						id="bill-file-input"
@@ -382,22 +383,22 @@
 
 			<!-- Supplier & Bill Metadata (5 cols) -->
 			<div class="flex flex-col justify-between gap-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg lg:col-span-5">
-				<h2 class="font-heading text-headline-md font-semibold text-on-surface">Supplier Bill Details</h2>
+				<h2 class="font-heading text-headline-md font-semibold text-on-surface">{tr('import.supplierDetails')}</h2>
 				<div class="grid grid-cols-1 gap-gutter-sm sm:grid-cols-2">
 					<div class="space-y-1 sm:col-span-2">
 						<Label for="import-supplier" class="text-label-sm font-semibold text-on-surface-variant uppercase">
-							Creditor / Supplier
+							{tr('import.creditorSupplier')}
 						</Label>
 						<Input
 							id="import-supplier"
-							placeholder="Supplier or distributor name…"
+							placeholder={tr('import.creditorSupplier')}
 							class="rounded-sm"
 							bind:value={supplierName}
 						/>
 					</div>
 					<div class="space-y-1">
 						<Label for="import-bill-ref" class="text-label-sm font-semibold text-on-surface-variant uppercase">
-							Bill / PO Reference
+							{tr('import.billRef')}
 						</Label>
 						<Input
 							id="import-bill-ref"
@@ -408,7 +409,7 @@
 					</div>
 					<div class="space-y-1">
 						<Label for="import-bill-date" class="text-label-sm font-semibold text-on-surface-variant uppercase">
-							Bill Date
+							{tr('import.billDate')}
 						</Label>
 						<Input id="import-bill-date" class="tabular-mono rounded-sm" bind:value={billDate} />
 					</div>
@@ -461,10 +462,10 @@
 			<section class="space-y-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg">
 				<div>
 					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
-						Detected Spreadsheet Structure → Database Mapping
+						{tr('import.schemaTitle')}
 					</h2>
 					<p class="text-body-sm text-on-surface-variant">
-						We read your Excel headers automatically. Adjust any mapping below to re-clean and re-verify immediately.
+						{tr('import.schemaSubtitle')}
 					</p>
 				</div>
 				<div class="grid gap-gutter-sm sm:grid-cols-2 lg:grid-cols-4">
@@ -497,10 +498,10 @@
 			<div class="flex flex-wrap items-center justify-between gap-gutter-md border-b border-outline-variant px-gutter-lg py-gutter-md">
 				<div>
 					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
-						Extracted Products Review
+						{tr('import.reviewTitle')}
 					</h2>
 					<p class="text-body-sm text-on-surface-variant">
-						Edit any name, qty, cost, or selling price inline — click a row chevron to inspect raw spreadsheet data.
+						{tr('import.reviewSubtitle')}
 					</p>
 				</div>
 				<div class="tabular-mono flex flex-wrap items-center gap-gutter-sm text-mono-sm text-on-surface-variant">
@@ -519,12 +520,12 @@
 					<thead class="border-b border-outline-variant bg-surface-container-low">
 						<tr>
 							<th scope="col" class="w-10 px-gutter-sm py-2"><span class="sr-only">Inspect</span></th>
-							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Product Name & SKU</th>
-							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Category</th>
-							<th scope="col" class="w-24 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Qty</th>
-							<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Unit Cost</th>
-							<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Sell Price</th>
-							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">DB Match</th>
+							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.productNameSku')}</th>
+							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.category')}</th>
+							<th scope="col" class="w-24 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.qty')}</th>
+							<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.unitCost')}</th>
+							<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.sellPrice')}</th>
+							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.dbMatch')}</th>
 							<th scope="col" class="w-12 px-gutter-sm py-2"><span class="sr-only">Skip</span></th>
 						</tr>
 					</thead>
@@ -532,7 +533,7 @@
 						{#if pagedRows.length === 0}
 							<tr>
 								<td colspan={8} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
-									Upload an Excel (<span class="tabular-mono">.xlsx</span>) or CSV file above to inspect and clean items before committing.
+									{tr('import.emptyTable')}
 								</td>
 							</tr>
 						{:else}
@@ -611,11 +612,11 @@
 									</td>
 									<td class="px-gutter-md py-2.5">
 										{#if row.dbMatch === 'matched'}
-											<Badge class="bg-success-container text-on-success-container">Matched SKU</Badge>
+											<Badge class="bg-success-container text-on-success-container">{tr('import.matchedSku')}</Badge>
 										{:else if row.dbMatch === 'new'}
-											<Badge class="bg-primary-tint text-on-primary-tint">New SKU</Badge>
+											<Badge class="bg-primary-tint text-on-primary-tint">{tr('import.newSku')}</Badge>
 										{:else}
-											<Badge class="bg-warning-container text-on-warning-container">Needs Review</Badge>
+											<Badge class="bg-warning-container text-on-warning-container">{tr('import.needsReview')}</Badge>
 										{/if}
 									</td>
 									<td class="px-gutter-sm py-2.5 text-center">
@@ -690,7 +691,7 @@
 				<span>Bill Total: <strong class="tabular-mono text-mono-md text-on-surface">₹{formatMinorUnits(billTotalMinor)}</strong></span>
 			</div>
 			<div class="flex items-center gap-gutter-sm">
-				<Button href="/" variant="outline" size="sm" class="min-h-9 rounded-sm">Cancel</Button>
+				<Button href="/" variant="outline" size="sm" class="min-h-9 rounded-sm">{tr('common.cancel')}</Button>
 				<Button
 					type="button"
 					size="sm"
@@ -698,7 +699,7 @@
 					disabled={importing || activeRows.length === 0}
 					onclick={commitImport}
 				>
-					<span>{importing ? 'Committing…' : 'Commit to Inventory'}</span>
+					<span>{importing ? tr('import.committing') : tr('import.commitBtn')}</span>
 					<kbd class="tabular-mono ml-1 rounded-sm bg-primary-container px-1.5 py-0.5 text-mono-sm text-on-primary-container">F9</kbd>
 				</Button>
 			</div>
