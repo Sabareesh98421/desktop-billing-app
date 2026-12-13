@@ -2,6 +2,14 @@ import { transport, type TransportClient } from '../../adapters';
 import type { Invoice, NewInvoice, NewParty, Party } from '../../domain';
 import type { Result } from '../../errors';
 
+export {
+	filterCustomerSuggestions,
+	normalizeCustomerName,
+	normalizeCustomerPhone,
+	resolveCustomerMatch,
+	type CustomerMatchResult
+} from './customer-match';
+
 export function createParty(
 	input: NewParty,
 	client: TransportClient = transport

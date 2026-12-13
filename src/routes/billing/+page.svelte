@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import Plus from '@lucide/svelte/icons/plus';
+	import Phone from '@lucide/svelte/icons/phone';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import ScanBarcode from '@lucide/svelte/icons/scan-barcode';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -16,8 +16,10 @@
 	import {
 		createInvoice,
 		createParty,
+		filterCustomerSuggestions,
 		listInvoices,
 		listParties,
+		resolveCustomerMatch,
 		reverseInvoice
 	} from '$lib/features/billing';
 	import { formatMinorUnits, formatTaxRate, listProducts } from '$lib/features/inventory';
@@ -43,9 +45,10 @@
 	let invoices = $state<Invoice[]>([]);
 	let taxSettings = $state<TaxSettings>(defaultTaxSettings());
 
-	let selectedPartyId = $state('');
-	let newCustomerName = $state('');
-	let showQuickAddParty = $state(false);
+	let customerName = $state('');
+	let customerPhone = $state('');
+	let customerDropdownOpen = $state(false);
+	let activeCustomerIndex = $state(0);
 	let taxMode = $state<InvoiceTaxMode>('intra-state');
 	let productQuery = $state('');
 	let searchFocused = $state(false);
@@ -56,13 +59,17 @@
 
 	let loading = $state(true);
 	let submitting = $state(false);
-	let addingWalkIn = $state(false);
 	let reversingId = $state<string | null>(null);
 	let errorMessage = $state('');
 	let successMessage = $state('');
 	let undoRemoved = $state<{ line: CartLine; timer: ReturnType<typeof setTimeout> } | null>(null);
 
 	let hasStockError = $derived(cart.some((item) => item.quantity > item.product.stockOnHand));
+
+	let customerMatch = $derived(resolveCustomerMatch(parties, customerName, customerPhone));
+	let customerSuggestions = $derived(
+		customerDropdownOpen ? filterCustomerSuggestions(parties, customerName, customerPhone) : []
+	);
 
 	let reversedInvoiceIds = $derived(
 		new Set(invoices.map((i) => i.reversalOfId).filter((id): id is string => Boolean(id)))
@@ -127,27 +134,44 @@
 		parties = partyRes.data;
 		invoices = invRes.data;
 		taxSettings = taxRes.data;
-		if (!selectedPartyId && parties.length > 0) selectedPartyId = parties[0].id;
 	}
 
-	async function quickAddCustomer() {
-		const name = newCustomerName.trim();
-		if (!name) return;
-		errorMessage = '';
-		const res = await createParty({
-			name,
-			partyType: 'customer',
-			contact: '',
-			openingBalanceMinor: 0
-		});
-		if (!res.ok) {
-			errorMessage = res.error.message;
-			return;
+	function selectCustomerSuggestion(party: Party) {
+		customerName = party.name;
+		customerPhone = party.contact;
+		customerDropdownOpen = false;
+		activeCustomerIndex = 0;
+	}
+
+	function fillWalkInCustomer() {
+		customerName = 'Walk-in customer';
+		customerPhone = '';
+		customerDropdownOpen = false;
+	}
+
+	function handleCustomerKeydown(event: KeyboardEvent) {
+		if (event.key === 'ArrowDown' && customerSuggestions.length > 0) {
+			event.preventDefault();
+			customerDropdownOpen = true;
+			activeCustomerIndex = (activeCustomerIndex + 1) % customerSuggestions.length;
+		} else if (event.key === 'ArrowUp' && customerSuggestions.length > 0) {
+			event.preventDefault();
+			customerDropdownOpen = true;
+			activeCustomerIndex =
+				(activeCustomerIndex - 1 + customerSuggestions.length) % customerSuggestions.length;
+		} else if (event.key === 'Enter' && customerDropdownOpen && customerSuggestions.length > 0) {
+			event.preventDefault();
+			selectCustomerSuggestion(customerSuggestions[activeCustomerIndex] ?? customerSuggestions[0]);
+		} else if (event.key === 'Escape') {
+			customerDropdownOpen = false;
 		}
-		parties = [...parties, res.data];
-		selectedPartyId = res.data.id;
-		newCustomerName = '';
-		showQuickAddParty = false;
+	}
+
+	function handleCustomerFocusOut(event: FocusEvent) {
+		const container = event.currentTarget as HTMLElement | null;
+		if (!container?.contains(event.relatedTarget as Node | null)) {
+			customerDropdownOpen = false;
+		}
 	}
 
 	function addToCart(product: Product) {
@@ -171,31 +195,6 @@
 			return;
 		}
 		cart = [...cart, { product, quantity: 1 }];
-	}
-
-	async function useWalkInCustomer() {
-		if (loading || addingWalkIn) return;
-		const existing = parties.find((p) => p.name.toLowerCase() === 'walk-in customer');
-		if (existing) {
-			selectedPartyId = existing.id;
-			showQuickAddParty = false;
-			return;
-		}
-		addingWalkIn = true;
-		const res = await createParty({
-			name: 'Walk-in customer',
-			partyType: 'customer',
-			contact: '',
-			openingBalanceMinor: 0
-		});
-		addingWalkIn = false;
-		if (!res.ok) {
-			errorMessage = res.error.message;
-			return;
-		}
-		parties = [...parties, res.data];
-		selectedPartyId = res.data.id;
-		showQuickAddParty = false;
 	}
 
 	function syncQuantityLive(productId: string, rawQty: string) {
@@ -245,8 +244,9 @@
 		if (submitting || loading) return;
 		errorMessage = '';
 		successMessage = '';
-		if (!selectedPartyId) {
-			errorMessage = 'Select or add a customer before saving an invoice.';
+		const match = resolveCustomerMatch(parties, customerName, customerPhone);
+		if (match.kind === 'empty') {
+			errorMessage = 'Enter a customer name (or click Walk-in customer) before saving an invoice.';
 			return;
 		}
 		if (cart.length === 0) {
@@ -258,8 +258,27 @@
 			return;
 		}
 		submitting = true;
+		let partyId = '';
+		if (match.kind === 'existing') {
+			partyId = match.party.id;
+		} else {
+			const created = await createParty({
+				name: match.name,
+				partyType: 'customer',
+				contact: match.contact,
+				openingBalanceMinor: 0
+			});
+			if (!created.ok) {
+				submitting = false;
+				errorMessage = created.error.message;
+				return;
+			}
+			parties = [...parties, created.data];
+			partyId = created.data.id;
+		}
+
 		const res = await createInvoice({
-			partyId: selectedPartyId,
+			partyId,
 			taxMode,
 			lines: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity }))
 		});
@@ -274,6 +293,8 @@
 		}
 		cart = [];
 		expandedLineId = null;
+		customerName = '';
+		customerPhone = '';
 		taxMode = 'intra-state';
 		await loadAll();
 		if (!errorMessage) {
@@ -394,73 +415,125 @@
 			</div>
 		{/if}
 
-		<!-- Stitch Top Full-Width Strip: Customer / Party + Terms + Date -->
+		<!-- Stitch Top Full-Width Strip: Type-Directly Customer Name & Phone + Terms + Date -->
 		<section
 			aria-label="Customer details"
-			class="flex flex-col justify-between gap-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-md md:flex-row md:items-end"
+			class="flex flex-col justify-between gap-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-md lg:flex-row lg:items-end"
+			onfocusout={handleCustomerFocusOut}
 		>
-			<div class="flex-1 space-y-gutter-xs">
-				<div class="flex items-center justify-between gap-gutter-sm">
-					<Label for={showQuickAddParty ? 'quick-party' : 'party-select'} class="text-label-lg font-semibold text-on-surface">
-						Customer / Party
-					</Label>
-					<div class="flex items-center gap-gutter-md">
-						{#if !selectedPartyId && !showQuickAddParty}
-							<button
-								type="button"
-								disabled={loading || addingWalkIn}
-								onclick={useWalkInCustomer}
-								class="cursor-pointer text-label-sm font-semibold text-on-surface-variant hover:text-primary hover:underline disabled:opacity-50"
-							>
-								{addingWalkIn ? 'Adding Walk-in…' : 'Use Walk-in customer'}
-							</button>
-						{/if}
+			<div class="grid flex-1 grid-cols-1 gap-gutter-md sm:grid-cols-12">
+				<div class="relative space-y-gutter-xs sm:col-span-7">
+					<div class="flex flex-wrap items-center justify-between gap-gutter-xs">
+						<div class="flex items-center gap-gutter-sm">
+							<Label for="customer-name-input" class="text-label-lg font-semibold text-on-surface">
+								Customer Name
+							</Label>
+							{#if customerMatch.kind === 'existing'}
+								<span class="rounded-sm bg-success-container px-1.5 py-0.5 text-label-sm font-semibold text-on-success-container">
+									Existing customer
+								</span>
+							{:else if customerMatch.kind === 'new'}
+								<span class="rounded-sm bg-primary-tint px-1.5 py-0.5 text-label-sm font-semibold text-on-primary-tint">
+									{customerMatch.reason === 'phone-mismatch'
+										? 'New customer (different phone)'
+										: 'New customer'}
+								</span>
+							{/if}
+						</div>
 						<button
 							type="button"
-							onclick={() => (showQuickAddParty = !showQuickAddParty)}
+							onclick={fillWalkInCustomer}
 							class="cursor-pointer text-label-sm font-semibold text-primary hover:underline"
 						>
-							{showQuickAddParty ? 'Cancel new customer' : '+ New customer'}
+							Walk-in customer
 						</button>
 					</div>
-				</div>
 
-				{#if showQuickAddParty}
-					<form
-						class="flex gap-gutter-xs"
-						onsubmit={(e) => {
-							e.preventDefault();
-							void quickAddCustomer();
-						}}
-					>
-						<Input
-							id="quick-party"
-							class="rounded-sm"
-							placeholder="Enter customer / clinic / store name…"
-							bind:value={newCustomerName}
-						/>
-						<Button type="submit" size="sm" class="min-h-10 rounded-sm">
-							<Plus class="size-4" /> Add
-						</Button>
-					</form>
-				{:else}
 					<div class="relative">
 						<UserSearch
 							class="pointer-events-none absolute top-1/2 left-gutter-sm size-4 -translate-y-1/2 text-on-surface-variant"
 							aria-hidden="true"
 						/>
-						<select
-							id="party-select"
-							bind:value={selectedPartyId}
-							class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface pr-gutter-md pl-9 text-body-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
-						>
-							<option value="">Select customer…</option>
-							{#each parties as party (party.id)}
-								<option value={party.id}>{party.name}</option>
-							{/each}
-						</select>
+						<Input
+							id="customer-name-input"
+							type="text"
+							role="combobox"
+							aria-expanded={customerSuggestions.length > 0}
+							aria-controls="customer-suggestions"
+							aria-autocomplete="list"
+							autocomplete="off"
+							placeholder="Type customer name (auto-creates if new)…"
+							class="rounded-sm bg-surface pl-9"
+							bind:value={customerName}
+							onfocus={() => {
+								customerDropdownOpen = true;
+								activeCustomerIndex = 0;
+							}}
+							oninput={() => {
+								customerDropdownOpen = true;
+								activeCustomerIndex = 0;
+							}}
+							onkeydown={handleCustomerKeydown}
+						/>
+						{#if customerSuggestions.length > 0}
+							<div
+								id="customer-suggestions"
+								role="listbox"
+								aria-label="Matching customers"
+								class="absolute inset-x-0 top-full z-40 mt-1 overflow-hidden rounded-sm border border-outline-variant bg-surface shadow-sm"
+							>
+								{#each customerSuggestions as p, idx (p.id)}
+									<button
+										type="button"
+										role="option"
+										aria-selected={idx === activeCustomerIndex}
+										onmousedown={(e) => e.preventDefault()}
+										onclick={() => selectCustomerSuggestion(p)}
+										class="flex w-full cursor-pointer items-center justify-between gap-gutter-md px-gutter-md py-2 text-left text-body-sm hover:bg-surface-container-low {idx ===
+										activeCustomerIndex
+											? 'bg-primary-tint/50'
+											: ''}"
+									>
+										<span class="font-medium text-on-surface">{p.name}</span>
+										<span class="tabular-mono text-mono-sm text-on-surface-variant">
+											{p.contact || 'No phone'}
+										</span>
+									</button>
+								{/each}
+							</div>
+						{/if}
 					</div>
-				{/if}
+				</div>
+
+				<div class="space-y-gutter-xs sm:col-span-5">
+					<Label for="customer-phone-input" class="text-label-lg font-semibold text-on-surface">
+						Phone Number
+					</Label>
+					<div class="relative">
+						<Phone
+							class="pointer-events-none absolute top-1/2 left-gutter-sm size-4 -translate-y-1/2 text-on-surface-variant"
+							aria-hidden="true"
+						/>
+						<Input
+							id="customer-phone-input"
+							type="tel"
+							inputmode="tel"
+							autocomplete="off"
+							placeholder="Phone number (matches existing or creates new)"
+							class="tabular-mono rounded-sm bg-surface pl-9"
+							bind:value={customerPhone}
+							onfocus={() => {
+								customerDropdownOpen = true;
+								activeCustomerIndex = 0;
+							}}
+							oninput={() => {
+								customerDropdownOpen = true;
+								activeCustomerIndex = 0;
+							}}
+							onkeydown={handleCustomerKeydown}
+						/>
+					</div>
+				</div>
 			</div>
 
 			<div class="flex shrink-0 items-center gap-gutter-lg">
