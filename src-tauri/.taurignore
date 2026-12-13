@@ -1,0 +1,6 @@
+# Ignore local SQLite database files so WAL writes never trigger infinite `tauri dev` rebuilds
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal

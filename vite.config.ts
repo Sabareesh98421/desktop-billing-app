@@ -18,6 +18,9 @@ export default defineConfig({
 					port: 1421
 				}
 			: undefined,
+		fs: {
+			allow: ['.', 'config']
+		},
 		watch: {
 			ignored: ['**/src-tauri/**']
 		}
