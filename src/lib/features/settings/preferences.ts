@@ -4,12 +4,16 @@ export type AppLanguage = 'en' | 'ta' | 'en-ta';
 export type AppFontPreset = 'stitch' | 'system' | 'mono';
 export type AppFontScale = 'compact' | 'normal' | 'large' | 'xlarge';
 export type AppDensity = 'comfortable' | 'compact';
+export type AiInstallChoice = 'unset' | 'enabled' | 'disabled';
 
 export interface GeneralPreferences {
 	language: AppLanguage;
 	fontPreset: AppFontPreset;
 	fontScale: AppFontScale;
 	density: AppDensity;
+	aiEnabled: boolean;
+	aiInstallChoice: AiInstallChoice;
+	aiModel: string;
 }
 
 const STORAGE_KEY = 'desktop-billing.general-preferences';
@@ -32,7 +36,10 @@ export function defaultGeneralPreferences(): GeneralPreferences {
 		language: 'en',
 		fontPreset: 'stitch',
 		fontScale: 'normal',
-		density: 'comfortable'
+		density: 'comfortable',
+		aiEnabled: false,
+		aiInstallChoice: 'unset',
+		aiModel: ''
 	};
 }
 
@@ -52,7 +59,13 @@ export function loadGeneralPreferences(): GeneralPreferences {
 				parsed.fontScale === 'xlarge'
 					? parsed.fontScale
 					: defaults.fontScale,
-			density: parsed.density === 'compact' ? 'compact' : defaults.density
+			density: parsed.density === 'compact' ? 'compact' : defaults.density,
+			aiEnabled: typeof parsed.aiEnabled === 'boolean' ? parsed.aiEnabled : defaults.aiEnabled,
+			aiInstallChoice:
+				parsed.aiInstallChoice === 'enabled' || parsed.aiInstallChoice === 'disabled'
+					? parsed.aiInstallChoice
+					: defaults.aiInstallChoice,
+			aiModel: typeof parsed.aiModel === 'string' ? parsed.aiModel : defaults.aiModel
 		};
 	});
 	return res.ok ? res.data : defaultGeneralPreferences();
@@ -72,5 +85,6 @@ export function saveGeneralPreferences(prefs: GeneralPreferences): void {
 	if (typeof window === 'undefined') return;
 	trySync(() => {
 		window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+		window.dispatchEvent(new Event('desktop-billing:prefs-changed'));
 	});
 }

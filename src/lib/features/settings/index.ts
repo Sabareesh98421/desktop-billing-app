@@ -7,12 +7,25 @@ export {
 	defaultGeneralPreferences,
 	loadGeneralPreferences,
 	saveGeneralPreferences,
+	type AiInstallChoice,
 	type AppDensity,
 	type AppFontPreset,
 	type AppFontScale,
 	type AppLanguage,
 	type GeneralPreferences
 } from './preferences';
+
+export {
+	ALLOWED_LOCAL_AI_MODELS,
+	checkLocalAiEnvironment,
+	isAllowedLocalAiModel,
+	pullLocalAiModel,
+	recommendLocalAiModel,
+	type AllowedLocalAiModel,
+	type LocalAiEnvironment,
+	type LocalAiRecommendation,
+	type SystemSpecs
+} from './ai';
 
 export {
 	FORMULA_VARIABLES,

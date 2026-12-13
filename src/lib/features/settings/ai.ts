@@ -1,0 +1,140 @@
+import { transport, type TransportClient } from '../../adapters';
+import type { Result } from '../../errors';
+
+export const ALLOWED_LOCAL_AI_MODELS = [
+	'qwen2.5:1.5b',
+	'qwen2.5:3b',
+	'qwen2.5:7b',
+	'llama3.2:1b',
+	'llama3.2:3b'
+] as const;
+
+export type AllowedLocalAiModel = (typeof ALLOWED_LOCAL_AI_MODELS)[number];
+
+export interface SystemSpecs {
+	totalRamMb: number;
+	freeDiskMb: number;
+	cpuCores: number;
+}
+
+export interface LocalAiRecommendation {
+	canRunLocalAi: boolean;
+	model: AllowedLocalAiModel | null;
+	tierLabel: string;
+	estimatedRamMb: number;
+	safeAiRamMb: number;
+	multitaskingHeadroomMb: number;
+	reason: string;
+}
+
+export interface LocalAiEnvironment {
+	ollamaInstalled: boolean;
+	ollamaVersion: string | null;
+	installedModels: string[];
+	safeModels: string[];
+	totalRamMb: number;
+	freeDiskMb: number;
+	cpuCores: number;
+	safeAiRamMb: number;
+	multitaskingHeadroomMb: number;
+	canRunLocalAi: boolean;
+	recommendedModel: string | null;
+	tierLabel: string;
+	reason: string;
+	installerChoice: string | null;
+	installerEnabled: boolean | null;
+	installerModel: string | null;
+}
+
+export function isAllowedLocalAiModel(model: string): model is AllowedLocalAiModel {
+	return (ALLOWED_LOCAL_AI_MODELS as readonly string[]).includes(model);
+}
+
+/**
+ * Multitasking-aware local AI model selector.
+ * Reserves at least 60% of total RAM (minimum 4 GB) for the OS, Billing app, and other open apps.
+ */
+export function recommendLocalAiModel(specs: SystemSpecs): LocalAiRecommendation {
+	const totalRamMb = Math.max(0, Math.floor(specs.totalRamMb));
+	const freeDiskMb = Math.max(0, Math.floor(specs.freeDiskMb));
+	const minReservedMb = 4096;
+	const sixtyPercentReserveMb = Math.ceil(totalRamMb * 0.6);
+	const multitaskingHeadroomMb = Math.max(minReservedMb, sixtyPercentReserveMb);
+	const safeAiRamMb = Math.max(0, totalRamMb - multitaskingHeadroomMb);
+
+	if (totalRamMb < 6144 || safeAiRamMb < 1536) {
+		return {
+			canRunLocalAi: false,
+			model: null,
+			tierLabel: 'Disabled (Low RAM)',
+			estimatedRamMb: 0,
+			safeAiRamMb,
+			multitaskingHeadroomMb,
+			reason:
+				'Less than 6 GB total RAM detected. Keeping Local AI off protects smooth multitasking with other apps.'
+		};
+	}
+
+	if (freeDiskMb < 3072) {
+		return {
+			canRunLocalAi: false,
+			model: null,
+			tierLabel: 'Disabled (Low Disk)',
+			estimatedRamMb: 0,
+			safeAiRamMb,
+			multitaskingHeadroomMb,
+			reason:
+				'At least 3 GB of free disk space is needed to safely store a compact local AI model.'
+		};
+	}
+
+	if (safeAiRamMb >= 5600 && freeDiskMb >= 8192) {
+		return {
+			canRunLocalAi: true,
+			model: 'qwen2.5:7b',
+			tierLabel: 'Standard Multitasking (7B)',
+			estimatedRamMb: 4800,
+			safeAiRamMb,
+			multitaskingHeadroomMb,
+			reason:
+				'Strong Tamil & SQL accuracy while leaving over 60% of system RAM free for multitasking.'
+		};
+	}
+
+	if (safeAiRamMb >= 3400 && freeDiskMb >= 5120) {
+		return {
+			canRunLocalAi: true,
+			model: 'qwen2.5:3b',
+			tierLabel: 'Balanced Multitasking (3B)',
+			estimatedRamMb: 2200,
+			safeAiRamMb,
+			multitaskingHeadroomMb,
+			reason:
+				'Fast billing & Tamil queries (~2.2 GB RAM) with plenty of headroom for other desktop apps.'
+		};
+	}
+
+	return {
+		canRunLocalAi: true,
+		model: 'qwen2.5:1.5b',
+		tierLabel: 'Ultra-Light Multitasking (1.5B)',
+		estimatedRamMb: 1100,
+		safeAiRamMb,
+		multitaskingHeadroomMb,
+		reason:
+			'Ultra-lightweight (~1.1 GB RAM) so your billing counter and other open apps stay fast.'
+	};
+}
+
+export async function checkLocalAiEnvironment(
+	client: TransportClient = transport
+): Promise<Result<LocalAiEnvironment>> {
+	return client.call<LocalAiEnvironment>('check_local_ai_environment');
+}
+
+export async function pullLocalAiModel(
+	model: AllowedLocalAiModel,
+	client: TransportClient = transport
+): Promise<Result<string>> {
+	return client.call<string>('pull_ollama_model', { model });
+}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
@@ -19,6 +20,7 @@
 	import { appConfig } from '$lib/config';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { loadGeneralPreferences } from '$lib/features/settings';
 	import { navigationItems } from './navigation';
 
 	let {
@@ -40,6 +42,7 @@
 	let globalSearchInput = $state<HTMLInputElement | null>(null);
 
 	let agentOpen = $state(false);
+	let aiEnabled = $state(false);
 	let agentQuery = $state('');
 	let agentReply = $state('');
 	let agentPos = $state<{ x: number; y: number } | null>(null);
@@ -160,6 +163,24 @@
 			.map((w) => w[0]?.toUpperCase() ?? '')
 			.join('') || 'DB'
 	);
+
+	function syncAiPreference() {
+		aiEnabled = loadGeneralPreferences().aiEnabled;
+		if (!aiEnabled) {
+			agentOpen = false;
+			agentPos = null;
+		}
+	}
+
+	onMount(() => {
+		syncAiPreference();
+		window.addEventListener('desktop-billing:prefs-changed', syncAiPreference);
+		window.addEventListener('storage', syncAiPreference);
+		return () => {
+			window.removeEventListener('desktop-billing:prefs-changed', syncAiPreference);
+			window.removeEventListener('storage', syncAiPreference);
+		};
+	});
 </script>
 
 <svelte:window
@@ -403,8 +424,8 @@
 		{/if}
 	</div>
 
-	<!-- Stitch Floating Agent FAB & Draggable Drawer (hidden on /agent) -->
-	{#if currentPath !== '/agent'}
+	<!-- Stitch Floating Agent FAB & Draggable Drawer (hidden when Local AI is disabled or on /agent) -->
+	{#if aiEnabled && currentPath !== '/agent'}
 		{#if !agentOpen}
 			<button
 				type="button"

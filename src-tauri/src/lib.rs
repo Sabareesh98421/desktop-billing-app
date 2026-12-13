@@ -33,7 +33,9 @@ pub fn run() {
             commands::list_parties,
             commands::create_invoice,
             commands::list_invoices,
-            commands::reverse_invoice
+            commands::reverse_invoice,
+            commands::check_local_ai_environment,
+            commands::pull_ollama_model
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

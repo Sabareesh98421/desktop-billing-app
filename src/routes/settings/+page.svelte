@@ -10,6 +10,7 @@
 	import Save from '@lucide/svelte/icons/save';
 	import Send from '@lucide/svelte/icons/send';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
@@ -20,15 +21,19 @@
 	import { tryAsync } from '$lib/errors';
 	import { formatMinorUnits, formatTaxRate } from '$lib/features/inventory';
 	import {
+		ALLOWED_LOCAL_AI_MODELS,
 		INDIAN_STATES,
 		applyGeneralPreferences,
 		calculateGstBreakdown,
+		checkLocalAiEnvironment,
 		defaultGeneralPreferences,
 		defaultNotificationSettings,
 		defaultTaxSettings,
 		getNotificationSettings,
 		getTaxSettings,
+		isAllowedLocalAiModel,
 		loadGeneralPreferences,
+		pullLocalAiModel,
 		saveGeneralPreferences,
 		saveNotificationSettings,
 		saveTaxSettings,
@@ -36,7 +41,8 @@
 		type AppFontPreset,
 		type AppFontScale,
 		type AppLanguage,
-		type GeneralPreferences
+		type GeneralPreferences,
+		type LocalAiEnvironment
 	} from '$lib/features/settings';
 
 	type SettingsTab = 'general' | 'tax' | 'alerts';
@@ -53,6 +59,12 @@
 	let saveError = $state('');
 	let offlineNotice = $state(false);
 	let showAdvanced = $state(false);
+
+	let aiEnv = $state<LocalAiEnvironment | null>(null);
+	let aiChecking = $state(false);
+	let aiPulling = $state(false);
+	let aiStatusMessage = $state('');
+	let aiStatusError = $state('');
 
 	// Simple add-rate form
 	let newSlabName = $state('');
@@ -124,6 +136,74 @@
 		saveGeneralPreferences(general);
 		saveMessage = 'Display preferences applied.';
 		saveError = '';
+	}
+
+	function toggleLocalAi(nextEnabled: boolean) {
+		general = {
+			...general,
+			aiEnabled: nextEnabled,
+			aiInstallChoice: nextEnabled ? 'enabled' : 'disabled'
+		};
+		saveGeneralPreferences(general);
+		aiStatusError = '';
+		aiStatusMessage = nextEnabled
+			? 'Local AI Assistant enabled. Run Check System & Ollama below to verify your multitasking-safe model.'
+			: 'Local AI Assistant disabled. Floating agent is hidden to keep RAM usage minimal.';
+		if (nextEnabled && !aiEnv) {
+			void inspectLocalAi();
+		}
+	}
+
+	async function inspectLocalAi() {
+		if (aiChecking) return;
+		aiChecking = true;
+		aiStatusError = '';
+		aiStatusMessage = '';
+		const res = await checkLocalAiEnvironment();
+		aiChecking = false;
+		if (!res.ok) {
+			aiStatusError =
+				'System hardware & Ollama check is available in the desktop app (or run scripts/install-ai-setup.sh / .ps1).';
+			return;
+		}
+		aiEnv = res.data;
+		if (general.aiInstallChoice === 'unset' && res.data.installerChoice) {
+			const hydratedEnabled = Boolean(res.data.installerEnabled);
+			general = {
+				...general,
+				aiEnabled: hydratedEnabled,
+				aiInstallChoice: res.data.installerChoice === 'enabled' ? 'enabled' : 'disabled',
+				aiModel: res.data.installerModel || res.data.recommendedModel || general.aiModel
+			};
+			saveGeneralPreferences(general);
+		} else if (res.data.recommendedModel && !general.aiModel) {
+			general = { ...general, aiModel: res.data.recommendedModel };
+			saveGeneralPreferences(general);
+		}
+	}
+
+	function selectLocalAiModel(model: string) {
+		general = { ...general, aiModel: model };
+		saveGeneralPreferences(general);
+		aiStatusError = '';
+		aiStatusMessage = `Selected local model: ${model}.`;
+	}
+
+	async function downloadRecommendedModel() {
+		const target = general.aiModel || aiEnv?.recommendedModel || '';
+		if (!isAllowedLocalAiModel(target) || aiPulling) return;
+		aiPulling = true;
+		aiStatusError = '';
+		aiStatusMessage = `Downloading ${target} via Ollama…`;
+		const res = await pullLocalAiModel(target);
+		aiPulling = false;
+		if (!res.ok) {
+			aiStatusError = res.error.message;
+			aiStatusMessage = '';
+			return;
+		}
+		aiStatusMessage = res.data;
+		await inspectLocalAi();
 	}
 
 	async function requestWebPushPermission() {
@@ -479,6 +559,149 @@
 							/>
 						</div>
 					</div>
+				</section>
+
+				<!-- Local AI Assistant (Ollama) — Opposite-Choice Toggle & Multitasking-Safe Sizing -->
+				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="flex flex-wrap items-start justify-between gap-gutter-md">
+						<div>
+							<div class="flex items-center gap-gutter-sm">
+								<Sparkles class="size-4 text-primary" aria-hidden="true" />
+								<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+									Local AI Assistant (Ollama)
+								</h2>
+								<Badge
+									class={general.aiEnabled
+										? 'bg-success-container text-on-success-container'
+										: 'bg-surface-container text-on-surface-variant'}
+								>
+									{general.aiEnabled ? 'Enabled' : 'Disabled'}
+								</Badge>
+							</div>
+							<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
+								Runs privately offline via Ollama. Reserves at least 60% of your RAM (minimum 4 GB) so other apps stay fast while multitasking.
+							</p>
+						</div>
+						<div class="flex flex-wrap items-center gap-gutter-sm">
+							{#if general.aiEnabled}
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									class="rounded-sm"
+									onclick={() => toggleLocalAi(false)}
+								>
+									Disable Local AI
+								</Button>
+							{:else}
+								<Button
+									type="button"
+									size="sm"
+									class="rounded-sm"
+									onclick={() => toggleLocalAi(true)}
+								>
+									Enable Local AI
+								</Button>
+							{/if}
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								class="rounded-sm"
+								disabled={aiChecking}
+								onclick={inspectLocalAi}
+							>
+								{aiChecking ? 'Checking…' : 'Check System & Ollama'}
+							</Button>
+						</div>
+					</div>
+
+					{#if aiStatusError}
+						<div class="rounded-sm border border-warning bg-warning-container p-gutter-sm text-body-sm text-on-warning-container" role="status">
+							{aiStatusError}
+						</div>
+					{/if}
+					{#if aiStatusMessage}
+						<div class="rounded-sm border border-success bg-success-container p-gutter-sm text-body-sm text-on-success-container" role="status">
+							{aiStatusMessage}
+						</div>
+					{/if}
+
+					{#if aiEnv}
+						{#if !aiEnv.ollamaInstalled}
+							<div class="space-y-gutter-xs rounded-sm border border-warning bg-warning-container p-gutter-md text-body-sm text-on-warning-container">
+								<p class="font-semibold">Ollama is not installed on this computer</p>
+								<p>
+									To use Local AI offline, please install Ollama from
+									<span class="tabular-mono font-semibold">https://ollama.com/download</span>
+									and then click <strong>Check System & Ollama</strong> again.
+								</p>
+							</div>
+						{/if}
+
+						<dl class="grid grid-cols-2 gap-gutter-sm sm:grid-cols-4">
+							<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+								<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Total RAM</dt>
+								<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
+									{(aiEnv.totalRamMb / 1024).toFixed(1)} GB
+								</dd>
+							</div>
+							<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+								<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Multitask Reserve</dt>
+								<dd class="tabular-mono mt-1 text-mono-md font-semibold text-success">
+									{(aiEnv.multitaskingHeadroomMb / 1024).toFixed(1)} GB
+								</dd>
+							</div>
+							<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+								<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Safe AI Budget</dt>
+								<dd class="tabular-mono mt-1 text-mono-md font-semibold text-primary">
+									{(aiEnv.safeAiRamMb / 1024).toFixed(1)} GB
+								</dd>
+							</div>
+							<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+								<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Recommended</dt>
+								<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
+									{aiEnv.recommendedModel ?? 'Off'}
+								</dd>
+							</div>
+						</dl>
+
+						<p class="text-body-sm text-on-surface-variant">
+							<strong>{aiEnv.tierLabel}:</strong> {aiEnv.reason}
+						</p>
+
+						{#if aiEnv.ollamaInstalled && aiEnv.canRunLocalAi}
+							<div class="flex flex-wrap items-end gap-gutter-md">
+								<div class="min-w-48 space-y-gutter-xs">
+									<Label for="local-ai-model">Multitasking-safe model</Label>
+									<select
+										id="local-ai-model"
+										value={general.aiModel || aiEnv.recommendedModel || aiEnv.safeModels[0] || 'qwen2.5:1.5b'}
+										onchange={(e) => selectLocalAiModel(e.currentTarget.value)}
+										class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md text-on-surface focus:border-primary focus:outline-none"
+									>
+										{#each (aiEnv.safeModels.length > 0 ? aiEnv.safeModels : ALLOWED_LOCAL_AI_MODELS) as modelTag (modelTag)}
+											<option value={modelTag}>{modelTag}</option>
+										{/each}
+									</select>
+								</div>
+								<Button
+									type="button"
+									size="sm"
+									class="min-h-10 rounded-sm"
+									disabled={aiPulling}
+									onclick={downloadRecommendedModel}
+								>
+									{aiPulling ? 'Downloading…' : 'Download Selected Model'}
+								</Button>
+							</div>
+						{/if}
+					{:else}
+						<p class="text-label-sm text-on-surface-variant">
+							Installer scripts: <span class="tabular-mono">scripts/install-ai-setup.sh</span> (Linux/macOS) ·
+							<span class="tabular-mono">scripts/install-ai-setup.ps1</span> (Windows).
+						</p>
+					{/if}
 				</section>
 			</div>
 

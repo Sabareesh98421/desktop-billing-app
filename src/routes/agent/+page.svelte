@@ -14,6 +14,7 @@
 	import type { Invoice, Product } from '$lib/domain';
 	import { listInvoices } from '$lib/features/billing';
 	import { formatMinorUnits, getStockStatus, listProducts } from '$lib/features/inventory';
+	import { loadGeneralPreferences } from '$lib/features/settings';
 
 	interface AgentResponse {
 		id: string;
@@ -37,8 +38,10 @@
 	let query = $state('');
 	let history = $state<AgentResponse[]>([]);
 	let offlineNotice = $state(false);
+	let aiEnabled = $state(false);
 
 	onMount(() => {
+		aiEnabled = loadGeneralPreferences().aiEnabled;
 		void loadData();
 	});
 
@@ -138,6 +141,15 @@
 				</Badge>
 			</div>
 		</div>
+
+		{#if !aiEnabled}
+			<div class="flex flex-wrap items-center justify-between gap-gutter-sm rounded-card border border-warning bg-warning-container p-gutter-md text-body-sm text-on-warning-container" role="status">
+				<span>Local AI Assistant is currently disabled to save RAM. You can enable it anytime in Settings → General.</span>
+				<Button href="/settings" size="sm" variant="outline" class="rounded-sm bg-surface">
+					Open Settings → General
+				</Button>
+			</div>
+		{/if}
 
 		{#if offlineNotice}
 			<div class="rounded-card border border-warning bg-warning-container p-gutter-md text-body-sm text-on-warning-container" role="status">

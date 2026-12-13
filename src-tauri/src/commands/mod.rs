@@ -6,7 +6,7 @@ use crate::domain::{
     TaxSettings,
 };
 use crate::error::AppResult;
-use crate::services::{billing, inventory, settings};
+use crate::services::{ai, billing, inventory, settings};
 
 pub struct AppState {
     pub db: DbPool,
@@ -100,4 +100,18 @@ pub async fn reverse_invoice(
     invoice_id: String,
 ) -> AppResult<Invoice> {
     billing::reverse_invoice(&state.db, &invoice_id).await
+}
+
+#[tauri::command]
+pub async fn check_local_ai_environment() -> AppResult<ai::LocalAiEnvironment> {
+    tauri::async_runtime::spawn_blocking(ai::check_local_ai_environment)
+        .await
+        .map_err(|_| crate::error::AppError::Config("system check failed".to_string()))
+}
+
+#[tauri::command]
+pub async fn pull_ollama_model(model: String) -> AppResult<String> {
+    tauri::async_runtime::spawn_blocking(move || ai::pull_ollama_model(&model))
+        .await
+        .map_err(|_| crate::error::AppError::Config("model download task failed".to_string()))?
 }
