@@ -3,6 +3,18 @@ import type { NotificationSettings, TaxSettings } from '../../domain';
 import type { Result } from '../../errors';
 
 export {
+	applyGeneralPreferences,
+	defaultGeneralPreferences,
+	loadGeneralPreferences,
+	saveGeneralPreferences,
+	type AppDensity,
+	type AppFontPreset,
+	type AppFontScale,
+	type AppLanguage,
+	type GeneralPreferences
+} from './preferences';
+
+export {
 	FORMULA_VARIABLES,
 	INDIAN_STATES,
 	calculateGstBreakdown,

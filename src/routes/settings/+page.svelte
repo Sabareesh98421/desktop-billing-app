@@ -5,9 +5,11 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Mail from '@lucide/svelte/icons/mail';
+	import Percent from '@lucide/svelte/icons/percent';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Save from '@lucide/svelte/icons/save';
 	import Send from '@lucide/svelte/icons/send';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
@@ -19,19 +21,32 @@
 	import { formatMinorUnits, formatTaxRate } from '$lib/features/inventory';
 	import {
 		INDIAN_STATES,
+		applyGeneralPreferences,
 		calculateGstBreakdown,
+		defaultGeneralPreferences,
 		defaultNotificationSettings,
 		defaultTaxSettings,
 		getNotificationSettings,
 		getTaxSettings,
+		loadGeneralPreferences,
+		saveGeneralPreferences,
 		saveNotificationSettings,
 		saveTaxSettings,
-		validateFormulaExpression
+		validateFormulaExpression,
+		type AppFontPreset,
+		type AppFontScale,
+		type AppLanguage,
+		type GeneralPreferences
 	} from '$lib/features/settings';
 
+	type SettingsTab = 'general' | 'tax' | 'alerts';
+
+	let activeTab = $state<SettingsTab>('general');
+	let general = $state<GeneralPreferences>(defaultGeneralPreferences());
 	let settings = $state<TaxSettings>(defaultTaxSettings());
 	let notifications = $state<NotificationSettings>(defaultNotificationSettings());
 	let webPushPermission = $state<'granted' | 'denied' | 'default' | 'unsupported'>('unsupported');
+
 	let loading = $state(true);
 	let saving = $state(false);
 	let saveMessage = $state('');
@@ -81,6 +96,8 @@
 	);
 
 	onMount(() => {
+		general = loadGeneralPreferences();
+		applyGeneralPreferences(general);
 		if (typeof window !== 'undefined' && 'Notification' in window) {
 			webPushPermission = Notification.permission;
 		}
@@ -100,6 +117,13 @@
 		notifications = notifRes.data;
 		const def = settings.slabs.find((s) => s.isDefault) ?? settings.slabs[0];
 		if (def) previewSlabId = def.id;
+	}
+
+	function updateGeneral<K extends keyof GeneralPreferences>(key: K, value: GeneralPreferences[K]) {
+		general = { ...general, [key]: value };
+		saveGeneralPreferences(general);
+		saveMessage = 'Display preferences applied.';
+		saveError = '';
 	}
 
 	async function requestWebPushPermission() {
@@ -187,33 +211,41 @@
 		if (saving) return;
 		saveError = '';
 		saveMessage = '';
-		if (!formulasValid) {
-			saveError = 'Invalid custom formula in Advanced settings.';
-			return;
-		}
-		const normalizedPort = Number(notifications.smtpPort);
-		if (
-			notifications.emailEnabled &&
-			(!Number.isInteger(normalizedPort) || normalizedPort < 1 || normalizedPort > 65535)
-		) {
-			saveError = 'SMTP port must be between 1 and 65535.';
-			return;
-		}
-		const notifPayload: NotificationSettings = {
-			...notifications,
-			smtpPort:
-				Number.isInteger(normalizedPort) && normalizedPort >= 1 && normalizedPort <= 65535
-					? normalizedPort
-					: 587
-		};
+		saveGeneralPreferences(general);
 
-		saving = true;
-		const notifRes = await saveNotificationSettings(notifPayload);
-		if (!notifRes.ok) {
+		if (activeTab === 'alerts') {
+			const normalizedPort = Number(notifications.smtpPort);
+			if (
+				notifications.emailEnabled &&
+				(!Number.isInteger(normalizedPort) || normalizedPort < 1 || normalizedPort > 65535)
+			) {
+				saveError = 'SMTP port must be between 1 and 65535.';
+				return;
+			}
+			const notifPayload: NotificationSettings = {
+				...notifications,
+				smtpPort:
+					Number.isInteger(normalizedPort) && normalizedPort >= 1 && normalizedPort <= 65535
+						? normalizedPort
+						: 587
+			};
+			saving = true;
+			const notifRes = await saveNotificationSettings(notifPayload);
 			saving = false;
-			saveError = notifRes.error.message;
+			if (!notifRes.ok) {
+				saveError = notifRes.error.message;
+				return;
+			}
+			notifications = notifRes.data;
+			saveMessage = 'Alert & notification settings saved.';
 			return;
 		}
+
+		if (!formulasValid) {
+			saveError = 'Invalid custom formula in Tax & GST settings.';
+			return;
+		}
+		saving = true;
 		const taxRes = await saveTaxSettings(settings);
 		saving = false;
 		if (!taxRes.ok) {
@@ -221,8 +253,7 @@
 			return;
 		}
 		settings = taxRes.data;
-		notifications = notifRes.data;
-		saveMessage = 'Store, GST, and alert settings saved.';
+		saveMessage = activeTab === 'general' ? 'General & store settings saved.' : 'GST & tax rules saved.';
 	}
 
 	function handleShortcut(event: KeyboardEvent) {
@@ -234,17 +265,18 @@
 </script>
 
 <svelte:head>
-	<title>Settings · GST · Desktop Billing</title>
+	<title>Settings · Desktop Billing</title>
 </svelte:head>
 <svelte:window onkeydown={handleShortcut} />
 
-<AppShell title="Settings" subtitle="Store profile & simple GST rates" currentPath="/settings">
+<AppShell title="Settings" subtitle="General, Tax & GST, and Alerts" currentPath="/settings">
 	<div class="space-y-gutter-lg pb-24 sm:pb-gutter-xl">
+		<!-- Header + Save -->
 		<div class="flex flex-col gap-gutter-md sm:flex-row sm:items-end sm:justify-between">
 			<div>
-				<h1 class="font-heading text-headline-lg font-bold text-on-surface">Store & GST Settings</h1>
+				<h1 class="font-heading text-headline-lg font-bold text-on-surface">Settings</h1>
 				<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-					Pick your home state and GST rates. State GST (SGST) and Center GST (CGST) split 50 / 50 automatically.
+					Manage general preferences, GST tax rates, and notification channels.
 				</p>
 			</div>
 			<Button class="hidden rounded-sm sm:inline-flex" disabled={saving || loading} onclick={handleSave}>
@@ -253,9 +285,69 @@
 			</Button>
 		</div>
 
+		<!-- Settings Sub-Navigation -->
+		<nav
+			aria-label="Settings sections"
+			class="-mx-page-margin overflow-x-auto border-b border-outline-variant bg-surface px-page-margin"
+		>
+			<div class="flex min-w-max items-center gap-gutter-md" role="tablist">
+				<button
+					type="button"
+					role="tab"
+					aria-selected={activeTab === 'general'}
+					onclick={() => {
+						activeTab = 'general';
+						saveMessage = '';
+						saveError = '';
+					}}
+					class="inline-flex min-h-11 cursor-pointer items-center gap-gutter-xs border-b-2 px-gutter-xs text-label-lg whitespace-nowrap transition-colors {activeTab ===
+					'general'
+						? 'border-primary font-semibold text-primary'
+						: 'border-transparent text-on-surface-variant hover:text-on-surface'}"
+				>
+					<SlidersHorizontal class="size-4" />
+					General
+				</button>
+				<button
+					type="button"
+					role="tab"
+					aria-selected={activeTab === 'tax'}
+					onclick={() => {
+						activeTab = 'tax';
+						saveMessage = '';
+						saveError = '';
+					}}
+					class="inline-flex min-h-11 cursor-pointer items-center gap-gutter-xs border-b-2 px-gutter-xs text-label-lg whitespace-nowrap transition-colors {activeTab ===
+					'tax'
+						? 'border-primary font-semibold text-primary'
+						: 'border-transparent text-on-surface-variant hover:text-on-surface'}"
+				>
+					<Percent class="size-4" />
+					Tax & GST
+				</button>
+				<button
+					type="button"
+					role="tab"
+					aria-selected={activeTab === 'alerts'}
+					onclick={() => {
+						activeTab = 'alerts';
+						saveMessage = '';
+						saveError = '';
+					}}
+					class="inline-flex min-h-11 cursor-pointer items-center gap-gutter-xs border-b-2 px-gutter-xs text-label-lg whitespace-nowrap transition-colors {activeTab ===
+					'alerts'
+						? 'border-primary font-semibold text-primary'
+						: 'border-transparent text-on-surface-variant hover:text-on-surface'}"
+				>
+					<Bell class="size-4" />
+					Alerts & Notifications
+				</button>
+			</div>
+		</nav>
+
 		{#if offlineNotice}
 			<div class="rounded-card border border-warning bg-warning-container p-gutter-md text-body-sm text-on-warning-container" role="status">
-				Preview mode: open the desktop app to save settings to your local database.
+				Preview mode: display preferences apply immediately; open the desktop app to save store, GST, and alert rules to SQLite.
 			</div>
 		{/if}
 		{#if saveError}
@@ -270,11 +362,95 @@
 			</div>
 		{/if}
 
-		<div class="grid gap-gutter-lg lg:grid-cols-12">
-			<div class="space-y-gutter-lg lg:col-span-8">
-				<!-- 1. Simple Store & Pricing -->
+		<!-- TAB 1: GENERAL (Display, Font, Font Size, Language, Store Profile) -->
+		{#if activeTab === 'general'}
+			<div class="max-w-4xl space-y-gutter-lg">
 				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
-					<h2 class="font-heading text-headline-md font-semibold text-on-surface">Store Details</h2>
+					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+						Appearance, Font & Language
+					</h2>
+					<div class="grid gap-gutter-md sm:grid-cols-2">
+						<div class="space-y-gutter-xs">
+							<Label for="pref-language">Language</Label>
+							<select
+								id="pref-language"
+								value={general.language}
+								onchange={(e) => updateGeneral('language', e.currentTarget.value as AppLanguage)}
+								class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md text-on-surface focus:border-primary focus:outline-none"
+							>
+								<option value="en">English</option>
+								<option value="ta">தமிழ் (Tamil)</option>
+								<option value="en-ta">English + தமிழ் (Bilingual)</option>
+							</select>
+						</div>
+
+						<div class="space-y-gutter-xs">
+							<Label for="pref-font">Font Family</Label>
+							<select
+								id="pref-font"
+								value={general.fontPreset}
+								onchange={(e) => updateGeneral('fontPreset', e.currentTarget.value as AppFontPreset)}
+								class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md text-on-surface focus:border-primary focus:outline-none"
+							>
+								<option value="stitch">Default (Public Sans + Manrope)</option>
+								<option value="system">System UI Sans</option>
+								<option value="mono">High-Legibility Monospace</option>
+							</select>
+						</div>
+
+						<div class="space-y-gutter-xs sm:col-span-2">
+							<Label>Font Size</Label>
+							<div class="grid grid-cols-2 gap-gutter-sm sm:grid-cols-4">
+								{#each [
+									{ id: 'compact', label: 'Small (92%)' },
+									{ id: 'normal', label: 'Normal (100%)' },
+									{ id: 'large', label: 'Large (112%)' },
+									{ id: 'xlarge', label: 'Extra Large (120%)' }
+								] as opt (opt.id)}
+									<Button
+										type="button"
+										size="sm"
+										variant={general.fontScale === opt.id ? 'default' : 'outline'}
+										aria-pressed={general.fontScale === opt.id}
+										class="min-h-10 rounded-sm"
+										onclick={() => updateGeneral('fontScale', opt.id as AppFontScale)}
+									>
+										{opt.label}
+									</Button>
+								{/each}
+							</div>
+						</div>
+
+						<div class="space-y-gutter-xs sm:col-span-2">
+							<Label>Layout Density</Label>
+							<div class="grid grid-cols-2 gap-gutter-sm sm:max-w-md">
+								<Button
+									type="button"
+									size="sm"
+									variant={general.density === 'comfortable' ? 'default' : 'outline'}
+									aria-pressed={general.density === 'comfortable'}
+									class="min-h-10 rounded-sm"
+									onclick={() => updateGeneral('density', 'comfortable')}
+								>
+									Comfortable
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									variant={general.density === 'compact' ? 'default' : 'outline'}
+									aria-pressed={general.density === 'compact'}
+									class="min-h-10 rounded-sm"
+									onclick={() => updateGeneral('density', 'compact')}
+								>
+									Compact Counter
+								</Button>
+							</div>
+						</div>
+					</div>
+				</section>
+
+				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<h2 class="font-heading text-headline-md font-semibold text-on-surface">Store Profile</h2>
 					<div class="grid gap-gutter-md sm:grid-cols-2">
 						<div class="space-y-gutter-xs">
 							<Label for="company-name">Shop / Business Name</Label>
@@ -292,7 +468,7 @@
 								{/each}
 							</select>
 						</div>
-						<div class="space-y-gutter-xs">
+						<div class="space-y-gutter-xs sm:col-span-2 sm:max-w-md">
 							<Label for="gstin">GSTIN (optional)</Label>
 							<Input
 								id="gstin"
@@ -302,104 +478,260 @@
 								bind:value={settings.gstin}
 							/>
 						</div>
-						<div class="space-y-gutter-xs">
-							<Label>How are your product prices entered?</Label>
-							<div class="grid grid-cols-2 gap-gutter-sm">
-								<Button
-									type="button"
-									size="sm"
-									variant={settings.pricingMode === 'exclusive' ? 'default' : 'outline'}
-									aria-pressed={settings.pricingMode === 'exclusive'}
-									class="min-h-10 rounded-sm"
-									onclick={() => (settings.pricingMode = 'exclusive')}
+					</div>
+				</section>
+			</div>
+
+		<!-- TAB 2: TAX & GST -->
+		{:else if activeTab === 'tax'}
+			<div class="grid gap-gutter-lg lg:grid-cols-12">
+				<div class="space-y-gutter-lg lg:col-span-8">
+					<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+						<h2 class="font-heading text-headline-md font-semibold text-on-surface">Pricing Mode</h2>
+						<div class="grid grid-cols-2 gap-gutter-sm sm:max-w-md">
+							<Button
+								type="button"
+								size="sm"
+								variant={settings.pricingMode === 'exclusive' ? 'default' : 'outline'}
+								aria-pressed={settings.pricingMode === 'exclusive'}
+								class="min-h-10 rounded-sm"
+								onclick={() => (settings.pricingMode = 'exclusive')}
+							>
+								Add GST on top
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant={settings.pricingMode === 'inclusive' ? 'default' : 'outline'}
+								aria-pressed={settings.pricingMode === 'inclusive'}
+								class="min-h-10 rounded-sm"
+								onclick={() => (settings.pricingMode = 'inclusive')}
+							>
+								GST included
+							</Button>
+						</div>
+					</section>
+
+					<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+						<div>
+							<h2 class="font-heading text-headline-md font-semibold text-on-surface">GST Rates</h2>
+							<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
+								State GST (SGST) and Center GST (CGST) split 50 / 50 automatically. Add or remove rates anytime.
+							</p>
+						</div>
+
+						<div class="divide-y divide-outline-variant rounded-sm border border-outline-variant">
+							{#each settings.slabs as slab (slab.id)}
+								<div class="flex flex-wrap items-center justify-between gap-gutter-sm p-gutter-md">
+									<div>
+										<p class="font-medium text-on-surface">
+											{slab.name}
+											{#if slab.isDefault}
+												<Badge class="ml-gutter-xs bg-primary-tint text-on-primary-tint">Default</Badge>
+											{/if}
+										</p>
+										<p class="tabular-mono mt-gutter-xs text-label-sm text-on-surface-variant">
+											Total {formatTaxRate(slab.totalRateBps)} → {formatTaxRate(slab.sgstRateBps)} State (SGST) + {formatTaxRate(slab.cgstRateBps)} Center (CGST)
+										</p>
+									</div>
+									<div class="flex items-center gap-gutter-xs">
+										<Button
+											type="button"
+											size="sm"
+											variant={slab.isDefault ? 'default' : 'outline'}
+											class="min-h-9 rounded-sm"
+											onclick={() => setDefaultSlab(slab.id)}
+										>
+											{slab.isDefault ? 'Default' : 'Set Default'}
+										</Button>
+										<Button
+											type="button"
+											size="icon-sm"
+											variant="ghost"
+											class="min-h-9 min-w-9 rounded-sm"
+											disabled={settings.slabs.length <= 1}
+											aria-label={`Remove ${slab.name}`}
+											onclick={() => removeSlab(slab.id)}
+										>
+											<Trash2 class="size-4" />
+										</Button>
+									</div>
+								</div>
+							{/each}
+						</div>
+
+						<div class="grid gap-gutter-sm pt-gutter-xs sm:grid-cols-3">
+							<Input id="new-slab-name" name="newSlabName" class="rounded-sm" aria-label="New GST rate name" placeholder="Rate name (e.g., Special 15%)" bind:value={newSlabName} />
+							<Input id="new-slab-rate" name="newSlabRate" class="tabular-mono rounded-sm" aria-label="GST percentage" inputmode="decimal" placeholder="Total GST % (e.g., 15)" bind:value={newSlabRate} />
+							<Button type="button" variant="outline" class="min-h-10 rounded-sm" onclick={addSlab}>
+								<Plus /> Add Rate
+							</Button>
+						</div>
+						{#if slabError}
+							<p class="text-label-sm text-error" role="alert">{slabError}</p>
+						{/if}
+					</section>
+
+					<!-- Progressive Disclosure: Advanced -->
+					<section class="rounded-card border border-outline-variant bg-surface">
+						<button
+							type="button"
+							class="flex w-full cursor-pointer items-center justify-between p-gutter-lg text-left"
+							aria-expanded={showAdvanced}
+							onclick={() => (showAdvanced = !showAdvanced)}
+						>
+							<div>
+								<h2 class="font-heading text-title-md font-semibold text-on-surface">
+									Advanced: Custom State/Center Split & Rounding
+								</h2>
+								<p class="mt-gutter-xs text-label-sm text-on-surface-variant">
+									Optional — only open if you need non-50/50 GST splits or ₹1 bill rounding.
+								</p>
+							</div>
+							{#if showAdvanced}
+								<ChevronDown class="size-5 shrink-0 text-on-surface-variant" />
+							{:else}
+								<ChevronRight class="size-5 shrink-0 text-on-surface-variant" />
+							{/if}
+						</button>
+
+						{#if showAdvanced}
+							<div class="space-y-gutter-md border-t border-outline-variant p-gutter-lg">
+								<div class="grid gap-gutter-md sm:grid-cols-2">
+									<div class="space-y-gutter-xs">
+										<Label>State / Center Split</Label>
+										<div class="grid grid-cols-2 gap-gutter-sm">
+											<Button
+												type="button"
+												size="sm"
+												variant={settings.splitMode === 'equal' ? 'default' : 'outline'}
+												aria-pressed={settings.splitMode === 'equal'}
+												class="min-h-10 rounded-sm"
+												onclick={setEqualSplit}
+											>
+												50 / 50 (Standard)
+											</Button>
+											<Button
+												type="button"
+												size="sm"
+												variant={settings.splitMode === 'custom' ? 'default' : 'outline'}
+												aria-pressed={settings.splitMode === 'custom'}
+												class="min-h-10 rounded-sm"
+												onclick={() => (settings.splitMode = 'custom')}
+											>
+												Custom %
+											</Button>
+										</div>
+									</div>
+
+									<div class="space-y-gutter-xs">
+										<Label for="rounding-mode">Bill Rounding</Label>
+										<select
+											id="rounding-mode"
+											value={settings.roundToRupee ? 'nearest' : 'exact'}
+											onchange={(e) => (settings.roundToRupee = e.currentTarget.value === 'nearest')}
+											class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md"
+										>
+											<option value="exact">Exact Paise (₹0.01)</option>
+											<option value="nearest">Round to Nearest ₹1</option>
+										</select>
+									</div>
+								</div>
+
+								{#if settings.splitMode === 'custom'}
+									<div class="grid gap-gutter-md sm:grid-cols-2">
+										<div class="space-y-gutter-xs">
+											<Label for="sgst-share">State GST (SGST) Share (%)</Label>
+											<Input
+												id="sgst-share"
+												class="tabular-mono rounded-sm"
+												inputmode="decimal"
+												value={sgstPercentInput}
+												oninput={(e) => updateCustomSgstShare(e.currentTarget.value)}
+											/>
+										</div>
+										<div class="space-y-gutter-xs">
+											<Label for="cgst-share">Center GST (CGST) Share (%)</Label>
+											<Input id="cgst-share" class="tabular-mono rounded-sm bg-surface-container-low" value={cgstPercentInput} readonly />
+										</div>
+									</div>
+								{/if}
+							</div>
+						{/if}
+					</section>
+				</div>
+
+				<!-- Right Column: Quick Bill Check -->
+				<aside class="lg:col-span-4">
+					<div class="sticky top-[calc(var(--layout-topbar-height)+var(--space-page-margin))] space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+						<h2 class="font-heading text-headline-md font-semibold text-on-surface">Quick Bill Check</h2>
+						<div class="grid gap-gutter-sm sm:grid-cols-2 lg:grid-cols-1">
+							<div class="space-y-gutter-xs">
+								<Label for="preview-price">Sample Price (₹)</Label>
+								<Input id="preview-price" class="tabular-mono rounded-sm" inputmode="decimal" bind:value={samplePriceStr} />
+							</div>
+							<div class="space-y-gutter-xs">
+								<Label for="preview-slab">GST Rate</Label>
+								<select
+									id="preview-slab"
+									bind:value={previewSlabId}
+									class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md"
 								>
-									Add GST on top
-								</Button>
-								<Button
-									type="button"
-									size="sm"
-									variant={settings.pricingMode === 'inclusive' ? 'default' : 'outline'}
-									aria-pressed={settings.pricingMode === 'inclusive'}
-									class="min-h-10 rounded-sm"
-									onclick={() => (settings.pricingMode = 'inclusive')}
-								>
-									GST included
-								</Button>
+									{#each settings.slabs as slab (slab.id)}
+										<option value={slab.id}>{slab.name}</option>
+									{/each}
+								</select>
 							</div>
 						</div>
-					</div>
-				</section>
+						<div class="grid grid-cols-2 gap-gutter-sm">
+							<Button type="button" size="sm" variant={!previewInterstate ? 'default' : 'outline'} aria-pressed={!previewInterstate} class="min-h-10 rounded-sm" onclick={() => (previewInterstate = false)}>
+								Same State
+							</Button>
+							<Button type="button" size="sm" variant={previewInterstate ? 'default' : 'outline'} aria-pressed={previewInterstate} class="min-h-10 rounded-sm" onclick={() => (previewInterstate = true)}>
+								Other State
+							</Button>
+						</div>
 
-				<!-- 2. Simple GST Rates (Easy to update whenever Indian GST rates change) -->
-				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
-					<div>
-						<h2 class="font-heading text-headline-md font-semibold text-on-surface">GST Rates</h2>
-						<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-							If the government updates a GST slab, add or remove rates here anytime.
-						</p>
-					</div>
-
-					<div class="divide-y divide-outline-variant rounded-sm border border-outline-variant">
-						{#each settings.slabs as slab (slab.id)}
-							<div class="flex flex-wrap items-center justify-between gap-gutter-sm p-gutter-md">
-								<div>
-									<p class="font-medium text-on-surface">
-										{slab.name}
-										{#if slab.isDefault}
-											<Badge class="ml-gutter-xs bg-primary-tint text-on-primary-tint">Default</Badge>
-										{/if}
-									</p>
-									<p class="tabular-mono mt-gutter-xs text-label-sm text-on-surface-variant">
-										Total {formatTaxRate(slab.totalRateBps)} → {formatTaxRate(slab.sgstRateBps)} State (SGST) + {formatTaxRate(slab.cgstRateBps)} Center (CGST)
-									</p>
-								</div>
-								<div class="flex items-center gap-gutter-xs">
-									<Button
-										type="button"
-										size="sm"
-										variant={slab.isDefault ? 'default' : 'outline'}
-										class="min-h-9 rounded-sm"
-										onclick={() => setDefaultSlab(slab.id)}
-									>
-										{slab.isDefault ? 'Default' : 'Set Default'}
-									</Button>
-									<Button
-										type="button"
-										size="icon-sm"
-										variant="ghost"
-										class="min-h-9 min-w-9 rounded-sm"
-										disabled={settings.slabs.length <= 1}
-										aria-label={`Remove ${slab.name}`}
-										onclick={() => removeSlab(slab.id)}
-									>
-										<Trash2 class="size-4" />
-									</Button>
-								</div>
+						<dl class="space-y-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md text-body-sm">
+							<div class="flex justify-between">
+								<dt class="text-on-surface-variant">Base Amount</dt>
+								<dd class="tabular-mono font-medium">₹{formatMinorUnits(previewBreakdown.taxableMinor)}</dd>
 							</div>
-						{/each}
+							{#if !previewInterstate}
+								<div class="flex justify-between">
+									<dt class="text-on-surface-variant">State GST (SGST)</dt>
+									<dd class="tabular-mono">+₹{formatMinorUnits(previewBreakdown.sgstMinor)}</dd>
+								</div>
+								<div class="flex justify-between">
+									<dt class="text-on-surface-variant">Center GST (CGST)</dt>
+									<dd class="tabular-mono">+₹{formatMinorUnits(previewBreakdown.cgstMinor)}</dd>
+								</div>
+							{:else}
+								<div class="flex justify-between">
+									<dt class="text-on-surface-variant">Inter-State GST (IGST)</dt>
+									<dd class="tabular-mono">+₹{formatMinorUnits(previewBreakdown.igstMinor)}</dd>
+								</div>
+							{/if}
+							<div class="flex justify-between border-t border-outline-variant pt-gutter-sm font-bold text-on-surface">
+								<dt>Customer Pays</dt>
+								<dd class="tabular-mono text-mono-md">₹{formatMinorUnits(previewBreakdown.totalMinor)}</dd>
+							</div>
+						</dl>
 					</div>
+				</aside>
+			</div>
 
-					<div class="grid gap-gutter-sm pt-gutter-xs sm:grid-cols-3">
-						<Input id="new-slab-name" name="newSlabName" class="rounded-sm" aria-label="New GST rate name" placeholder="Rate name (e.g., Special 15%)" bind:value={newSlabName} />
-						<Input id="new-slab-rate" name="newSlabRate" class="tabular-mono rounded-sm" aria-label="GST percentage" inputmode="decimal" placeholder="Total GST % (e.g., 15)" bind:value={newSlabRate} />
-						<Button type="button" variant="outline" class="min-h-10 rounded-sm" onclick={addSlab}>
-							<Plus /> Add Rate
-						</Button>
-					</div>
-					{#if slabError}
-						<p class="text-label-sm text-error" role="alert">{slabError}</p>
-					{/if}
-				</section>
-
-				<!-- 3. Alerts & Notifications (Push: Android/Windows/Web + Email + Telegram) -->
+		<!-- TAB 3: ALERTS & NOTIFICATIONS -->
+		{:else}
+			<div class="max-w-4xl space-y-gutter-lg">
 				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
 					<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
 						<div>
 							<h2 class="font-heading text-headline-md font-semibold text-on-surface">
-								Alerts & Notifications
+								Push Notifications
 							</h2>
 							<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-								Get low-stock and out-of-stock alerts via Push, Email, or Telegram.
+								Receive low-stock and out-of-stock alerts across Android, Windows, and Web.
 							</p>
 						</div>
 						<Button
@@ -415,7 +747,6 @@
 						</Button>
 					</div>
 
-					<!-- Platform push status -->
 					<div class="grid gap-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md text-label-sm sm:grid-cols-3">
 						<div>
 							<p class="font-semibold text-on-surface">Android</p>
@@ -440,7 +771,6 @@
 						</div>
 					</div>
 
-					<!-- Alert triggers -->
 					<div class="flex flex-wrap gap-gutter-sm">
 						<Button
 							type="button"
@@ -473,222 +803,73 @@
 							Daily sales summary
 						</Button>
 					</div>
-
-					<!-- Email channel -->
-					<div class="space-y-gutter-sm border-t border-outline-variant pt-gutter-md">
-						<div class="flex items-center justify-between gap-gutter-sm">
-							<span class="flex items-center gap-gutter-xs font-medium text-on-surface">
-								<Mail class="size-4 text-primary" /> Email Alerts
-							</span>
-							<Button
-								type="button"
-								size="sm"
-								variant={notifications.emailEnabled ? 'default' : 'outline'}
-								aria-pressed={notifications.emailEnabled}
-								class="rounded-sm"
-								onclick={() => (notifications.emailEnabled = !notifications.emailEnabled)}
-							>
-								{notifications.emailEnabled ? 'Enabled' : 'Enable'}
-							</Button>
-						</div>
-						{#if notifications.emailEnabled}
-							<div class="grid gap-gutter-sm sm:grid-cols-3">
-								<div class="space-y-gutter-xs">
-									<Label for="alert-email">Alert Recipient Email</Label>
-									<Input id="alert-email" type="email" class="rounded-sm" placeholder="owner@yourshop.in" bind:value={notifications.emailRecipient} />
-								</div>
-								<div class="space-y-gutter-xs">
-									<Label for="smtp-host">SMTP Host (optional)</Label>
-									<Input id="smtp-host" class="rounded-sm" placeholder="smtp.gmail.com" bind:value={notifications.smtpHost} />
-								</div>
-								<div class="space-y-gutter-xs">
-									<Label for="smtp-port">SMTP Port</Label>
-									<Input id="smtp-port" type="number" min={1} max={65535} step={1} class="tabular-mono rounded-sm" bind:value={notifications.smtpPort} />
-								</div>
-							</div>
-							<p class="text-label-sm text-on-surface-variant">
-								Keep your SMTP password in local <span class="tabular-mono">.env</span> (<span class="tabular-mono">SMTP_PASSWORD</span>) — never stored in the database.
-							</p>
-						{/if}
-					</div>
-
-					<!-- Telegram channel -->
-					<div class="space-y-gutter-sm border-t border-outline-variant pt-gutter-md">
-						<div class="flex items-center justify-between gap-gutter-sm">
-							<span class="flex items-center gap-gutter-xs font-medium text-on-surface">
-								<Send class="size-4 text-primary" /> Telegram Alerts
-							</span>
-							<Button
-								type="button"
-								size="sm"
-								variant={notifications.telegramEnabled ? 'default' : 'outline'}
-								aria-pressed={notifications.telegramEnabled}
-								class="rounded-sm"
-								onclick={() => (notifications.telegramEnabled = !notifications.telegramEnabled)}
-							>
-								{notifications.telegramEnabled ? 'Enabled' : 'Enable'}
-							</Button>
-						</div>
-						{#if notifications.telegramEnabled}
-							<div class="space-y-gutter-xs sm:max-w-md">
-								<Label for="telegram-chat-id">Telegram Chat ID or @channel</Label>
-								<Input id="telegram-chat-id" class="tabular-mono rounded-sm" placeholder="-1001234567890 or @shop_alerts" bind:value={notifications.telegramChatId} />
-							</div>
-							<p class="text-label-sm text-on-surface-variant">
-								Store your bot token securely in local <span class="tabular-mono">.env</span> (<span class="tabular-mono">TELEGRAM_BOT_TOKEN</span>) — never saved in plain database files.
-							</p>
-						{/if}
-					</div>
 				</section>
 
-				<!-- 3. Progressive Disclosure: Advanced (Collapsed by Default!) -->
-				<section class="rounded-card border border-outline-variant bg-surface">
-					<button
-						type="button"
-						class="flex w-full cursor-pointer items-center justify-between p-gutter-lg text-left"
-						aria-expanded={showAdvanced}
-						onclick={() => (showAdvanced = !showAdvanced)}
-					>
-						<div>
-							<h2 class="font-heading text-title-md font-semibold text-on-surface">
-								Advanced: Custom State/Center Split & Rounding
-							</h2>
-							<p class="mt-gutter-xs text-label-sm text-on-surface-variant">
-								Optional — only open if you need non-50/50 GST splits or ₹1 bill rounding.
-							</p>
-						</div>
-						{#if showAdvanced}
-							<ChevronDown class="size-5 shrink-0 text-on-surface-variant" />
-						{:else}
-							<ChevronRight class="size-5 shrink-0 text-on-surface-variant" />
-						{/if}
-					</button>
-
-					{#if showAdvanced}
-						<div class="space-y-gutter-md border-t border-outline-variant p-gutter-lg">
-							<div class="grid gap-gutter-md sm:grid-cols-2">
-								<div class="space-y-gutter-xs">
-									<Label>State / Center Split</Label>
-									<div class="grid grid-cols-2 gap-gutter-sm">
-										<Button
-											type="button"
-											size="sm"
-											variant={settings.splitMode === 'equal' ? 'default' : 'outline'}
-											aria-pressed={settings.splitMode === 'equal'}
-											class="min-h-10 rounded-sm"
-											onclick={setEqualSplit}
-										>
-											50 / 50 (Standard)
-										</Button>
-										<Button
-											type="button"
-											size="sm"
-											variant={settings.splitMode === 'custom' ? 'default' : 'outline'}
-											aria-pressed={settings.splitMode === 'custom'}
-											class="min-h-10 rounded-sm"
-											onclick={() => (settings.splitMode = 'custom')}
-										>
-											Custom %
-										</Button>
-									</div>
-								</div>
-
-								<div class="space-y-gutter-xs">
-									<Label for="rounding-mode">Bill Rounding</Label>
-									<select
-										id="rounding-mode"
-										value={settings.roundToRupee ? 'nearest' : 'exact'}
-										onchange={(e) => (settings.roundToRupee = e.currentTarget.value === 'nearest')}
-										class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md"
-									>
-										<option value="exact">Exact Paise (₹0.01)</option>
-										<option value="nearest">Round to Nearest ₹1</option>
-									</select>
-								</div>
+				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="flex items-center justify-between gap-gutter-sm">
+						<span class="flex items-center gap-gutter-xs font-heading text-headline-md font-semibold text-on-surface">
+							<Mail class="size-4 text-primary" /> Email Alerts
+						</span>
+						<Button
+							type="button"
+							size="sm"
+							variant={notifications.emailEnabled ? 'default' : 'outline'}
+							aria-pressed={notifications.emailEnabled}
+							class="rounded-sm"
+							onclick={() => (notifications.emailEnabled = !notifications.emailEnabled)}
+						>
+							{notifications.emailEnabled ? 'Enabled' : 'Enable'}
+						</Button>
+					</div>
+					{#if notifications.emailEnabled}
+						<div class="grid gap-gutter-sm sm:grid-cols-3">
+							<div class="space-y-gutter-xs">
+								<Label for="alert-email">Alert Recipient Email</Label>
+								<Input id="alert-email" type="email" class="rounded-sm" placeholder="owner@yourshop.in" bind:value={notifications.emailRecipient} />
 							</div>
-
-							{#if settings.splitMode === 'custom'}
-								<div class="grid gap-gutter-md sm:grid-cols-2">
-									<div class="space-y-gutter-xs">
-										<Label for="sgst-share">State GST (SGST) Share (%)</Label>
-										<Input
-											id="sgst-share"
-											class="tabular-mono rounded-sm"
-											inputmode="decimal"
-											value={sgstPercentInput}
-											oninput={(e) => updateCustomSgstShare(e.currentTarget.value)}
-										/>
-									</div>
-									<div class="space-y-gutter-xs">
-										<Label for="cgst-share">Center GST (CGST) Share (%)</Label>
-										<Input id="cgst-share" class="tabular-mono rounded-sm bg-surface-container-low" value={cgstPercentInput} readonly />
-									</div>
-								</div>
-							{/if}
+							<div class="space-y-gutter-xs">
+								<Label for="smtp-host">SMTP Host (optional)</Label>
+								<Input id="smtp-host" class="rounded-sm" placeholder="smtp.gmail.com" bind:value={notifications.smtpHost} />
+							</div>
+							<div class="space-y-gutter-xs">
+								<Label for="smtp-port">SMTP Port</Label>
+								<Input id="smtp-port" type="number" min={1} max={65535} step={1} class="tabular-mono rounded-sm" bind:value={notifications.smtpPort} />
+							</div>
 						</div>
+						<p class="text-label-sm text-on-surface-variant">
+							Keep your SMTP password in local <span class="tabular-mono">.env</span> (<span class="tabular-mono">SMTP_PASSWORD</span>) — never stored in the database.
+						</p>
+					{/if}
+				</section>
+
+				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="flex items-center justify-between gap-gutter-sm">
+						<span class="flex items-center gap-gutter-xs font-heading text-headline-md font-semibold text-on-surface">
+							<Send class="size-4 text-primary" /> Telegram Alerts
+						</span>
+						<Button
+							type="button"
+							size="sm"
+							variant={notifications.telegramEnabled ? 'default' : 'outline'}
+							aria-pressed={notifications.telegramEnabled}
+							class="rounded-sm"
+							onclick={() => (notifications.telegramEnabled = !notifications.telegramEnabled)}
+						>
+							{notifications.telegramEnabled ? 'Enabled' : 'Enable'}
+						</Button>
+					</div>
+					{#if notifications.telegramEnabled}
+						<div class="space-y-gutter-xs sm:max-w-md">
+							<Label for="telegram-chat-id">Telegram Chat ID or @channel</Label>
+							<Input id="telegram-chat-id" class="tabular-mono rounded-sm" placeholder="-1001234567890 or @shop_alerts" bind:value={notifications.telegramChatId} />
+						</div>
+						<p class="text-label-sm text-on-surface-variant">
+							Store your bot token securely in local <span class="tabular-mono">.env</span> (<span class="tabular-mono">TELEGRAM_BOT_TOKEN</span>) — never saved in plain database files.
+						</p>
 					{/if}
 				</section>
 			</div>
-
-			<!-- Right Column: Clean Live Example -->
-			<aside class="lg:col-span-4">
-				<div class="sticky top-[calc(var(--layout-topbar-height)+var(--space-page-margin))] space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
-					<h2 class="font-heading text-headline-md font-semibold text-on-surface">Quick Bill Check</h2>
-					<div class="grid gap-gutter-sm sm:grid-cols-2 lg:grid-cols-1">
-						<div class="space-y-gutter-xs">
-							<Label for="preview-price">Sample Price (₹)</Label>
-							<Input id="preview-price" class="tabular-mono rounded-sm" inputmode="decimal" bind:value={samplePriceStr} />
-						</div>
-						<div class="space-y-gutter-xs">
-							<Label for="preview-slab">GST Rate</Label>
-							<select
-								id="preview-slab"
-								bind:value={previewSlabId}
-								class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md"
-							>
-								{#each settings.slabs as slab (slab.id)}
-									<option value={slab.id}>{slab.name}</option>
-								{/each}
-							</select>
-						</div>
-					</div>
-					<div class="grid grid-cols-2 gap-gutter-sm">
-						<Button type="button" size="sm" variant={!previewInterstate ? 'default' : 'outline'} aria-pressed={!previewInterstate} class="min-h-10 rounded-sm" onclick={() => (previewInterstate = false)}>
-							Same State
-						</Button>
-						<Button type="button" size="sm" variant={previewInterstate ? 'default' : 'outline'} aria-pressed={previewInterstate} class="min-h-10 rounded-sm" onclick={() => (previewInterstate = true)}>
-							Other State
-						</Button>
-					</div>
-
-					<dl class="space-y-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md text-body-sm">
-						<div class="flex justify-between">
-							<dt class="text-on-surface-variant">Base Amount</dt>
-							<dd class="tabular-mono font-medium">₹{formatMinorUnits(previewBreakdown.taxableMinor)}</dd>
-						</div>
-						{#if !previewInterstate}
-							<div class="flex justify-between">
-								<dt class="text-on-surface-variant">State GST (SGST)</dt>
-								<dd class="tabular-mono">+₹{formatMinorUnits(previewBreakdown.sgstMinor)}</dd>
-							</div>
-							<div class="flex justify-between">
-								<dt class="text-on-surface-variant">Center GST (CGST)</dt>
-								<dd class="tabular-mono">+₹{formatMinorUnits(previewBreakdown.cgstMinor)}</dd>
-							</div>
-						{:else}
-							<div class="flex justify-between">
-								<dt class="text-on-surface-variant">Inter-State GST (IGST)</dt>
-								<dd class="tabular-mono">+₹{formatMinorUnits(previewBreakdown.igstMinor)}</dd>
-							</div>
-						{/if}
-						<div class="flex justify-between border-t border-outline-variant pt-gutter-sm font-bold text-on-surface">
-							<dt>Customer Pays</dt>
-							<dd class="tabular-mono text-mono-md">₹{formatMinorUnits(previewBreakdown.totalMinor)}</dd>
-						</div>
-					</dl>
-				</div>
-			</aside>
-		</div>
+		{/if}
 
 		<!-- Mobile Sticky Save Bar -->
 		<div class="fixed inset-x-0 bottom-0 z-30 border-t border-outline-variant bg-surface p-gutter-md sm:hidden">

@@ -1,0 +1,76 @@
+import { trySync } from '../../errors';
+
+export type AppLanguage = 'en' | 'ta' | 'en-ta';
+export type AppFontPreset = 'stitch' | 'system' | 'mono';
+export type AppFontScale = 'compact' | 'normal' | 'large' | 'xlarge';
+export type AppDensity = 'comfortable' | 'compact';
+
+export interface GeneralPreferences {
+	language: AppLanguage;
+	fontPreset: AppFontPreset;
+	fontScale: AppFontScale;
+	density: AppDensity;
+}
+
+const STORAGE_KEY = 'desktop-billing.general-preferences';
+
+const SCALE_MAP: Record<AppFontScale, string> = {
+	compact: '0.92',
+	normal: '1',
+	large: '1.12',
+	xlarge: '1.2'
+};
+
+const FONT_MAP: Record<AppFontPreset, string> = {
+	stitch: '"Manrope", system-ui, sans-serif',
+	system: 'system-ui, -apple-system, "Segoe UI", sans-serif',
+	mono: '"Red Hat Mono", ui-monospace, monospace'
+};
+
+export function defaultGeneralPreferences(): GeneralPreferences {
+	return {
+		language: 'en',
+		fontPreset: 'stitch',
+		fontScale: 'normal',
+		density: 'comfortable'
+	};
+}
+
+export function loadGeneralPreferences(): GeneralPreferences {
+	if (typeof window === 'undefined') return defaultGeneralPreferences();
+	const res = trySync(() => {
+		const raw = window.localStorage.getItem(STORAGE_KEY);
+		if (!raw) return defaultGeneralPreferences();
+		const parsed = JSON.parse(raw) as Partial<GeneralPreferences>;
+		const defaults = defaultGeneralPreferences();
+		return {
+			language: parsed.language === 'ta' || parsed.language === 'en-ta' ? parsed.language : defaults.language,
+			fontPreset: parsed.fontPreset === 'system' || parsed.fontPreset === 'mono' ? parsed.fontPreset : defaults.fontPreset,
+			fontScale:
+				parsed.fontScale === 'compact' ||
+				parsed.fontScale === 'large' ||
+				parsed.fontScale === 'xlarge'
+					? parsed.fontScale
+					: defaults.fontScale,
+			density: parsed.density === 'compact' ? 'compact' : defaults.density
+		};
+	});
+	return res.ok ? res.data : defaultGeneralPreferences();
+}
+
+export function applyGeneralPreferences(prefs: GeneralPreferences): void {
+	if (typeof document === 'undefined') return;
+	const root = document.documentElement;
+	root.style.fontSize = `calc(16px * ${SCALE_MAP[prefs.fontScale]})`;
+	root.style.setProperty('--font-body', FONT_MAP[prefs.fontPreset]);
+	root.dataset.density = prefs.density;
+	root.lang = prefs.language === 'ta' ? 'ta' : 'en';
+}
+
+export function saveGeneralPreferences(prefs: GeneralPreferences): void {
+	applyGeneralPreferences(prefs);
+	if (typeof window === 'undefined') return;
+	trySync(() => {
+		window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+	});
+}
