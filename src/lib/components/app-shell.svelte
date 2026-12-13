@@ -12,19 +12,25 @@
 	import X from '@lucide/svelte/icons/x';
 	import { appConfig } from '$lib/config';
 	import { Button } from '$lib/components/ui/button';
+	import { navigationItems } from './navigation';
 
-	let { children }: { children: Snippet } = $props();
+	let {
+		children,
+		title = 'Inventory',
+		subtitle = 'Catalog and stock control',
+		currentPath = '/'
+	}: { children: Snippet; title?: string; subtitle?: string; currentPath?: string } = $props();
 	let collapsed = $state(false);
 	let mobileOpen = $state(false);
 
-	const navigation = [
-		{ label: 'Dashboard', icon: LayoutDashboard, available: false },
-		{ label: 'Billing counter', icon: ReceiptText, available: false },
-		{ label: 'Inventory', icon: Package, available: true },
-		{ label: 'Parties', icon: Users, available: false },
-		{ label: 'Reports', icon: ChartColumn, available: false },
-		{ label: 'Settings', icon: Settings, available: false }
-	];
+	const icons = {
+		dashboard: LayoutDashboard,
+		billing: ReceiptText,
+		inventory: Package,
+		parties: Users,
+		reports: ChartColumn,
+		settings: Settings
+	};
 </script>
 
 <div class="min-h-dvh bg-background text-on-background">
@@ -70,8 +76,8 @@
 				{#if collapsed}<PanelLeftOpen />{:else}<PanelLeftClose />{/if}
 			</Button>
 			<div class="min-w-0">
-				<p class="truncate font-heading text-title-md font-semibold text-on-surface">Inventory</p>
-				<p class="hidden text-label-sm text-on-surface-variant sm:block">Catalog and stock control</p>
+				<p class="truncate font-heading text-title-md font-semibold text-on-surface">{title}</p>
+				<p class="hidden text-label-sm text-on-surface-variant sm:block">{subtitle}</p>
 			</div>
 			<div class="ml-auto flex items-center gap-gutter-sm text-label-sm text-on-surface-variant">
 				<span class="size-2 rounded-full bg-success" aria-hidden="true"></span>
@@ -110,34 +116,22 @@
 		</div>
 
 		<nav class="flex-1 space-y-gutter-xs overflow-y-auto p-gutter-sm" aria-label="Application">
-			{#each navigation as item (item.label)}
-				{@const Icon = item.icon}
-				{#if item.available}
-					<a
-						href="/"
-						aria-current="page"
-						title={item.label}
-						class="flex h-10 items-center gap-gutter-sm rounded-sm bg-primary-tint px-gutter-sm text-label-lg font-semibold text-on-primary-tint {collapsed
-							? 'lg:justify-center lg:px-gutter-xs'
-							: ''}"
-						onclick={() => (mobileOpen = false)}
-					>
-						<Icon class="size-4 shrink-0" aria-hidden="true" />
-						<span class={collapsed ? 'lg:hidden' : ''}>{item.label}</span>
-					</a>
-				{:else}
-					<button
-						type="button"
-						disabled
-						title={`${item.label} — not available yet`}
-						class="flex h-10 w-full items-center gap-gutter-sm rounded-sm px-gutter-sm text-left text-label-lg text-on-surface-variant opacity-60 {collapsed
-							? 'lg:justify-center lg:px-gutter-xs'
-							: ''}"
-					>
-						<Icon class="size-4 shrink-0" aria-hidden="true" />
-						<span class={collapsed ? 'lg:hidden' : ''}>{item.label}</span>
-					</button>
-				{/if}
+			{#each navigationItems as item (item.id)}
+				{@const Icon = icons[item.id]}
+				<a
+					href={item.href}
+					aria-current={currentPath === item.href ? 'page' : undefined}
+					title={item.label}
+					class="flex h-10 items-center gap-gutter-sm rounded-sm px-gutter-sm text-label-lg {currentPath === item.href
+						? 'bg-primary-tint font-semibold text-on-primary-tint'
+						: 'text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface'} {collapsed
+						? 'lg:justify-center lg:px-gutter-xs'
+						: ''}"
+					onclick={() => (mobileOpen = false)}
+				>
+					<Icon class="size-4 shrink-0" aria-hidden="true" />
+					<span class={collapsed ? 'lg:hidden' : ''}>{item.label}</span>
+				</a>
 			{/each}
 		</nav>
 
