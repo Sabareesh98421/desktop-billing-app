@@ -1,0 +1,19 @@
+sku,name,unit,unit_price,tax_rate,reorder_level,opening_stock
+PLM-1001,Water 1-inch UPVC Pipe (10ft),pcs,245.0,18,15,60
+PLM-1002,Water 1/2-inch CPVC Pipe (10ft),pcs,165.0,18,20,45
+PLM-1003,3/4-inch Brass Ball Valve,pcs,320.0,18,10,28
+PLM-1004,PVC Elbow 1-inch 90 deg,pcs,24.5,18,30,12
+PLM-1005,Teflon Thread Seal Tape 12mm,roll,18.0,12,25,0
+ELC-2001,1.5 sqmm FR Copper Wire (90m),coil,1480.0,18,5,18
+ELC-2002,2.5 sqmm FR Copper Wire (90m),coil,2290.0,18,5,4
+ELC-2003,16A Modular Power Socket,pcs,145.0,18,12,36
+ELC-2004,32A Double Pole MCB,pcs,410.0,18,8,22
+ELC-2005,12W LED Batten Tube Light,pcs,195.0,12,10,30
+HRD-3001,Stainless Steel Door Hinge 4-inch,pair,110.0,18,15,40
+HRD-3002,Wood Screw 1.5-inch (Box of 100),box,135.0,18,10,7
+HRD-3003,Silicone Sealant Clear 280ml,tube,260.0,18,8,19
+PNT-4001,Exterior Emulsion White 4L,can,1150.0,18,4,11
+PNT-4002,2-inch Synthetic Paint Brush,pcs,65.0,5,12,25
+GEN-5001,Cotton Cleaning Cloth Pack,pack,90.0,0,10,35
+GEN-5002,Heavy Duty Waterproof Tarpaulin,pcs,680.0,5,5,9
+GEN-5003,Industrial Adhesive 500g,tin,420.0,28,6,14

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Phone from '@lucide/svelte/icons/phone';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
@@ -47,7 +48,7 @@
 
 	let customerName = $state('');
 	let customerPhone = $state('');
-	let customerDropdownOpen = $state(false);
+	let activeCustomerField = $state<'name' | 'phone' | null>(null);
 	let activeCustomerIndex = $state(0);
 	let taxMode = $state<InvoiceTaxMode>('intra-state');
 	let productQuery = $state('');
@@ -68,7 +69,7 @@
 
 	let customerMatch = $derived(resolveCustomerMatch(parties, customerName, customerPhone));
 	let customerSuggestions = $derived(
-		customerDropdownOpen ? filterCustomerSuggestions(parties, customerName, customerPhone) : []
+		activeCustomerField ? filterCustomerSuggestions(parties, customerName, customerPhone) : []
 	);
 
 	let reversedInvoiceIds = $derived(
@@ -139,38 +140,38 @@
 	function selectCustomerSuggestion(party: Party) {
 		customerName = party.name;
 		customerPhone = party.contact;
-		customerDropdownOpen = false;
+		activeCustomerField = null;
 		activeCustomerIndex = 0;
 	}
 
 	function fillWalkInCustomer() {
 		customerName = 'Walk-in customer';
 		customerPhone = '';
-		customerDropdownOpen = false;
+		activeCustomerField = null;
 	}
 
-	function handleCustomerKeydown(event: KeyboardEvent) {
+	function handleCustomerKeydown(field: 'name' | 'phone', event: KeyboardEvent) {
 		if (event.key === 'ArrowDown' && customerSuggestions.length > 0) {
 			event.preventDefault();
-			customerDropdownOpen = true;
+			activeCustomerField = field;
 			activeCustomerIndex = (activeCustomerIndex + 1) % customerSuggestions.length;
 		} else if (event.key === 'ArrowUp' && customerSuggestions.length > 0) {
 			event.preventDefault();
-			customerDropdownOpen = true;
+			activeCustomerField = field;
 			activeCustomerIndex =
 				(activeCustomerIndex - 1 + customerSuggestions.length) % customerSuggestions.length;
-		} else if (event.key === 'Enter' && customerDropdownOpen && customerSuggestions.length > 0) {
+		} else if (event.key === 'Enter' && activeCustomerField && customerSuggestions.length > 0) {
 			event.preventDefault();
 			selectCustomerSuggestion(customerSuggestions[activeCustomerIndex] ?? customerSuggestions[0]);
 		} else if (event.key === 'Escape') {
-			customerDropdownOpen = false;
+			activeCustomerField = null;
 		}
 	}
 
 	function handleCustomerFocusOut(event: FocusEvent) {
 		const container = event.currentTarget as HTMLElement | null;
 		if (!container?.contains(event.relatedTarget as Node | null)) {
-			customerDropdownOpen = false;
+			activeCustomerField = null;
 		}
 	}
 
@@ -458,29 +459,47 @@
 							id="customer-name-input"
 							type="text"
 							role="combobox"
-							aria-expanded={customerSuggestions.length > 0}
-							aria-controls="customer-suggestions"
+							aria-expanded={activeCustomerField === 'name' && customerSuggestions.length > 0}
+							aria-controls="customer-name-suggestions"
 							aria-autocomplete="list"
 							autocomplete="off"
-							placeholder="Type customer name (auto-creates if new)…"
-							class="rounded-sm bg-surface pl-9"
+							placeholder="Type or select customer name…"
+							class="rounded-sm bg-surface pr-9 pl-9"
 							bind:value={customerName}
 							onfocus={() => {
-								customerDropdownOpen = true;
+								activeCustomerField = 'name';
 								activeCustomerIndex = 0;
 							}}
 							oninput={() => {
-								customerDropdownOpen = true;
+								activeCustomerField = 'name';
 								activeCustomerIndex = 0;
 							}}
-							onkeydown={handleCustomerKeydown}
+							onkeydown={(e) => handleCustomerKeydown('name', e)}
 						/>
-						{#if customerSuggestions.length > 0}
+						<button
+							type="button"
+							tabindex="-1"
+							aria-label="Toggle customer name list"
+							onmousedown={(e) => e.preventDefault()}
+							onclick={() => {
+								activeCustomerField = activeCustomerField === 'name' ? null : 'name';
+								activeCustomerIndex = 0;
+							}}
+							class="absolute top-1/2 right-1.5 inline-flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+						>
+							<ChevronDown
+								class="size-4 transition-transform duration-150 {activeCustomerField === 'name'
+									? 'rotate-180'
+									: ''}"
+								aria-hidden="true"
+							/>
+						</button>
+						{#if activeCustomerField === 'name' && customerSuggestions.length > 0}
 							<div
-								id="customer-suggestions"
+								id="customer-name-suggestions"
 								role="listbox"
-								aria-label="Matching customers"
-								class="absolute inset-x-0 top-full z-40 mt-1 overflow-hidden rounded-sm border border-outline-variant bg-surface shadow-sm"
+								aria-label="Matching customers by name"
+								class="absolute inset-x-0 top-full z-40 mt-1 max-h-56 overflow-y-auto rounded-sm border border-outline-variant bg-surface shadow-sm"
 							>
 								{#each customerSuggestions as p, idx (p.id)}
 									<button
@@ -505,7 +524,7 @@
 					</div>
 				</div>
 
-				<div class="space-y-gutter-xs sm:col-span-5">
+				<div class="relative space-y-gutter-xs sm:col-span-5">
 					<Label for="customer-phone-input" class="text-label-lg font-semibold text-on-surface">
 						Phone Number
 					</Label>
@@ -518,20 +537,69 @@
 							id="customer-phone-input"
 							type="tel"
 							inputmode="tel"
+							role="combobox"
+							aria-expanded={activeCustomerField === 'phone' && customerSuggestions.length > 0}
+							aria-controls="customer-phone-suggestions"
+							aria-autocomplete="list"
 							autocomplete="off"
-							placeholder="Phone number (matches existing or creates new)"
-							class="tabular-mono rounded-sm bg-surface pl-9"
+							placeholder="Type or select phone number…"
+							class="tabular-mono rounded-sm bg-surface pr-9 pl-9"
 							bind:value={customerPhone}
 							onfocus={() => {
-								customerDropdownOpen = true;
+								activeCustomerField = 'phone';
 								activeCustomerIndex = 0;
 							}}
 							oninput={() => {
-								customerDropdownOpen = true;
+								activeCustomerField = 'phone';
 								activeCustomerIndex = 0;
 							}}
-							onkeydown={handleCustomerKeydown}
+							onkeydown={(e) => handleCustomerKeydown('phone', e)}
 						/>
+						<button
+							type="button"
+							tabindex="-1"
+							aria-label="Toggle customer phone list"
+							onmousedown={(e) => e.preventDefault()}
+							onclick={() => {
+								activeCustomerField = activeCustomerField === 'phone' ? null : 'phone';
+								activeCustomerIndex = 0;
+							}}
+							class="absolute top-1/2 right-1.5 inline-flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+						>
+							<ChevronDown
+								class="size-4 transition-transform duration-150 {activeCustomerField === 'phone'
+									? 'rotate-180'
+									: ''}"
+								aria-hidden="true"
+							/>
+						</button>
+						{#if activeCustomerField === 'phone' && customerSuggestions.length > 0}
+							<div
+								id="customer-phone-suggestions"
+								role="listbox"
+								aria-label="Matching customers by phone"
+								class="absolute inset-x-0 top-full z-40 mt-1 max-h-56 overflow-y-auto rounded-sm border border-outline-variant bg-surface shadow-sm"
+							>
+								{#each customerSuggestions as p, idx (p.id)}
+									<button
+										type="button"
+										role="option"
+										aria-selected={idx === activeCustomerIndex}
+										onmousedown={(e) => e.preventDefault()}
+										onclick={() => selectCustomerSuggestion(p)}
+										class="flex w-full cursor-pointer items-center justify-between gap-gutter-md px-gutter-md py-2 text-left text-body-sm hover:bg-surface-container-low {idx ===
+										activeCustomerIndex
+											? 'bg-primary-tint/50'
+											: ''}"
+									>
+										<span class="tabular-mono font-medium text-on-surface">
+											{p.contact || 'No phone'}
+										</span>
+										<span class="truncate text-on-surface-variant">{p.name}</span>
+									</button>
+								{/each}
+							</div>
+						{/if}
 					</div>
 				</div>
 			</div>
