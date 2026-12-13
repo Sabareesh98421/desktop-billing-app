@@ -12,7 +12,18 @@ const HTTP_TIMEOUT_MS = 15_000;
 class TauriIpcClient implements TransportClient {
 	readonly driver = 'tauri' as const;
 
-	call<T>(command: string, payload?: Record<string, unknown>): Promise<Result<T>> {
+	async call<T>(command: string, payload?: Record<string, unknown>): Promise<Result<T>> {
+		if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+			return {
+				ok: false,
+				error: new AppError(
+					'TAURI_UNAVAILABLE',
+					'Desktop runtime not detected. Open the Tauri desktop app to save or load local data.',
+					503
+				)
+			};
+		}
+
 		return tryAsync<T>(
 			() => invoke<T>(command, payload),
 			`IPC command "${command}" failed`,

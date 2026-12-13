@@ -52,4 +52,14 @@ describe('Project scaffold & config boundaries', () => {
 		});
 		expect(httpClient.driver).toBe('http');
 	});
+
+	it('returns clean TAURI_UNAVAILABLE error outside Tauri desktop runtime', async () => {
+		const tauriClient = createTransport(appConfig);
+		const res = await tauriClient.call('list_products');
+		expect(res.ok).toBe(false);
+		if (!res.ok) {
+			expect(res.error.code).toBe('TAURI_UNAVAILABLE');
+			expect(res.error.message).not.toContain('Cannot read properties');
+		}
+	});
 });
