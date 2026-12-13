@@ -90,9 +90,11 @@ export interface NewInvoiceLine {
 	quantity: number;
 }
 
+export type InvoiceTaxMode = 'intra-state' | 'inter-state' | 'none';
+
 export interface NewInvoice {
 	partyId: string;
-	isInterstate: boolean;
+	taxMode: InvoiceTaxMode;
 	lines: NewInvoiceLine[];
 }
 

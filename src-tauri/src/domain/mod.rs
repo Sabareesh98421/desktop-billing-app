@@ -131,11 +131,21 @@ pub struct NewInvoiceLine {
     pub quantity: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InvoiceTaxMode {
+    #[default]
+    IntraState,
+    InterState,
+    None,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewInvoice {
     pub party_id: String,
-    pub is_interstate: bool,
+    #[serde(default)]
+    pub tax_mode: InvoiceTaxMode,
     pub lines: Vec<NewInvoiceLine>,
 }
 

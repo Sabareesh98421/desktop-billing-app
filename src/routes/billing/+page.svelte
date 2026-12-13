@@ -17,7 +17,7 @@
 		TableHeader,
 		TableRow
 	} from '$lib/components/ui/table';
-	import type { Invoice, Party, Product, TaxSettings } from '$lib/domain';
+	import type { Invoice, InvoiceTaxMode, Party, Product, TaxSettings } from '$lib/domain';
 	import {
 		createInvoice,
 		createParty,
@@ -44,7 +44,7 @@
 
 	let selectedPartyId = $state('');
 	let newCustomerName = $state('');
-	let isInterstate = $state(false);
+	let taxMode = $state<InvoiceTaxMode>('intra-state');
 	let productQuery = $state('');
 	let searchInput = $state<HTMLInputElement | null>(null);
 	let cart = $state<CartLine[]>([]);
@@ -74,10 +74,11 @@
 		let igst = 0;
 		let total = 0;
 		for (const item of cart) {
+			const effectiveRate = taxMode === 'none' ? 0 : item.product.taxRateBps;
 			const g = calculateGstBreakdown(
 				item.product.unitPriceMinor * item.quantity,
-				item.product.taxRateBps,
-				isInterstate,
+				effectiveRate,
+				taxMode === 'inter-state',
 				taxSettings
 			);
 			taxable += g.taxableMinor;
@@ -179,7 +180,7 @@
 		submitting = true;
 		const res = await createInvoice({
 			partyId: selectedPartyId,
-			isInterstate,
+			taxMode,
 			lines: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity }))
 		});
 		submitting = false;
@@ -188,6 +189,7 @@
 			return;
 		}
 		cart = [];
+		taxMode = 'intra-state';
 		successMessage = `Invoice saved (₹${formatMinorUnits(res.data.grandTotalMinor)}). Stock & ledger updated.`;
 		await loadAll();
 	}
@@ -338,7 +340,9 @@
 										/>
 									</TableCell>
 									<TableCell class="tabular-mono text-right">₹{formatMinorUnits(item.product.unitPriceMinor)}</TableCell>
-									<TableCell class="tabular-mono text-right">{formatTaxRate(item.product.taxRateBps)}</TableCell>
+									<TableCell class="tabular-mono text-right">
+										{taxMode === 'none' ? '0%' : formatTaxRate(item.product.taxRateBps)}
+									</TableCell>
 									<TableCell class="text-right">
 										<Button
 											type="button"
@@ -359,22 +363,52 @@
 
 			<!-- Right: Live GST Totals & Save -->
 			<aside class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg lg:col-span-4">
-				<h2 class="font-heading text-headline-md font-semibold">Invoice Summary</h2>
-				<div class="grid grid-cols-2 gap-gutter-sm">
-					<Button type="button" size="sm" variant={!isInterstate ? 'default' : 'outline'} aria-pressed={!isInterstate} class="rounded-sm" onclick={() => (isInterstate = false)}>
-						Intra-State
+				<div class="flex items-center justify-between gap-gutter-sm">
+					<h2 class="font-heading text-headline-md font-semibold">Invoice Summary</h2>
+					{#if taxMode === 'none'}
+						<Badge class="bg-warning-container text-on-warning-container">Non-GST Bill</Badge>
+					{/if}
+				</div>
+				<div class="grid grid-cols-3 gap-gutter-xs" role="group" aria-label="Invoice tax mode">
+					<Button
+						type="button"
+						size="sm"
+						variant={taxMode === 'intra-state' ? 'default' : 'outline'}
+						aria-pressed={taxMode === 'intra-state'}
+						title="Intra-State (SGST + CGST)"
+						class="rounded-sm px-gutter-xs text-label-sm"
+						onclick={() => (taxMode = 'intra-state')}
+					>
+						GST
 					</Button>
-					<Button type="button" size="sm" variant={isInterstate ? 'default' : 'outline'} aria-pressed={isInterstate} class="rounded-sm" onclick={() => (isInterstate = true)}>
-						Inter-State
+					<Button
+						type="button"
+						size="sm"
+						variant={taxMode === 'inter-state' ? 'default' : 'outline'}
+						aria-pressed={taxMode === 'inter-state'}
+						class="rounded-sm px-gutter-xs text-label-sm"
+						onclick={() => (taxMode = 'inter-state')}
+					>
+						IGST
+					</Button>
+					<Button
+						type="button"
+						size="sm"
+						variant={taxMode === 'none' ? 'default' : 'outline'}
+						aria-pressed={taxMode === 'none'}
+						class="rounded-sm px-gutter-xs text-label-sm"
+						onclick={() => (taxMode = 'none')}
+					>
+						No GST
 					</Button>
 				</div>
 
 				<dl class="space-y-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md text-body-sm">
 					<div class="flex justify-between">
-						<dt class="text-on-surface-variant">Taxable Subtotal</dt>
+						<dt class="text-on-surface-variant">{taxMode === 'none' ? 'Subtotal' : 'Taxable Subtotal'}</dt>
 						<dd class="tabular-mono">₹{formatMinorUnits(totals.taxable)}</dd>
 					</div>
-					{#if !isInterstate}
+					{#if taxMode === 'intra-state'}
 						<div class="flex justify-between">
 							<dt class="text-on-surface-variant">State GST (SGST)</dt>
 							<dd class="tabular-mono">+₹{formatMinorUnits(totals.sgst)}</dd>
@@ -383,10 +417,15 @@
 							<dt class="text-on-surface-variant">Central GST (CGST)</dt>
 							<dd class="tabular-mono">+₹{formatMinorUnits(totals.cgst)}</dd>
 						</div>
-					{:else}
+					{:else if taxMode === 'inter-state'}
 						<div class="flex justify-between">
 							<dt class="text-on-surface-variant">Integrated GST (IGST)</dt>
 							<dd class="tabular-mono">+₹{formatMinorUnits(totals.igst)}</dd>
+						</div>
+					{:else}
+						<div class="flex justify-between">
+							<dt class="text-on-surface-variant">GST (Exempt / Non-GST)</dt>
+							<dd class="tabular-mono">₹0.00</dd>
 						</div>
 					{/if}
 					<div class="flex justify-between border-t border-outline-variant pt-gutter-sm font-bold text-on-surface">

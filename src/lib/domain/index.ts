@@ -6,6 +6,7 @@ export type {
 	Invoice,
 	InvoiceLine,
 	InvoiceStatus,
+	InvoiceTaxMode,
 	MinorUnits,
 	NewInvoice,
 	NewInvoiceLine,

@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 use super::DbPool;
 use crate::domain::{
-    Invoice, InvoiceLineView, InvoiceStatus, MinorUnits, NewInvoice, Party, PartyType, TaxSettings,
+    Invoice, InvoiceLineView, InvoiceStatus, InvoiceTaxMode, MinorUnits, NewInvoice, Party,
+    PartyType, TaxSettings,
 };
 use crate::error::{AppError, AppResult};
 use crate::services::settings::calculate_gst_breakdown;
@@ -150,12 +151,20 @@ impl DbPool {
                 .unit_price_minor
                 .checked_mul(line.quantity)
                 .ok_or_else(|| AppError::Validation("Line total exceeds supported range".to_string()))?;
-            let gst = calculate_gst_breakdown(
-                gross_line,
-                snap.tax_rate_bps,
-                input.is_interstate,
-                settings,
-            )?;
+            let (effective_tax_bps, gst) = match input.tax_mode {
+                InvoiceTaxMode::None => (
+                    0,
+                    calculate_gst_breakdown(gross_line, 0, false, settings)?,
+                ),
+                InvoiceTaxMode::IntraState => (
+                    snap.tax_rate_bps,
+                    calculate_gst_breakdown(gross_line, snap.tax_rate_bps, false, settings)?,
+                ),
+                InvoiceTaxMode::InterState => (
+                    snap.tax_rate_bps,
+                    calculate_gst_breakdown(gross_line, snap.tax_rate_bps, true, settings)?,
+                ),
+            };
 
             subtotal_minor = subtotal_minor
                 .checked_add(gst.taxable_minor)
@@ -175,7 +184,7 @@ impl DbPool {
                 unit: snap.unit.clone(),
                 quantity: line.quantity,
                 unit_price_minor: snap.unit_price_minor,
-                tax_rate_bps: snap.tax_rate_bps,
+                tax_rate_bps: effective_tax_bps,
                 line_total_minor: gst.total_minor,
             });
         }
