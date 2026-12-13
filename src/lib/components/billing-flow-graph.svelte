@@ -6,10 +6,12 @@
 
 	let {
 		initialNodes,
-		initialEdges
+		initialEdges,
+		heightClass = 'h-[clamp(24rem,56vh,36rem)]'
 	}: {
 		initialNodes: BillingFlowNode[];
 		initialEdges: Edge[];
+		heightClass?: string;
 	} = $props();
 
 	const nodeTypes = {
@@ -25,7 +27,7 @@
 	});
 </script>
 
-<div class="h-[clamp(24rem,56vh,36rem)] w-full overflow-hidden rounded-card border border-outline-variant bg-surface-container-low">
+<div class="{heightClass} w-full overflow-hidden rounded-card border border-outline-variant bg-surface-container-low">
 	<SvelteFlow bind:nodes bind:edges {nodeTypes} fitView minZoom={0.45} maxZoom={1.6}>
 		<Background />
 		<Controls />
