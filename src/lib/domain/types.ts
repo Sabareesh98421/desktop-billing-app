@@ -17,6 +17,21 @@ export interface Party {
 	createdAt: string;
 }
 
+export interface NewProduct {
+	sku: string;
+	name: string;
+	unit: string;
+	unitPriceMinor: MinorUnits;
+	taxRateBps: number;
+	reorderLevel: number;
+}
+
+export interface StockAdjustment {
+	productId: string;
+	quantityDelta: number;
+	reason: string;
+}
+
 export interface Product {
 	id: string;
 	sku: string;
