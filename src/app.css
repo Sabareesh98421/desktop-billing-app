@@ -105,6 +105,7 @@
 	--layout-sidebar-width: clamp(13rem, 12rem + 4vw, 15rem);
 	--layout-sidebar-rail: 4rem;
 	--layout-content-max: min(100%, 87.5rem);
+	--layout-agent-drawer-width: min(calc(100vw - 2rem), 24rem);
 
 	--duration-state-change: 100ms;
 	--duration-skeleton-fade: 150ms;
@@ -119,9 +120,40 @@ body {
 	font-family: var(--font-body);
 	font-size: var(--text-body-md);
 	margin: 0;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
 }
 
 .tabular-mono {
 	font-family: var(--font-mono);
 	font-variant-numeric: tabular-nums;
+}
+
+@keyframes cardCascade {
+	from {
+		opacity: 0;
+		transform: translateY(var(--spacing-gutter-xs));
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+.cascade-1 {
+	animation: cardCascade var(--duration-skeleton-fade) ease-out 0ms both;
+}
+.cascade-2 {
+	animation: cardCascade var(--duration-skeleton-fade) ease-out var(--duration-state-change) both;
+}
+.cascade-3 {
+	animation: cardCascade var(--duration-skeleton-fade) ease-out var(--duration-toast-enter) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cascade-1,
+	.cascade-2,
+	.cascade-3 {
+		animation: none;
+	}
 }

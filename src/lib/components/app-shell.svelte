@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { goto } from '$app/navigation';
 	import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import Package from '@lucide/svelte/icons/package';
@@ -10,10 +11,11 @@
 	import PanelLeftClose from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
 	import Menu from '@lucide/svelte/icons/menu';
+	import Search from '@lucide/svelte/icons/search';
 	import X from '@lucide/svelte/icons/x';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
-	import Minimize2 from '@lucide/svelte/icons/minimize-2';
+	import GripHorizontal from '@lucide/svelte/icons/grip-horizontal';
 	import { appConfig } from '$lib/config';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -21,16 +23,116 @@
 
 	let {
 		children,
-		title = 'Inventory',
-		subtitle = 'Catalog and stock control',
+		footer,
 		currentPath = '/'
-	}: { children: Snippet; title?: string; subtitle?: string; currentPath?: string } = $props();
+	}: {
+		children: Snippet;
+		footer?: Snippet;
+		title?: string;
+		subtitle?: string;
+		currentPath?: string;
+	} = $props();
+
 	let collapsed = $state(false);
 	let mobileOpen = $state(false);
+	let globalSearch = $state('');
+	let searchOpen = $state(false);
+	let globalSearchInput = $state<HTMLInputElement | null>(null);
+
 	let agentOpen = $state(false);
-	let agentExpanded = $state(false);
 	let agentQuery = $state('');
 	let agentReply = $state('');
+	let agentPos = $state<{ x: number; y: number } | null>(null);
+	let dragState = $state<{ startX: number; startY: number; origX: number; origY: number } | null>(
+		null
+	);
+	let agentPanelEl = $state<HTMLElement | null>(null);
+
+	const quickLinks = navigationItems.flatMap((item) => [
+		{ label: item.label, href: item.href },
+		...(item.children?.map((c) => ({ label: `${item.label} · ${c.label}`, href: c.href })) ?? [])
+	]);
+
+	let searchMatches = $derived.by(() => {
+		const q = globalSearch.trim().toLowerCase();
+		if (!q) return quickLinks.slice(0, 6);
+		return quickLinks.filter((item) => item.label.toLowerCase().includes(q));
+	});
+
+	function handleGlobalKeydown(event: KeyboardEvent) {
+		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+			const key = event.key.toLowerCase();
+			if (key === 'k' && globalSearchInput && globalSearchInput.offsetParent !== null) {
+				event.preventDefault();
+				globalSearchInput.focus();
+				searchOpen = true;
+				return;
+			}
+			if (key === 'b' && currentPath !== '/billing' && !document.querySelector('[role="dialog"]')) {
+				event.preventDefault();
+				void goto('/billing');
+				return;
+			}
+		}
+		if (event.key === 'Escape') {
+			if (searchOpen) {
+				searchOpen = false;
+				globalSearchInput?.blur();
+			} else if (agentOpen) {
+				agentOpen = false;
+				agentPos = null;
+			} else if (mobileOpen) {
+				mobileOpen = false;
+			}
+		}
+	}
+
+	function handleSearchFocusOut(event: FocusEvent) {
+		const container = event.currentTarget as HTMLElement | null;
+		if (!container?.contains(event.relatedTarget as Node | null)) {
+			searchOpen = false;
+		}
+	}
+
+	function clampAgentPosition(x: number, y: number): { x: number; y: number } {
+		const width = agentPanelEl?.offsetWidth ?? 384;
+		const height = agentPanelEl?.offsetHeight ?? 320;
+		const margin = 8;
+		const topMin = 64;
+		return {
+			x: Math.min(Math.max(margin, x), Math.max(margin, window.innerWidth - width - margin)),
+			y: Math.min(Math.max(topMin, y), Math.max(topMin, window.innerHeight - height - margin))
+		};
+	}
+
+	function startAgentDrag(event: PointerEvent) {
+		if (event.button !== 0 || (event.target as HTMLElement | null)?.closest('a,button') || !agentPanelEl)
+			return;
+		const rect = agentPanelEl.getBoundingClientRect();
+		dragState = {
+			startX: event.clientX,
+			startY: event.clientY,
+			origX: rect.left,
+			origY: rect.top
+		};
+		agentPos = { x: rect.left, y: rect.top };
+	}
+
+	function moveAgentDrag(event: PointerEvent) {
+		if (!dragState) return;
+		agentPos = clampAgentPosition(
+			dragState.origX + (event.clientX - dragState.startX),
+			dragState.origY + (event.clientY - dragState.startY)
+		);
+	}
+
+	function endAgentDrag() {
+		dragState = null;
+	}
+
+	function handleWindowResize() {
+		if (agentPos) agentPos = clampAgentPosition(agentPos.x, agentPos.y);
+	}
 
 	function runQuickAgent(event: SubmitEvent) {
 		event.preventDefault();
@@ -49,31 +151,33 @@
 		agent: Sparkles,
 		settings: Settings
 	};
+
+	const appInitials = $derived(
+		appConfig.app.name
+			.split(/\s+/)
+			.filter(Boolean)
+			.slice(0, 2)
+			.map((w) => w[0]?.toUpperCase() ?? '')
+			.join('') || 'DB'
+	);
 </script>
 
-<div class="min-h-dvh bg-background text-on-background">
-	<header
-		class="fixed inset-x-0 top-0 z-40 flex h-[var(--layout-topbar-height)] items-center border-b border-outline-variant bg-surface"
-	>
-		<div
-			class="hidden h-full shrink-0 items-center gap-gutter-sm border-r border-outline-variant px-gutter-md lg:flex {collapsed
-				? 'w-[var(--layout-sidebar-rail)] justify-center px-gutter-xs'
-				: 'w-[var(--layout-sidebar-width)]'}"
-		>
-			<div
-				class="flex size-8 shrink-0 items-center justify-center rounded-sm bg-primary text-on-primary"
-				aria-hidden="true"
-			>
-				<Package class="size-4" />
-			</div>
-			{#if !collapsed}
-				<span class="truncate font-heading text-title-md font-bold text-on-surface">
-					{appConfig.app.name}
-				</span>
-			{/if}
-		</div>
+<svelte:window
+	onkeydown={handleGlobalKeydown}
+	onpointermove={moveAgentDrag}
+	onpointerup={endAgentDrag}
+	onpointercancel={endAgentDrag}
+	onblur={endAgentDrag}
+	onresize={handleWindowResize}
+/>
 
-		<div class="flex min-w-0 flex-1 items-center gap-gutter-sm px-gutter-md">
+<div class="min-h-dvh bg-background text-on-background">
+	<!-- Stitch Global Top Bar (56px) -->
+	<header
+		class="fixed inset-x-0 top-0 z-40 flex h-[var(--layout-topbar-height)] items-center justify-between gap-gutter-md border-b border-outline-variant bg-surface px-gutter-md"
+	>
+		<!-- Left: Brand + Mobile Menu -->
+		<div class="flex shrink-0 items-center gap-gutter-sm">
 			<Button
 				variant="ghost"
 				size="icon-sm"
@@ -83,25 +187,110 @@
 			>
 				<Menu />
 			</Button>
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				class="hidden rounded-sm lg:inline-flex"
-				aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-				title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-				onclick={() => (collapsed = !collapsed)}
+			<a href="/dashboard" class="flex items-center gap-gutter-sm">
+				<div
+					class="flex size-8 shrink-0 items-center justify-center rounded-sm bg-primary text-on-primary"
+					aria-hidden="true"
+				>
+					<ReceiptText class="size-4" />
+				</div>
+				<span class="truncate font-heading text-title-md font-bold tracking-tight text-on-surface">
+					{appConfig.app.name}
+				</span>
+			</a>
+		</div>
+
+		<!-- Center: Quick Screen Jump (Ctrl+K) -->
+		<div class="relative hidden max-w-xl flex-1 md:block" onfocusout={handleSearchFocusOut}>
+			<Search
+				class="pointer-events-none absolute top-1/2 left-gutter-sm size-4 -translate-y-1/2 text-on-surface-variant"
+				aria-hidden="true"
+			/>
+			<input
+				bind:this={globalSearchInput}
+				data-global-search
+				type="search"
+				role="combobox"
+				aria-expanded={searchOpen && searchMatches.length > 0}
+				aria-controls="global-quick-jump"
+				aria-autocomplete="list"
+				value={globalSearch}
+				oninput={(e) => {
+					globalSearch = e.currentTarget.value;
+					searchOpen = true;
+				}}
+				onfocus={() => (searchOpen = true)}
+				placeholder="Jump to screen… (Ctrl+K)"
+				aria-label="Jump to screen"
+				class="h-9 w-full rounded-sm border border-outline-variant bg-surface-container-low pr-gutter-md pl-9 text-body-sm text-on-surface placeholder:text-on-surface-variant transition-colors focus:border-primary focus:bg-surface focus:ring-1 focus:ring-primary focus:outline-none"
+			/>
+			{#if searchOpen}
+				<div
+					id="global-quick-jump"
+					role="listbox"
+					aria-label="Workspace screens"
+					class="absolute inset-x-0 top-10 z-50 rounded-card border border-outline-variant bg-surface p-gutter-xs shadow-sm"
+				>
+					{#if searchMatches.length === 0}
+						<p class="px-gutter-sm py-gutter-sm text-body-sm text-on-surface-variant">
+							No matching screen for "{globalSearch}".
+						</p>
+					{:else}
+						{#each searchMatches as match (match.href)}
+							<a
+								href={match.href}
+								role="option"
+								aria-selected={match.href === currentPath}
+								onclick={() => {
+									searchOpen = false;
+									globalSearch = '';
+								}}
+								class="block rounded-sm px-gutter-sm py-1.5 text-body-sm font-medium text-on-surface hover:bg-surface-container-low focus:bg-surface-container-low focus:outline-none"
+							>
+								{match.label}
+							</a>
+						{/each}
+					{/if}
+				</div>
+			{/if}
+		</div>
+
+		<!-- Right: Counter CTA (Ctrl+B), Synced Pill, Store Chip -->
+		<div class="flex shrink-0 items-center gap-gutter-sm">
+			{#if currentPath !== '/billing'}
+				<a
+					href="/billing"
+					class="inline-flex h-9 items-center gap-gutter-xs rounded-sm bg-primary px-gutter-md text-label-lg font-semibold text-on-primary transition-colors hover:bg-primary-container"
+				>
+					<ReceiptText class="size-4" aria-hidden="true" />
+					<span>Counter</span>
+					<kbd
+						class="tabular-mono ml-1 hidden rounded-sm bg-primary-container px-1.5 py-0.5 text-mono-sm text-on-primary-container sm:inline"
+						>Ctrl+B</kbd
+					>
+				</a>
+			{/if}
+
+			<div
+				class="flex items-center gap-1.5 rounded-sm border border-outline-variant bg-surface-container-low px-gutter-sm py-1"
+				title="Offline-first local SQLite workspace"
 			>
-				{#if collapsed}<PanelLeftOpen />{:else}<PanelLeftClose />{/if}
-			</Button>
-			<div class="min-w-0">
-				<p class="truncate font-heading text-title-md font-semibold text-on-surface">{title}</p>
-				<p class="hidden text-label-sm text-on-surface-variant sm:block">{subtitle}</p>
-			</div>
-			<div class="ml-auto flex items-center gap-gutter-sm text-label-sm text-on-surface-variant">
 				<span class="size-2 rounded-full bg-success" aria-hidden="true"></span>
-				<span class="hidden sm:inline">Local workspace</span>
-				<span class="sm:hidden">Local</span>
+				<span class="text-label-sm font-semibold text-on-surface-variant">Synced</span>
 			</div>
+
+			<a
+				href="/settings"
+				class="hidden items-center gap-gutter-xs rounded-sm px-gutter-sm py-1 text-on-surface transition-colors hover:bg-surface-container-low sm:flex"
+				title="Workspace settings"
+			>
+				<span
+					class="flex size-7 items-center justify-center rounded-full bg-primary-tint text-label-sm font-semibold text-on-primary-tint"
+				>
+					{appInitials}
+				</span>
+				<span class="text-body-sm font-medium text-on-surface">Store</span>
+			</a>
 		</div>
 	</header>
 
@@ -114,6 +303,7 @@
 		></button>
 	{/if}
 
+	<!-- Stitch Left Sidebar (240px collapsible to 64px) -->
 	<aside
 		class="fixed bottom-0 left-0 top-[var(--layout-topbar-height)] z-50 w-[var(--layout-sidebar-width)] flex-col border-r border-outline-variant bg-surface lg:z-30 lg:flex {mobileOpen
 			? 'flex'
@@ -133,7 +323,7 @@
 			</Button>
 		</div>
 
-		<nav class="flex-1 space-y-gutter-xs overflow-y-auto p-gutter-sm" aria-label="Application">
+		<nav class="flex-1 space-y-1 overflow-y-auto p-gutter-sm" aria-label="Application">
 			{#each navigationItems as item (item.id)}
 				{@const Icon = icons[item.id]}
 				{@const hasActiveChild = item.children?.some((c) => c.href === currentPath) ?? false}
@@ -143,10 +333,10 @@
 						href={item.href}
 						aria-current={currentPath === item.href ? 'page' : undefined}
 						title={item.label}
-						class="flex h-10 items-center gap-gutter-sm rounded-sm px-gutter-sm text-label-lg {isCurrent
-							? 'bg-primary-tint font-semibold text-on-primary-tint'
-							: 'text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface'} {collapsed
-							? 'lg:justify-center lg:px-gutter-xs'
+						class="flex items-center gap-gutter-sm rounded-sm border-l-4 px-gutter-sm py-2 transition-colors {isCurrent
+							? 'border-primary bg-primary-tint text-label-lg font-semibold text-on-primary-tint'
+							: 'border-transparent text-body-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'} {collapsed
+							? 'lg:justify-center lg:border-l-0 lg:px-gutter-xs'
 							: ''}"
 						onclick={() => (mobileOpen = false)}
 					>
@@ -154,14 +344,14 @@
 						<span class={collapsed ? 'lg:hidden' : ''}>{item.label}</span>
 					</a>
 					{#if item.children && !collapsed}
-						<div class="mt-gutter-xs ml-gutter-lg space-y-gutter-xs border-l border-outline-variant pl-gutter-sm">
+						<div class="mt-1 ml-5 flex flex-col gap-0.5 border-l border-outline-variant pl-3">
 							{#each item.children as child (child.href)}
 								{@const childActive = child.href === currentPath}
 								<a
 									href={child.href}
 									aria-current={childActive ? 'page' : undefined}
-									class="block rounded-sm px-gutter-sm py-1.5 text-label-sm transition-colors {childActive
-										? 'bg-primary-tint font-semibold text-on-primary-tint'
+									class="rounded-sm px-2 py-1 text-body-sm transition-colors {childActive
+										? 'bg-primary-tint/60 font-semibold text-primary'
 										: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
 									onclick={() => (mobileOpen = false)}
 								>
@@ -174,91 +364,106 @@
 			{/each}
 		</nav>
 
-		<div class="border-t border-outline-variant p-gutter-sm text-label-sm text-on-surface-variant">
-			<Button
+		<div class="border-t border-outline-variant p-gutter-sm text-body-sm text-on-surface-variant">
+			<button
 				type="button"
-				variant="ghost"
-				size="sm"
-				class="hidden w-full justify-start gap-gutter-sm rounded-sm lg:flex {collapsed ? 'justify-center px-0' : ''}"
+				aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+				class="hidden w-full cursor-pointer items-center gap-gutter-sm rounded-sm px-gutter-sm py-2 text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface lg:flex {collapsed
+					? 'justify-center px-0'
+					: ''}"
 				onclick={() => (collapsed = !collapsed)}
 			>
 				{#if collapsed}
-					<PanelLeftOpen class="size-4" />
+					<PanelLeftOpen class="size-4 shrink-0" aria-hidden="true" />
 				{:else}
-					<PanelLeftClose class="size-4" />
+					<PanelLeftClose class="size-4 shrink-0" aria-hidden="true" />
 					<span>Collapse rail</span>
 				{/if}
-			</Button>
-			<span class="px-gutter-sm lg:hidden">Offline workspace · SQLite</span>
+			</button>
+			<span class="px-gutter-sm text-label-sm lg:hidden">Offline workspace · SQLite</span>
 		</div>
 	</aside>
 
-	<main
-		class="min-h-dvh pt-[var(--layout-topbar-height)] {collapsed
+	<div
+		class="flex min-h-dvh flex-col pt-[var(--layout-topbar-height)] {collapsed
 			? 'lg:pl-[var(--layout-sidebar-rail)]'
 			: 'lg:pl-[var(--layout-sidebar-width)]'}"
 	>
-		<div class="mx-auto max-w-[var(--layout-content-max)] p-page-margin">
-			{@render children()}
-		</div>
-	</main>
+		<main class="flex-1">
+			<div class="mx-auto max-w-[var(--layout-content-max)] p-page-margin {footer ? 'pb-gutter-lg' : 'pb-24'}">
+				{@render children()}
+			</div>
+		</main>
+		{#if footer}
+			<div class="sticky bottom-0 z-20 border-t border-outline-variant bg-surface px-gutter-lg py-gutter-sm">
+				<div class="mx-auto max-w-[var(--layout-content-max)]">
+					{@render footer()}
+				</div>
+			</div>
+		{/if}
+	</div>
 
-	<!-- Quick Query Agent (Tamil & SQL) — Floating & Expanded View (hidden on /agent) -->
+	<!-- Stitch Floating Agent FAB & Draggable Drawer (hidden on /agent) -->
 	{#if currentPath !== '/agent'}
 		{#if !agentOpen}
 			<button
 				type="button"
 				onclick={() => (agentOpen = true)}
-				aria-label="Open Quick Query Agent"
-				class="fixed right-gutter-lg bottom-gutter-lg z-40 inline-flex min-h-11 cursor-pointer items-center gap-gutter-sm rounded-full bg-primary px-gutter-md text-label-lg font-semibold text-on-primary shadow-sm hover:bg-primary-container"
+				aria-label="Open Quick Query Agent (Tamil & SQL)"
+				title="Agent (தமிழ் / SQL)"
+				class="fixed right-gutter-lg z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full bg-primary text-on-primary shadow-sm transition-colors hover:bg-primary-container {footer
+					? 'bottom-24'
+					: 'bottom-gutter-lg'}"
 			>
-				<Sparkles class="size-4" />
-				<span class="hidden sm:inline">Quick Query Agent</span>
+				<Sparkles class="size-5" aria-hidden="true" />
 			</button>
 		{:else}
 			<aside
+				bind:this={agentPanelEl}
 				aria-label="Quick Query Agent"
-				class="fixed z-50 flex flex-col rounded-card border border-outline-variant bg-surface shadow-sm {agentExpanded
-					? 'inset-gutter-lg top-[calc(var(--layout-topbar-height)+var(--space-gutter-md))]'
-					: 'right-gutter-lg bottom-gutter-lg w-[min(calc(100vw-2rem),24rem)]'}"
+				style={agentPos ? `left:${agentPos.x}px;top:${agentPos.y}px;right:auto;bottom:auto;` : undefined}
+				class="fixed right-gutter-lg z-50 flex w-[var(--layout-agent-drawer-width)] flex-col overflow-hidden rounded-card border border-outline-variant bg-surface shadow-sm {footer
+					? 'bottom-24'
+					: 'bottom-gutter-lg'}"
 			>
-				<header class="flex items-center justify-between gap-gutter-sm border-b border-outline-variant bg-surface-container-low px-gutter-md py-gutter-sm">
-					<div class="flex items-center gap-gutter-xs">
-						<Sparkles class="size-4 text-primary" />
-						<span class="font-heading text-title-md font-semibold text-on-surface">
-							Quick Query Agent (Tamil & SQL)
-						</span>
+				<header
+					role="toolbar"
+					tabindex="-1"
+					aria-label="Quick Query Agent controls"
+					onpointerdown={startAgentDrag}
+					class="flex touch-none cursor-move select-none items-center justify-between gap-gutter-sm border-b border-outline-variant bg-surface-container-low px-gutter-md py-1.5"
+				>
+					<div class="flex items-center gap-1.5 text-label-sm font-semibold text-primary uppercase">
+						<GripHorizontal class="size-4" aria-hidden="true" />
+						<span>Agent · Drag to float</span>
 					</div>
-					<div class="flex items-center gap-gutter-xs">
-						<Button href="/agent" size="sm" variant="ghost" class="h-7 rounded-sm text-label-sm">
-							Full View
-						</Button>
-						<Button
-							type="button"
-							size="icon-sm"
-							variant="ghost"
-							aria-label={agentExpanded ? 'Collapse agent view' : 'Expand agent view'}
-							onclick={() => (agentExpanded = !agentExpanded)}
+					<div class="flex items-center gap-1">
+						<a
+							href="/agent"
+							title="Expand to full view"
+							aria-label="Expand to full view"
+							class="rounded-sm p-1 text-on-surface-variant hover:bg-surface-container hover:text-primary"
 						>
-							{#if agentExpanded}<Minimize2 class="size-4" />{:else}<Maximize2 class="size-4" />{/if}
-						</Button>
-						<Button
+							<Maximize2 class="size-4" aria-hidden="true" />
+						</a>
+						<button
 							type="button"
-							size="icon-sm"
-							variant="ghost"
 							aria-label="Close Quick Query Agent"
+							class="cursor-pointer rounded-sm p-1 text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
 							onclick={() => {
 								agentOpen = false;
-								agentExpanded = false;
+								agentPos = null;
 							}}
 						>
-							<X class="size-4" />
-						</Button>
+							<X class="size-4" aria-hidden="true" />
+						</button>
 					</div>
 				</header>
-				<div class="flex-1 space-y-gutter-md overflow-y-auto p-gutter-md text-body-sm">
+				<div class="max-h-72 flex-1 space-y-gutter-sm overflow-y-auto p-gutter-md text-body-sm">
 					<p class="text-on-surface-variant">
-						Ask in English, Tamil, or read-only SQL (e.g., <span class="tabular-mono">"இன்று மொத்த விற்பனை?"</span> or <span class="tabular-mono">"low stock items"</span>).
+						Ask in <span class="font-semibold text-on-surface">தமிழ்</span>, English, or read-only SQL — e.g.
+						<span class="tabular-mono">"இன்று மொத்த விற்பனை?"</span> or
+						<span class="tabular-mono">"low stock items"</span>.
 					</p>
 					{#if agentReply}
 						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-on-surface">

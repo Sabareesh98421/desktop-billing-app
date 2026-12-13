@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import FileUp from '@lucide/svelte/icons/file-up';
-	import PackagePlus from '@lucide/svelte/icons/package-plus';
-	import Search from '@lucide/svelte/icons/search';
-	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import Plus from '@lucide/svelte/icons/plus';
+	import Filter from '@lucide/svelte/icons/filter';
 	import Minus from '@lucide/svelte/icons/minus';
 	import PackageOpen from '@lucide/svelte/icons/package-open';
+	import PackagePlus from '@lucide/svelte/icons/package-plus';
+	import Plus from '@lucide/svelte/icons/plus';
+	import Search from '@lucide/svelte/icons/search';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -20,19 +21,10 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import {
-		Table,
-		TableBody,
-		TableCell,
-		TableHead,
-		TableHeader,
-		TableRow
-	} from '$lib/components/ui/table';
 	import type { Product } from '$lib/domain';
 	import {
 		adjustStock,
 		createProduct,
-		filterProducts,
 		formatMinorUnits,
 		formatTaxRate,
 		getStockStatus,
@@ -51,9 +43,13 @@
 	let loading = $state(true);
 	let loadError = $state('');
 	let searchQuery = $state('');
-	let attentionOnly = $state(false);
+	let statusFilter = $state<'All' | 'Low' | 'Out'>('All');
+	let filterPanelOpen = $state(true);
 	let searchInput = $state<HTMLInputElement | null>(null);
 	let announcement = $state('');
+
+	let activeProductId = $state<string | null>(null);
+	let expandedRowId = $state<string | null>(null);
 
 	let addOpen = $state(false);
 	let addPending = $state(false);
@@ -68,10 +64,21 @@
 	let adjustErrors = $state<FormErrors<StockAdjustmentField>>({});
 	let adjustServerError = $state('');
 
-	let visibleProducts = $derived(filterProducts(products, searchQuery, attentionOnly));
-	let attentionCount = $derived(
-		products.filter((product) => getStockStatus(product) !== 'OK').length
+	let visibleProducts = $derived.by(() => {
+		const q = searchQuery.trim().toLowerCase();
+		return products.filter((p) => {
+			if (statusFilter !== 'All' && getStockStatus(p) !== statusFilter) return false;
+			if (!q) return true;
+			return p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q);
+		});
+	});
+
+	let activeProduct = $derived(
+		visibleProducts.find((p) => p.id === activeProductId) ?? visibleProducts[0] ?? null
 	);
+
+	let lowCount = $derived(products.filter((p) => getStockStatus(p) === 'Low').length);
+	let outCount = $derived(products.filter((p) => getStockStatus(p) === 'Out').length);
 
 	onMount(() => {
 		void loadProducts();
@@ -91,6 +98,7 @@
 			return;
 		}
 		products = result.data;
+		if (result.data.length > 0 && !activeProductId) activeProductId = result.data[0].id;
 	}
 
 	function openAddDialog() {
@@ -121,14 +129,15 @@
 		}
 
 		products = [...products, result.data].sort((a, b) => a.name.localeCompare(b.name));
+		activeProductId = result.data.id;
 		loadError = '';
 		addOpen = false;
 		announcement = `${result.data.name} added with zero stock.`;
 	}
 
-	function openAdjustDialog(product: Product) {
+	function openAdjustDialog(product: Product, direction: 'in' | 'out' = 'in') {
 		selectedProduct = product;
-		adjustDraft = { direction: 'in', quantity: '', reason: '' };
+		adjustDraft = { direction, quantity: '', reason: '' };
 		adjustErrors = {};
 		adjustServerError = '';
 		adjustOpen = true;
@@ -156,13 +165,19 @@
 		}
 
 		products = products.map((product) => (product.id === productId ? result.data : product));
+		activeProductId = result.data.id;
 		adjustOpen = false;
 		announcement = `${result.data.name} stock updated to ${result.data.stockOnHand} ${result.data.unit}.`;
 	}
 
 	function clearFilters() {
 		searchQuery = '';
-		attentionOnly = false;
+		statusFilter = 'All';
+	}
+
+	function selectRow(id: string) {
+		activeProductId = id;
+		expandedRowId = expandedRowId === id ? null : id;
 	}
 
 	function handleSearchShortcut(event: KeyboardEvent) {
@@ -177,22 +192,19 @@
 	function getAddOpen() {
 		return addOpen;
 	}
-
 	function setAddOpen(open: boolean) {
 		if (!addPending) addOpen = open;
 	}
-
 	function getAdjustOpen() {
 		return adjustOpen;
 	}
-
 	function setAdjustOpen(open: boolean) {
 		if (!adjustPending) adjustOpen = open;
 	}
 
 	function statusClass(status: StockStatus): string {
 		if (status === 'OK') return 'bg-success-container text-on-success-container';
-		if (status === 'Low') return 'bg-secondary-container text-on-secondary-container';
+		if (status === 'Low') return 'bg-warning-container text-on-warning-container';
 		return 'bg-error-container text-on-error-container';
 	}
 </script>
@@ -203,195 +215,317 @@
 </svelte:head>
 <svelte:window onkeydown={handleSearchShortcut} />
 
-<AppShell>
-	<div class="space-y-gutter-lg">
-		<section class="flex flex-col gap-gutter-md sm:flex-row sm:items-end sm:justify-between">
+<AppShell title="Inventory" subtitle="Stock & SKUs" currentPath="/">
+	<div class="flex flex-col gap-gutter-md">
+		<!-- Stitch Page Header -->
+		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
 			<div>
-				<p class="text-label-sm font-semibold tracking-wide text-primary uppercase">Catalog</p>
-				<h1 class="mt-gutter-xs font-heading text-headline-lg font-bold text-on-surface">Inventory</h1>
-				<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-					Track product prices, reorder thresholds, and stock on hand.
+				<h1 class="font-heading text-headline-lg font-bold text-on-surface">Inventory</h1>
+				<p class="text-body-sm text-on-surface-variant">
+					{products.length} active SKUs · {lowCount} Low · {outCount} Out
 				</p>
 			</div>
-			<div class="flex flex-wrap gap-gutter-sm">
-				<Button href="/inventory/import" variant="outline" class="rounded-sm">
-					<FileUp />
-					Import File
+			<div class="flex items-center gap-gutter-sm">
+				<Button href="/inventory/import" variant="outline" size="sm" class="rounded-sm bg-surface">
+					<FileUp class="size-4" />
+					Import Bill / File
 				</Button>
-				<Button class="rounded-sm" onclick={openAddDialog}>
-					<PackagePlus />
+				<Button size="sm" class="rounded-sm" onclick={openAddDialog}>
+					<PackagePlus class="size-4" />
 					Add Product
 				</Button>
 			</div>
-		</section>
+		</div>
 
-		<section
-			class="rounded-card border border-outline-variant bg-surface"
-			aria-label="Inventory catalog"
-			aria-busy={loading}
-		>
-			<div class="border-b border-outline-variant p-gutter-md">
-				<div class="flex flex-col gap-gutter-md lg:flex-row lg:items-center lg:justify-between">
-					<div class="relative min-w-0 flex-1 lg:max-w-md">
-						<Label for="product-search" class="sr-only">Search by SKU or product name</Label>
+		{#if loadError}
+			<div class="rounded-card border border-error bg-error-container p-gutter-md text-on-error-container" role="alert">
+				<p class="font-semibold">Inventory could not be loaded</p>
+				<p class="mt-gutter-xs text-body-sm">{loadError}</p>
+				<Button variant="outline" size="sm" class="mt-gutter-sm rounded-sm bg-surface" onclick={loadProducts}>
+					Retry
+				</Button>
+			</div>
+		{/if}
+
+		<!-- Stitch Master-Detail Grid (Left 5/12 List, Right 7/12 Detail Panel) -->
+		<div class="grid grid-cols-1 items-start gap-gutter-md lg:grid-cols-12">
+			<!-- Left: Product List -->
+			<section
+				class="overflow-hidden rounded-card border border-outline-variant bg-surface lg:col-span-5"
+				aria-label="Inventory catalog"
+				aria-busy={loading}
+			>
+				<div class="flex items-center gap-gutter-sm border-b border-outline-variant p-gutter-sm">
+					<div class="relative flex-1">
+						<Label for="product-search" class="sr-only">Filter by name or SKU</Label>
 						<Search
-							class="pointer-events-none absolute top-1/2 left-gutter-sm size-4 -translate-y-1/2 text-on-surface-variant"
+							class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-on-surface-variant"
 							aria-hidden="true"
 						/>
 						<Input
 							bind:ref={searchInput}
 							id="product-search"
 							type="search"
-							placeholder="Search SKU or product name"
-							class="rounded-sm pr-gutter-xl pl-gutter-xl"
+							placeholder="Filter by name or SKU… (/)"
+							class="h-8 rounded-sm bg-surface-container-low pr-2 pl-8 text-body-sm focus:bg-surface"
 							bind:value={searchQuery}
 						/>
-						<kbd
-							class="tabular-mono pointer-events-none absolute top-1/2 right-gutter-sm -translate-y-1/2 rounded-sm border border-outline-variant px-gutter-xs text-label-sm text-on-surface-variant"
-							aria-hidden="true">/</kbd
-						>
 					</div>
-					<div class="flex flex-wrap items-center gap-gutter-sm">
-						<Button
-							variant={attentionOnly ? 'default' : 'outline'}
-							size="sm"
-							class="rounded-sm"
-							aria-pressed={attentionOnly}
-							onclick={() => (attentionOnly = !attentionOnly)}
-						>
-							<TriangleAlert />
-							Needs attention
-							{#if attentionCount > 0}
-								<span class="tabular-mono">{attentionCount}</span>
-							{/if}
-						</Button>
-						<span class="text-label-sm text-on-surface-variant" aria-live="polite">
-							{visibleProducts.length} of {products.length} shown
+					<button
+						type="button"
+						aria-expanded={filterPanelOpen}
+						onclick={() => (filterPanelOpen = !filterPanelOpen)}
+						class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-sm border border-outline-variant bg-surface px-gutter-sm text-label-lg font-semibold text-on-surface hover:bg-surface-container-low"
+					>
+						<Filter class="size-3.5" aria-hidden="true" />
+						<span>Filters</span>
+						{#if statusFilter !== 'All'}
+							<span class="tabular-mono rounded-sm bg-primary-tint px-1.5 text-mono-sm text-on-primary-tint">1</span>
+						{/if}
+					</button>
+				</div>
+
+				{#if filterPanelOpen}
+					<div class="flex flex-wrap items-center gap-gutter-sm border-b border-outline-variant bg-surface-container-low p-gutter-sm">
+						<span class="text-label-sm font-semibold text-on-surface-variant uppercase">Status:</span>
+						{#each ['All', 'Low', 'Out'] as tab (tab)}
+							<button
+								type="button"
+								aria-pressed={statusFilter === tab}
+								onclick={() => (statusFilter = tab as 'All' | 'Low' | 'Out')}
+								class="cursor-pointer rounded-sm border px-2 py-0.5 text-label-sm font-semibold transition-colors {statusFilter ===
+								tab
+									? 'border-primary/20 bg-primary-tint text-on-primary-tint'
+									: 'border-outline-variant bg-surface text-on-surface-variant hover:text-on-surface'}"
+							>
+								{tab}
+							</button>
+						{/each}
+						<span class="tabular-mono ml-auto text-mono-sm text-on-surface-variant">
+							{visibleProducts.length}/{products.length}
 						</span>
 					</div>
-				</div>
-			</div>
+				{/if}
 
-			{#if loading}
-				<div class="space-y-gutter-md p-gutter-md" aria-hidden="true">
-					<div class="grid grid-cols-4 gap-gutter-md">
-						<Skeleton class="h-8" />
-						<Skeleton class="h-8" />
-						<Skeleton class="h-8" />
-						<Skeleton class="h-8" />
+				{#if loading}
+					<div class="space-y-gutter-sm p-gutter-md" aria-hidden="true">
+						{#each Array(5) as _, i (i)}
+							<Skeleton class="h-10 w-full" />
+						{/each}
 					</div>
-					{#each Array(5) as _, index (index)}
-						<Skeleton class="h-10 w-full" />
-					{/each}
-				</div>
-				<p class="sr-only" role="status">Loading inventory</p>
-			{:else if loadError}
-				<div class="p-gutter-lg" role="alert">
-					<div class="rounded-card border border-error bg-error-container p-gutter-md text-on-error-container">
-						<p class="font-semibold">Inventory could not be loaded</p>
-						<p class="mt-gutter-xs text-body-sm">{loadError}</p>
-						<Button variant="outline" size="sm" class="mt-gutter-md rounded-sm" onclick={loadProducts}>
-							Retry
+				{:else if products.length === 0}
+					<div class="flex flex-col items-center px-gutter-lg py-gutter-xl text-center">
+						<PackageOpen class="size-8 text-on-surface-variant" aria-hidden="true" />
+						<h2 class="mt-gutter-md font-heading text-headline-md font-semibold">No products yet</h2>
+						<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
+							Add your first SKU to start tracking stock and billing.
+						</p>
+						<Button size="sm" class="mt-gutter-md rounded-sm" onclick={openAddDialog}>
+							<PackagePlus class="size-4" /> Add Product
 						</Button>
 					</div>
-				</div>
-			{:else if products.length === 0}
-				<div class="flex flex-col items-center px-gutter-lg py-gutter-xl text-center">
-					<PackageOpen class="size-8 text-on-surface-variant" aria-hidden="true" />
-					<h2 class="mt-gutter-md font-heading text-headline-md font-semibold">No products yet</h2>
-					<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-						Add your first product to start tracking stock.
-					</p>
-					<Button class="mt-gutter-md rounded-sm" onclick={openAddDialog}>
-						<PackagePlus />
-						Add Product
-					</Button>
-				</div>
-			{:else if visibleProducts.length === 0}
-				<div class="px-gutter-lg py-gutter-xl text-center">
-					<h2 class="font-heading text-headline-md font-semibold">No matching products</h2>
-					<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-						No products match your search or filter.
-					</p>
-					<Button variant="outline" size="sm" class="mt-gutter-md rounded-sm" onclick={clearFilters}>
-						Clear filters
-					</Button>
-				</div>
-			{:else}
-				<div class="hidden md:block">
-					<Table aria-label="Products and current stock">
-						<TableHeader class="bg-surface-container-low">
-							<TableRow class="hover:bg-surface-container-low">
-								<TableHead class="tabular-mono px-gutter-md text-label-sm">SKU</TableHead>
-								<TableHead class="text-label-sm">Product name</TableHead>
-								<TableHead class="text-label-sm">Unit</TableHead>
-								<TableHead class="text-right text-label-sm">Unit price</TableHead>
-								<TableHead class="text-right text-label-sm">Tax rate</TableHead>
-								<TableHead class="text-right text-label-sm">Reorder level</TableHead>
-								<TableHead class="text-right text-label-sm">Stock on hand</TableHead>
-								<TableHead class="text-label-sm">Status</TableHead>
-								<TableHead class="pr-gutter-md text-right text-label-sm">Action</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{#each visibleProducts as product (product.id)}
-								{@const status = getStockStatus(product)}
-								<TableRow>
-									<TableCell class="tabular-mono px-gutter-md text-mono-sm font-semibold">{product.sku}</TableCell>
-									<TableCell class="max-w-64 whitespace-normal font-medium">{product.name}</TableCell>
-									<TableCell>{product.unit}</TableCell>
-									<TableCell class="tabular-mono text-right text-mono-sm">{formatMinorUnits(product.unitPriceMinor)}</TableCell>
-									<TableCell class="tabular-mono text-right text-mono-sm">{formatTaxRate(product.taxRateBps)}</TableCell>
-									<TableCell class="tabular-mono text-right text-mono-sm">{product.reorderLevel}</TableCell>
-									<TableCell class="tabular-mono text-right text-mono-md font-semibold">{product.stockOnHand}</TableCell>
-									<TableCell><Badge class={statusClass(status)}>{status}</Badge></TableCell>
-									<TableCell class="pr-gutter-md text-right">
-										<Button variant="outline" size="sm" class="rounded-sm" onclick={() => openAdjustDialog(product)}>
-											Adjust stock
-										</Button>
-									</TableCell>
-								</TableRow>
-							{/each}
-						</TableBody>
-					</Table>
-				</div>
+				{:else if visibleProducts.length === 0}
+					<div class="px-gutter-lg py-gutter-xl text-center">
+						<p class="font-heading text-title-md font-semibold">No matching products</p>
+						<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
+							Adjust your search or status filter.
+						</p>
+						<Button variant="outline" size="sm" class="mt-gutter-md rounded-sm" onclick={clearFilters}>
+							Clear filters
+						</Button>
+					</div>
+				{:else}
+					<div class="overflow-x-auto">
+						<table class="w-full border-collapse text-left" aria-label="Products and current stock">
+							<thead class="border-b border-outline-variant bg-surface-container-low">
+								<tr>
+									<th scope="col" class="w-8 px-2 py-2"><span class="sr-only">Inspect</span></th>
+									<th scope="col" class="px-gutter-sm py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Product / SKU</th>
+									<th scope="col" class="px-gutter-sm py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Stock</th>
+									<th scope="col" class="px-gutter-sm py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Reorder</th>
+									<th scope="col" class="px-gutter-sm py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Status</th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-outline-variant">
+								{#each visibleProducts as product (product.id)}
+									{@const status = getStockStatus(product)}
+									{@const isSelected = activeProduct?.id === product.id}
+									{@const isExpanded = expandedRowId === product.id}
+									<tr
+										class="transition-colors {isSelected
+											? 'bg-primary-tint/40'
+											: 'hover:bg-surface-container-low'}"
+									>
+										<td class="px-2 py-2.5 text-center">
+											<button
+												type="button"
+												aria-expanded={isExpanded}
+												aria-label={`Inspect ${product.name}`}
+												onclick={() => selectRow(product.id)}
+												class="inline-flex size-7 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
+											>
+												<ChevronRight
+													class="size-4 transition-transform duration-150 {isExpanded
+														? 'rotate-90'
+														: ''}"
+													aria-hidden="true"
+												/>
+											</button>
+										</td>
+										<td class="px-gutter-sm py-2.5">
+											<button
+												type="button"
+												aria-pressed={isSelected}
+												onclick={() => selectRow(product.id)}
+												class="w-full cursor-pointer text-left focus:outline-none focus-visible:underline"
+											>
+												<div class="text-body-sm font-semibold text-on-surface">{product.name}</div>
+												<div class="tabular-mono text-mono-sm text-on-surface-variant">{product.sku}</div>
+											</button>
+										</td>
+										<td
+											class="tabular-mono px-gutter-sm py-2.5 text-right text-mono-sm font-semibold {status ===
+											'Out'
+												? 'text-error'
+												: status === 'Low'
+													? 'text-warning'
+													: 'text-on-surface'}"
+										>
+											{product.stockOnHand}
+										</td>
+										<td class="tabular-mono px-gutter-sm py-2.5 text-right text-mono-sm text-on-surface-variant">
+											{product.reorderLevel}
+										</td>
+										<td class="px-gutter-sm py-2.5">
+											<Badge class={statusClass(status)}>{status}</Badge>
+										</td>
+									</tr>
+									{#if isExpanded}
+										<tr class="bg-surface-container-low">
+											<td colspan={5} class="px-gutter-md py-gutter-sm text-body-sm">
+												<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+													<span class="tabular-mono text-mono-sm text-on-surface-variant">
+														₹{formatMinorUnits(product.unitPriceMinor)} / {product.unit} · GST {formatTaxRate(product.taxRateBps)}
+													</span>
+													<button
+														type="button"
+														onclick={(e) => {
+															e.stopPropagation();
+															openAdjustDialog(product);
+														}}
+														class="cursor-pointer text-label-sm font-semibold text-primary hover:underline"
+													>
+														Adjust stock →
+													</button>
+												</div>
+											</td>
+										</tr>
+									{/if}
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{/if}
+			</section>
 
-				<div class="divide-y divide-outline-variant md:hidden">
-					{#each visibleProducts as product (product.id)}
-						{@const status = getStockStatus(product)}
-						<article class="space-y-gutter-md p-gutter-md" aria-label={product.name}>
-							<div class="flex items-start justify-between gap-gutter-sm">
-								<div class="min-w-0">
-									<p class="tabular-mono text-mono-sm font-semibold text-primary">{product.sku}</p>
-									<h2 class="mt-gutter-xs font-heading text-title-md font-semibold">{product.name}</h2>
-								</div>
-								<Badge class={statusClass(status)}>{status}</Badge>
+			<!-- Right: Selected Product Detail Panel (7/12) -->
+			<section
+				aria-label="Selected product details"
+				class="flex flex-col gap-gutter-lg rounded-card border border-outline-variant bg-surface p-gutter-lg lg:col-span-7"
+			>
+				{#if activeProduct}
+					{@const detailStatus = getStockStatus(activeProduct)}
+					<div class="flex flex-wrap items-start justify-between gap-gutter-md border-b border-outline-variant pb-gutter-md">
+						<div>
+							<div class="flex items-center gap-gutter-sm">
+								<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+									{activeProduct.name}
+								</h2>
+								<Badge class={statusClass(detailStatus)}>{detailStatus}</Badge>
 							</div>
-							<dl class="grid grid-cols-3 gap-gutter-md text-body-sm">
-								<div>
-									<dt class="text-label-sm text-on-surface-variant">Stock</dt>
-									<dd class="tabular-mono mt-gutter-xs font-semibold">{product.stockOnHand} {product.unit}</dd>
-								</div>
-								<div>
-									<dt class="text-label-sm text-on-surface-variant">Unit price</dt>
-									<dd class="tabular-mono mt-gutter-xs">{formatMinorUnits(product.unitPriceMinor)}</dd>
-								</div>
-								<div>
-									<dt class="text-label-sm text-on-surface-variant">Tax</dt>
-									<dd class="tabular-mono mt-gutter-xs">{formatTaxRate(product.taxRateBps)}</dd>
-								</div>
-							</dl>
-							<div class="flex items-center justify-between gap-gutter-sm">
-								<span class="text-label-sm text-on-surface-variant">Reorder at {product.reorderLevel}</span>
-								<Button variant="outline" size="sm" class="rounded-sm" onclick={() => openAdjustDialog(product)}>
-									Adjust stock
-								</Button>
-							</div>
-						</article>
-					{/each}
-				</div>
-			{/if}
-		</section>
+							<p class="tabular-mono mt-0.5 text-mono-sm text-on-surface-variant">
+								SKU: {activeProduct.sku} · Unit: {activeProduct.unit}
+							</p>
+						</div>
+						<div class="flex items-center gap-gutter-sm">
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class="rounded-sm"
+								onclick={() => openAdjustDialog(activeProduct, 'in')}
+							>
+								<Plus class="size-4" /> Stock In
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class="rounded-sm"
+								onclick={() => openAdjustDialog(activeProduct, 'out')}
+							>
+								<Minus class="size-4" /> Stock Out
+							</Button>
+						</div>
+					</div>
+
+					<!-- Product Attribute Grid (Stitch 3-column layout) -->
+					<dl class="grid grid-cols-1 gap-gutter-md sm:grid-cols-3">
+						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Unit Price (₹)</dt>
+							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
+								₹{formatMinorUnits(activeProduct.unitPriceMinor)}
+							</dd>
+						</div>
+						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Stock on Hand</dt>
+							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
+								{activeProduct.stockOnHand} {activeProduct.unit}
+							</dd>
+						</div>
+						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Re-stock Alert Level</dt>
+							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
+								{activeProduct.reorderLevel} {activeProduct.unit}
+							</dd>
+						</div>
+						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">GST Slab</dt>
+							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
+								{formatTaxRate(activeProduct.taxRateBps)}
+							</dd>
+						</div>
+						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm sm:col-span-2">
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Stock Value (Est.)</dt>
+							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
+								₹{formatMinorUnits(activeProduct.unitPriceMinor * activeProduct.stockOnHand)}
+							</dd>
+						</div>
+					</dl>
+
+					<!-- Stock Movement History Section -->
+					<div class="flex flex-col gap-gutter-sm">
+						<div class="flex items-center justify-between">
+							<h3 class="font-heading text-title-md font-semibold text-on-surface">Stock Movement History</h3>
+							<span class="tabular-mono text-mono-sm text-on-surface-variant">Append-only audit trail</span>
+						</div>
+						<div class="rounded-card border border-outline-variant bg-surface-container-low p-gutter-md text-body-sm text-on-surface-variant">
+							Every receipt, sale, and reversal for <span class="tabular-mono font-semibold text-on-surface">{activeProduct.sku}</span> is recorded atomically in <span class="tabular-mono">stock_movements</span>. Use <strong>Stock In</strong> or <strong>Stock Out</strong> above to log an adjustment.
+						</div>
+					</div>
+				{:else}
+					<div class="flex flex-col items-center justify-center py-gutter-xl text-center">
+						<PackageOpen class="size-8 text-on-surface-variant" aria-hidden="true" />
+						<p class="mt-gutter-sm font-heading text-title-md font-semibold text-on-surface">
+							Select a product to inspect
+						</p>
+						<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
+							Click any SKU on the left to view pricing, GST slab, stock value, and quick adjustments.
+						</p>
+					</div>
+				{/if}
+			</section>
+		</div>
 	</div>
 </AppShell>
 
@@ -405,7 +539,7 @@
 		<DialogHeader>
 			<DialogTitle class="font-heading text-headline-md">Add Product</DialogTitle>
 			<DialogDescription class="text-body-sm text-on-surface-variant">
-				Create a catalog item. Stock starts at zero; use Adjust stock to record a receipt.
+				Create a catalog item. Stock starts at zero; use Stock In to record a receipt.
 			</DialogDescription>
 		</DialogHeader>
 		<form class="space-y-gutter-md" onsubmit={submitProduct} novalidate>

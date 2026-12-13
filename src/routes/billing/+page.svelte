@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Search from '@lucide/svelte/icons/search';
@@ -54,6 +54,7 @@
 	let reversingId = $state<string | null>(null);
 	let errorMessage = $state('');
 	let successMessage = $state('');
+	let undoRemoved = $state<{ line: CartLine; timer: ReturnType<typeof setTimeout> } | null>(null);
 
 	let reversedInvoiceIds = $derived(
 		new Set(invoices.map((i) => i.reversalOfId).filter((id): id is string => Boolean(id)))
@@ -92,6 +93,10 @@
 
 	onMount(() => {
 		void loadAll();
+	});
+
+	onDestroy(() => {
+		if (undoRemoved) clearTimeout(undoRemoved.timer);
 	});
 
 	async function loadAll() {
@@ -162,7 +167,24 @@
 	}
 
 	function removeFromCart(productId: string) {
+		const removed = cart.find((c) => c.product.id === productId);
 		cart = cart.filter((c) => c.product.id !== productId);
+		if (!removed) return;
+		if (undoRemoved) clearTimeout(undoRemoved.timer);
+		const timer = setTimeout(() => {
+			undoRemoved = null;
+		}, 5000);
+		undoRemoved = { line: removed, timer };
+	}
+
+	function undoRemove() {
+		if (!undoRemoved) return;
+		clearTimeout(undoRemoved.timer);
+		const line = undoRemoved.line;
+		undoRemoved = null;
+		if (!cart.some((c) => c.product.id === line.product.id)) {
+			cart = [...cart, line];
+		}
 	}
 
 	async function handleSaveInvoice() {
@@ -188,6 +210,10 @@
 			errorMessage = res.error.message;
 			return;
 		}
+		if (undoRemoved) {
+			clearTimeout(undoRemoved.timer);
+			undoRemoved = null;
+		}
 		cart = [];
 		taxMode = 'intra-state';
 		successMessage = `Invoice saved (₹${formatMinorUnits(res.data.grandTotalMinor)}). Stock & ledger updated.`;
@@ -210,6 +236,8 @@
 	}
 
 	function handleKeys(event: KeyboardEvent) {
+		const target = event.target as HTMLElement | null;
+		if (target?.id === 'quick-agent-input' || target?.hasAttribute('data-global-search')) return;
 		if (event.key === 'F2') {
 			event.preventDefault();
 			searchInput?.focus();
@@ -226,7 +254,23 @@
 <svelte:window onkeydown={handleKeys} />
 
 <AppShell title="Billing Counter" subtitle="Keyboard-first invoicing (F2 search · F9 save)" currentPath="/billing">
-	<div class="space-y-gutter-lg">
+	<div class="space-y-gutter-md">
+		<!-- Stitch Counter Header with Keyboard Hints -->
+		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
+			<div class="flex items-center gap-gutter-sm">
+				<h1 class="font-heading text-headline-lg font-bold text-on-surface">Billing Counter</h1>
+				<span class="tabular-mono rounded-sm bg-surface-container px-gutter-sm py-0.5 text-mono-sm text-on-surface-variant">
+					{taxMode === 'intra-state' ? 'GST (SGST+CGST)' : taxMode === 'inter-state' ? 'IGST' : 'NON-GST'}
+				</span>
+			</div>
+			<span class="hidden text-body-sm text-on-surface-variant md:inline">
+				<kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F2</kbd>
+				Add item
+				<span class="mx-1.5">·</span>
+				<kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F9</kbd>
+				Save invoice
+			</span>
+		</div>
 		{#if errorMessage}
 			<div class="rounded-card border border-error bg-error-container p-gutter-md text-body-sm text-on-error-container" role="alert">
 				{errorMessage}
@@ -430,13 +474,9 @@
 					{/if}
 					<div class="flex justify-between border-t border-outline-variant pt-gutter-sm font-bold text-on-surface">
 						<dt>Grand Total</dt>
-						<dd class="tabular-mono text-mono-lg">₹{formatMinorUnits(totals.total)}</dd>
+						<dd class="tabular-mono text-mono-md">₹{formatMinorUnits(totals.total)}</dd>
 					</div>
 				</dl>
-
-				<Button class="min-h-11 w-full rounded-sm" disabled={submitting || loading} onclick={handleSaveInvoice}>
-					{submitting ? 'Saving…' : 'Save Invoice (F9)'}
-				</Button>
 			</aside>
 		</div>
 
@@ -494,4 +534,56 @@
 			</Table>
 		</section>
 	</div>
+
+	{#snippet footer()}
+		<div class="flex flex-wrap items-center justify-between gap-gutter-md" aria-label="Live invoice totals">
+			<div class="flex flex-wrap items-center gap-gutter-lg">
+				<div>
+					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Subtotal</span>
+					<span class="tabular-mono text-mono-md text-on-surface">₹{formatMinorUnits(totals.taxable)}</span>
+				</div>
+				<div>
+					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">
+						{taxMode === 'intra-state' ? 'SGST + CGST' : taxMode === 'inter-state' ? 'IGST' : 'Tax'}
+					</span>
+					<span class="tabular-mono text-mono-md text-on-surface">
+						₹{formatMinorUnits(totals.sgst + totals.cgst + totals.igst)}
+					</span>
+				</div>
+				<div>
+					<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Total</span>
+					<span class="tabular-mono text-mono-lg font-semibold text-on-surface">
+						₹{formatMinorUnits(totals.total)}
+					</span>
+				</div>
+			</div>
+			<Button
+				type="button"
+				class="min-h-10 rounded-sm px-gutter-lg"
+				disabled={submitting || loading}
+				onclick={handleSaveInvoice}
+			>
+				<span>{submitting ? 'Saving…' : 'Save Invoice'}</span>
+				<kbd class="tabular-mono ml-1 rounded-sm bg-primary-container px-1.5 py-0.5 text-mono-sm text-on-primary-container">F9</kbd>
+			</Button>
+		</div>
+	{/snippet}
+
+	<!-- Stitch Reversible Undo Toast (centered above sticky footer so it never collides with bottom-right Agent FAB) -->
+	{#if undoRemoved}
+		<div
+			role="status"
+			aria-live="polite"
+			class="fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-gutter-md rounded-card bg-inverse-surface px-gutter-md py-gutter-sm text-body-sm text-inverse-on-surface shadow-sm"
+		>
+			<span>Removed {undoRemoved.line.product.name}</span>
+			<button
+				type="button"
+				onclick={undoRemove}
+				class="cursor-pointer text-label-lg font-semibold text-primary-tint hover:underline"
+			>
+				Undo
+			</button>
+		</div>
+	{/if}
 </AppShell>
