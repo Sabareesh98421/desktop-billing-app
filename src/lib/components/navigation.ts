@@ -1,4 +1,11 @@
-export type NavigationId = 'dashboard' | 'billing' | 'inventory' | 'parties' | 'reports' | 'settings';
+export type NavigationId =
+	| 'dashboard'
+	| 'billing'
+	| 'inventory'
+	| 'parties'
+	| 'reports'
+	| 'agent'
+	| 'settings';
 
 export interface NavigationItem {
 	id: NavigationId;
@@ -12,5 +19,6 @@ export const navigationItems: NavigationItem[] = [
 	{ id: 'inventory', label: 'Inventory', href: '/' },
 	{ id: 'parties', label: 'Parties', href: '/parties' },
 	{ id: 'reports', label: 'Reports', href: '/reports' },
+	{ id: 'agent', label: 'Agent', href: '/agent' },
 	{ id: 'settings', label: 'Settings', href: '/settings' }
 ];

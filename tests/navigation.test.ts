@@ -10,6 +10,7 @@ describe('Application navigation', () => {
 			{ label: 'Inventory', href: '/' },
 			{ label: 'Parties', href: '/parties' },
 			{ label: 'Reports', href: '/reports' },
+			{ label: 'Agent', href: '/agent' },
 			{ label: 'Settings', href: '/settings' }
 		]);
 	});
