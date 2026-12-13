@@ -1,5 +1,7 @@
+mod billing;
 mod inventory;
 pub mod postgres;
+mod settings;
 pub mod sqlite;
 
 use sqlx::{PgPool, SqlitePool};

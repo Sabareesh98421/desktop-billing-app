@@ -120,6 +120,7 @@
 		}
 
 		products = [...products, result.data].sort((a, b) => a.name.localeCompare(b.name));
+		loadError = '';
 		addOpen = false;
 		announcement = `${result.data.name} added with zero stock.`;
 	}
@@ -428,8 +429,15 @@
 					{#if addErrors.unitPrice}<p id="product-price-error" class="text-label-sm text-error">{addErrors.unitPrice}</p>{/if}
 				</div>
 				<div class="space-y-gutter-xs">
-					<Label for="product-tax">Tax rate (%)</Label>
+					<Label for="product-tax">GST Slab / Tax rate (%)</Label>
 					<Input id="product-tax" class="tabular-mono rounded-sm" inputmode="decimal" bind:value={addDraft.taxRate} aria-invalid={!!addErrors.taxRate} aria-describedby={addErrors.taxRate ? 'product-tax-error' : undefined} />
+					<div class="flex flex-wrap gap-gutter-xs pt-gutter-xs">
+						{#each ['0', '5', '12', '18', '28'] as slab (slab)}
+							<Button type="button" size="sm" variant={addDraft.taxRate === slab ? 'default' : 'outline'} class="h-7 rounded-sm px-gutter-sm text-label-sm" onclick={() => (addDraft.taxRate = slab)}>
+								{slab}%
+							</Button>
+						{/each}
+					</div>
 					{#if addErrors.taxRate}<p id="product-tax-error" class="text-label-sm text-error">{addErrors.taxRate}</p>{/if}
 				</div>
 			</div>

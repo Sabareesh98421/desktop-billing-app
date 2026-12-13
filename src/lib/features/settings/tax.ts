@@ -1,0 +1,204 @@
+import type { GstBreakdown, TaxSettings } from '../../domain';
+
+export const INDIAN_STATES: readonly string[] = [
+	'Andhra Pradesh (37)',
+	'Assam (18)',
+	'Bihar (10)',
+	'Chhattisgarh (22)',
+	'Delhi (07)',
+	'Goa (30)',
+	'Gujarat (24)',
+	'Haryana (06)',
+	'Himachal Pradesh (02)',
+	'Jammu & Kashmir (01)',
+	'Jharkhand (20)',
+	'Karnataka (29)',
+	'Kerala (32)',
+	'Madhya Pradesh (23)',
+	'Maharashtra (27)',
+	'Odisha (21)',
+	'Puducherry (34)',
+	'Punjab (03)',
+	'Rajasthan (08)',
+	'Tamil Nadu (33)',
+	'Telangana (36)',
+	'Uttar Pradesh (09)',
+	'Uttarakhand (05)',
+	'West Bengal (19)'
+];
+
+export const FORMULA_VARIABLES: readonly string[] = [
+	'taxable_amount',
+	'unit_price',
+	'qty',
+	'discount',
+	'sgst_rate',
+	'cgst_rate'
+];
+
+const ALLOWED_VAR_SET = new Set<string>(FORMULA_VARIABLES);
+
+export function defaultTaxSettings(): TaxSettings {
+	return {
+		companyName: 'My Business',
+		homeState: 'Tamil Nadu (33)',
+		gstin: '',
+		pricingMode: 'exclusive',
+		splitMode: 'equal',
+		sgstShareBps: 5_000,
+		cgstShareBps: 5_000,
+		sgstFormula: 'taxable_amount * (sgst_rate / 100)',
+		cgstFormula: 'taxable_amount * (cgst_rate / 100)',
+		igstFormula: 'taxable_amount * ((sgst_rate + cgst_rate) / 100)',
+		roundToRupee: false,
+		slabs: [
+			{
+				id: 'exempt-0',
+				name: 'Exempt (0%)',
+				totalRateBps: 0,
+				sgstRateBps: 0,
+				cgstRateBps: 0,
+				isDefault: false
+			},
+			{
+				id: 'essential-5',
+				name: 'Essential (5%)',
+				totalRateBps: 500,
+				sgstRateBps: 250,
+				cgstRateBps: 250,
+				isDefault: false
+			},
+			{
+				id: 'standard-12',
+				name: 'Standard (12%)',
+				totalRateBps: 1_200,
+				sgstRateBps: 600,
+				cgstRateBps: 600,
+				isDefault: false
+			},
+			{
+				id: 'general-18',
+				name: 'General (18%)',
+				totalRateBps: 1_800,
+				sgstRateBps: 900,
+				cgstRateBps: 900,
+				isDefault: true
+			},
+			{
+				id: 'luxury-28',
+				name: 'Luxury (28%)',
+				totalRateBps: 2_800,
+				sgstRateBps: 1_400,
+				cgstRateBps: 1_400,
+				isDefault: false
+			}
+		]
+	};
+}
+
+function divRoundHalfUp(numerator: bigint, denominator: bigint): bigint {
+	return (numerator + denominator / 2n) / denominator;
+}
+
+function toSafeNonNegativeInt(value: number, max = Number.MAX_SAFE_INTEGER): number {
+	if (!Number.isFinite(value)) return 0;
+	const truncated = Math.trunc(value);
+	if (truncated < 0) return 0;
+	return Math.min(truncated, max);
+}
+
+/**
+ * Exact BigInt GST calculator mirroring Rust `services::settings::calculate_gst_breakdown`.
+ * Zero floating point; safe against NaN/Infinity; supports optional ₹1 rounding.
+ */
+export function calculateGstBreakdown(
+	amountMinor: number,
+	totalRateBps: number,
+	isInterstate: boolean,
+	settings: TaxSettings
+): GstBreakdown {
+	const safeAmount = toSafeNonNegativeInt(amountMinor);
+	const safeRate = toSafeNonNegativeInt(totalRateBps, 10_000);
+	const amount = BigInt(safeAmount);
+	const rate = BigInt(safeRate);
+	const denom = 10_000n;
+
+	let taxable: bigint;
+	let totalTax: bigint;
+	if (settings.pricingMode === 'inclusive') {
+		totalTax = divRoundHalfUp(amount * rate, denom + rate);
+		taxable = amount - totalTax;
+	} else {
+		taxable = amount;
+		totalTax = divRoundHalfUp(amount * rate, denom);
+	}
+
+	let sgst = 0n;
+	let cgst = 0n;
+	let igst = 0n;
+	if (isInterstate) {
+		igst = totalTax;
+	} else {
+		const sgstShare =
+			settings.splitMode === 'equal'
+				? 5_000n
+				: BigInt(toSafeNonNegativeInt(settings.sgstShareBps, 10_000));
+		sgst = divRoundHalfUp(totalTax * sgstShare, denom);
+		cgst = totalTax - sgst;
+	}
+
+	const rawTotal = taxable + sgst + cgst + igst;
+	const finalTotal = settings.roundToRupee ? divRoundHalfUp(rawTotal, 100n) * 100n : rawTotal;
+	return {
+		taxableMinor: Number(taxable),
+		sgstMinor: Number(sgst),
+		cgstMinor: Number(cgst),
+		igstMinor: Number(igst),
+		totalTaxMinor: Number(totalTax),
+		totalMinor: Number(finalTotal)
+	};
+}
+
+/**
+ * Strict formula validator mirroring Rust `is_valid_formula_expression`:
+ * allows only allowlisted GST variables, numbers, arithmetic operators, and balanced parentheses.
+ * Rejects arbitrary identifiers and function calls (e.g., `alert(1)`).
+ */
+export function validateFormulaExpression(formula: string): boolean {
+	const trimmed = formula.trim();
+	if (!trimmed || trimmed.length > 200) return false;
+
+	let depth = 0;
+	let i = 0;
+	while (i < trimmed.length) {
+		const ch = trimmed[i];
+		if (/[\s+\-*/.0-9]/.test(ch)) {
+			i += 1;
+			continue;
+		}
+		if (ch === '(') {
+			depth += 1;
+			i += 1;
+			continue;
+		}
+		if (ch === ')') {
+			depth -= 1;
+			if (depth < 0) return false;
+			i += 1;
+			continue;
+		}
+		if (/[a-z_]/i.test(ch)) {
+			const start = i;
+			while (i < trimmed.length && /[a-z0-9_]/i.test(trimmed[i])) i += 1;
+			const ident = trimmed.slice(start, i);
+			if (!ALLOWED_VAR_SET.has(ident)) return false;
+			let next = i;
+			while (next < trimmed.length && /\s/.test(trimmed[next])) next += 1;
+			if (trimmed[next] === '(') return false;
+			continue;
+		}
+		return false;
+	}
+
+	return depth === 0;
+}

@@ -1,14 +1,22 @@
 export type {
+	GstBreakdown,
+	GstSlab,
+	GstSplitMode,
 	HealthStatus,
 	Invoice,
 	InvoiceLine,
 	InvoiceStatus,
 	MinorUnits,
+	NewInvoice,
+	NewInvoiceLine,
+	NewParty,
 	NewProduct,
 	Party,
 	PartyType,
 	Product,
 	StockAdjustment,
 	StockDirection,
+	TaxPricingMode,
+	TaxSettings,
 	UserRole
 } from './types';

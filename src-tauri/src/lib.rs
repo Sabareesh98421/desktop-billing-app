@@ -24,7 +24,14 @@ pub fn run() {
             commands::health_check,
             commands::create_product,
             commands::list_products,
-            commands::adjust_stock
+            commands::adjust_stock,
+            commands::get_tax_settings,
+            commands::save_tax_settings,
+            commands::create_party,
+            commands::list_parties,
+            commands::create_invoice,
+            commands::list_invoices,
+            commands::reverse_invoice
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

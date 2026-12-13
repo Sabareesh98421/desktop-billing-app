@@ -1,0 +1,94 @@
+use desktop_billing_app_lib::{
+    config::{DatabaseConfig, DbDriver},
+    db::DbPool,
+    domain::{GstSplitMode, TaxPricingMode},
+    error::AppError,
+    services::settings::{
+        calculate_gst_breakdown, default_tax_settings, get_tax_settings, save_tax_settings,
+    },
+};
+
+async fn memory_db() -> DbPool {
+    DbPool::connect(&DatabaseConfig {
+        driver: DbDriver::Sqlite,
+        sqlite_path: ":memory:".to_string(),
+        postgres_url_env: "DATABASE_URL".to_string(),
+        max_connections: 1,
+        read_only_query_timeout_ms: 3_000,
+        read_only_max_rows: 200,
+    })
+    .await
+    .expect("in-memory sqlite should initialize")
+}
+
+#[tokio::test]
+async fn loads_defaults_and_persists_custom_gst_settings() {
+    let db = memory_db().await;
+    let defaults = get_tax_settings(&db).await.expect("defaults should load");
+    assert_eq!(defaults.slabs.len(), 5);
+    assert_eq!(defaults.sgst_share_bps, 5_000);
+    assert_eq!(defaults.cgst_share_bps, 5_000);
+
+    let mut updated = defaults.clone();
+    updated.company_name = "Sri Murugan Traders".to_string();
+    updated.home_state = "Tamil Nadu (33)".to_string();
+    updated.gstin = "33aabcu9603r1zm".to_string();
+    updated.pricing_mode = TaxPricingMode::Inclusive;
+
+    let saved = save_tax_settings(&db, updated)
+        .await
+        .expect("settings should persist");
+    assert_eq!(saved.gstin, "33AABCU9603R1ZM");
+
+    let reloaded = get_tax_settings(&db).await.expect("settings should reload");
+    assert_eq!(reloaded, saved);
+}
+
+#[tokio::test]
+async fn rejects_invalid_gst_split_and_bad_gstin() {
+    let db = memory_db().await;
+    let mut bad_split = default_tax_settings();
+    bad_split.split_mode = GstSplitMode::Custom;
+    bad_split.sgst_share_bps = 6_000;
+    bad_split.cgst_share_bps = 3_000;
+
+    let err = save_tax_settings(&db, bad_split)
+        .await
+        .expect_err("split != 100% must fail");
+    assert!(matches!(err, AppError::Validation(_)));
+
+    let mut bad_gstin = default_tax_settings();
+    bad_gstin.gstin = "SHORT".to_string();
+    let gstin_err = save_tax_settings(&db, bad_gstin)
+        .await
+        .expect_err("non-15 char GSTIN must fail");
+    assert!(matches!(gstin_err, AppError::Validation(_)));
+}
+
+#[test]
+fn calculates_exact_integer_sgst_cgst_and_igst_without_floats() {
+    let exclusive = default_tax_settings();
+    // ₹1,000.00 (100_000 paise) @ 18% intra-state -> ₹90.00 SGST + ₹90.00 CGST = ₹1,180.00
+    let intra = calculate_gst_breakdown(100_000, 1_800, false, &exclusive).unwrap();
+    assert_eq!(intra.taxable_minor, 100_000);
+    assert_eq!(intra.sgst_minor, 9_000);
+    assert_eq!(intra.cgst_minor, 9_000);
+    assert_eq!(intra.igst_minor, 0);
+    assert_eq!(intra.total_minor, 118_000);
+
+    // Inter-state -> ₹180.00 IGST
+    let inter = calculate_gst_breakdown(100_000, 1_800, true, &exclusive).unwrap();
+    assert_eq!(inter.sgst_minor, 0);
+    assert_eq!(inter.cgst_minor, 0);
+    assert_eq!(inter.igst_minor, 18_000);
+    assert_eq!(inter.total_minor, 118_000);
+
+    // Tax-inclusive: ₹1,180.00 @ 18% -> taxable ₹1,000.00, tax ₹180.00
+    let mut inclusive = default_tax_settings();
+    inclusive.pricing_mode = TaxPricingMode::Inclusive;
+    let inc = calculate_gst_breakdown(118_000, 1_800, false, &inclusive).unwrap();
+    assert_eq!(inc.taxable_minor, 100_000);
+    assert_eq!(inc.sgst_minor, 9_000);
+    assert_eq!(inc.cgst_minor, 9_000);
+    assert_eq!(inc.total_minor, 118_000);
+}

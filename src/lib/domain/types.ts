@@ -7,6 +7,15 @@ export type PartyType = 'customer' | 'supplier' | 'both';
 export type StockDirection = 'in' | 'out';
 export type InvoiceStatus = 'draft' | 'posted' | 'reversed';
 export type UserRole = 'cashier' | 'accountant' | 'admin';
+export type TaxPricingMode = 'exclusive' | 'inclusive';
+export type GstSplitMode = 'equal' | 'custom';
+
+export interface NewParty {
+	name: string;
+	partyType: PartyType;
+	contact: string;
+	openingBalanceMinor: MinorUnits;
+}
 
 export interface Party {
 	id: string;
@@ -43,10 +52,56 @@ export interface Product {
 	stockOnHand: number;
 }
 
+export interface GstSlab {
+	id: string;
+	name: string;
+	totalRateBps: number;
+	sgstRateBps: number;
+	cgstRateBps: number;
+	isDefault: boolean;
+}
+
+export interface TaxSettings {
+	companyName: string;
+	homeState: string;
+	gstin: string;
+	pricingMode: TaxPricingMode;
+	splitMode: GstSplitMode;
+	sgstShareBps: number;
+	cgstShareBps: number;
+	sgstFormula: string;
+	cgstFormula: string;
+	igstFormula: string;
+	roundToRupee: boolean;
+	slabs: GstSlab[];
+}
+
+export interface GstBreakdown {
+	taxableMinor: MinorUnits;
+	sgstMinor: MinorUnits;
+	cgstMinor: MinorUnits;
+	igstMinor: MinorUnits;
+	totalTaxMinor: MinorUnits;
+	totalMinor: MinorUnits;
+}
+
+export interface NewInvoiceLine {
+	productId: string;
+	quantity: number;
+}
+
+export interface NewInvoice {
+	partyId: string;
+	isInterstate: boolean;
+	lines: NewInvoiceLine[];
+}
+
 export interface InvoiceLine {
+	id: string;
 	productId: string;
 	sku: string;
 	name: string;
+	unit: string;
 	quantity: number;
 	unitPriceMinor: MinorUnits;
 	taxRateBps: number;
@@ -57,11 +112,13 @@ export interface Invoice {
 	id: string;
 	displayNumber: string | null;
 	partyId: string;
+	partyName: string;
 	lines: InvoiceLine[];
 	subtotalMinor: MinorUnits;
 	taxTotalMinor: MinorUnits;
 	grandTotalMinor: MinorUnits;
 	status: InvoiceStatus;
+	reversalOfId: string | null;
 	createdAt: string;
 }
 

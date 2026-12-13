@@ -51,6 +51,124 @@ pub struct Product {
     pub stock_on_hand: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaxPricingMode {
+    Exclusive,
+    Inclusive,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GstSplitMode {
+    Equal,
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GstSlab {
+    pub id: String,
+    pub name: String,
+    pub total_rate_bps: i64,
+    pub sgst_rate_bps: i64,
+    pub cgst_rate_bps: i64,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxSettings {
+    pub company_name: String,
+    pub home_state: String,
+    pub gstin: String,
+    pub pricing_mode: TaxPricingMode,
+    pub split_mode: GstSplitMode,
+    pub sgst_share_bps: i64,
+    pub cgst_share_bps: i64,
+    pub sgst_formula: String,
+    pub cgst_formula: String,
+    pub igst_formula: String,
+    pub round_to_rupee: bool,
+    pub slabs: Vec<GstSlab>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GstBreakdown {
+    pub taxable_minor: MinorUnits,
+    pub sgst_minor: MinorUnits,
+    pub cgst_minor: MinorUnits,
+    pub igst_minor: MinorUnits,
+    pub total_tax_minor: MinorUnits,
+    pub total_minor: MinorUnits,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewParty {
+    pub name: String,
+    pub party_type: PartyType,
+    pub contact: String,
+    pub opening_balance_minor: MinorUnits,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Party {
+    pub id: String,
+    pub name: String,
+    pub party_type: PartyType,
+    pub contact: String,
+    pub opening_balance_minor: MinorUnits,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewInvoiceLine {
+    pub product_id: String,
+    pub quantity: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewInvoice {
+    pub party_id: String,
+    pub is_interstate: bool,
+    pub lines: Vec<NewInvoiceLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceLineView {
+    pub id: String,
+    pub product_id: String,
+    pub sku: String,
+    pub name: String,
+    pub unit: String,
+    pub quantity: i64,
+    pub unit_price_minor: MinorUnits,
+    pub tax_rate_bps: i64,
+    pub line_total_minor: MinorUnits,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Invoice {
+    pub id: String,
+    pub display_number: Option<String>,
+    pub party_id: String,
+    pub party_name: String,
+    pub lines: Vec<InvoiceLineView>,
+    pub subtotal_minor: MinorUnits,
+    pub tax_total_minor: MinorUnits,
+    pub grand_total_minor: MinorUnits,
+    pub status: InvoiceStatus,
+    pub reversal_of_id: Option<String>,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthStatus {

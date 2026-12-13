@@ -1,9 +1,11 @@
 use tauri::State;
 
 use crate::db::DbPool;
-use crate::domain::{HealthStatus, NewProduct, Product};
+use crate::domain::{
+    HealthStatus, Invoice, NewInvoice, NewParty, NewProduct, Party, Product, TaxSettings,
+};
 use crate::error::AppResult;
-use crate::services::inventory;
+use crate::services::{billing, inventory, settings};
 
 pub struct AppState {
     pub db: DbPool,
@@ -41,4 +43,45 @@ pub async fn adjust_stock(
     reason: String,
 ) -> AppResult<Product> {
     inventory::adjust_stock(&state.db, &product_id, quantity_delta, &reason).await
+}
+
+#[tauri::command]
+pub async fn get_tax_settings(state: State<'_, AppState>) -> AppResult<TaxSettings> {
+    settings::get_tax_settings(&state.db).await
+}
+
+#[tauri::command]
+pub async fn save_tax_settings(
+    state: State<'_, AppState>,
+    input: TaxSettings,
+) -> AppResult<TaxSettings> {
+    settings::save_tax_settings(&state.db, input).await
+}
+
+#[tauri::command]
+pub async fn create_party(state: State<'_, AppState>, input: NewParty) -> AppResult<Party> {
+    billing::create_party(&state.db, input).await
+}
+
+#[tauri::command]
+pub async fn list_parties(state: State<'_, AppState>) -> AppResult<Vec<Party>> {
+    billing::list_parties(&state.db).await
+}
+
+#[tauri::command]
+pub async fn create_invoice(state: State<'_, AppState>, input: NewInvoice) -> AppResult<Invoice> {
+    billing::create_invoice(&state.db, input).await
+}
+
+#[tauri::command]
+pub async fn list_invoices(state: State<'_, AppState>) -> AppResult<Vec<Invoice>> {
+    billing::list_invoices(&state.db).await
+}
+
+#[tauri::command]
+pub async fn reverse_invoice(
+    state: State<'_, AppState>,
+    invoice_id: String,
+) -> AppResult<Invoice> {
+    billing::reverse_invoice(&state.db, &invoice_id).await
 }
