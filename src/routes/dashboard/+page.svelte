@@ -12,12 +12,14 @@
 	import { formatMinorUnits, getStockStatus, listProducts } from '$lib/features/inventory';
 	import { computeReportsAnalytics } from '$lib/features/reports/analytics';
 	import { tr } from '$lib/i18n/state.svelte';
+	import { loadPageState, savePageState } from '$lib/state/persist';
 
 	let products = $state<Product[]>([]);
 	let invoices = $state<Invoice[]>([]);
 	let loading = $state(true);
 	let offlineNotice = $state(false);
 	let expandedId = $state<string | null>(null);
+	let stateHydrated = $state(false);
 	let analytics = $derived(computeReportsAnalytics(products, invoices));
 
 	// Live 7-day sales sparkline points computed from netInvoices
@@ -84,7 +86,15 @@
 		netInvoices.reduce((sum, inv) => sum + inv.grandTotalMinor, 0)
 	);
 
+	$effect(() => {
+		if (!stateHydrated) return;
+		savePageState('dashboard', { expandedId });
+	});
+
 	onMount(() => {
+		const saved = loadPageState<{ expandedId: string | null }>('dashboard', { expandedId: null });
+		expandedId = saved.expandedId;
+		stateHydrated = true;
 		void load();
 	});
 

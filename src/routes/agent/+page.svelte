@@ -19,6 +19,7 @@
 	import { listProducts } from '$lib/features/inventory';
 	import { loadGeneralPreferences } from '$lib/features/settings';
 	import { getAppLanguage, tr } from '$lib/i18n/state.svelte';
+	import { loadPageState, savePageState } from '$lib/state/persist';
 
 	interface HistoryEntry extends AgentQueryResult {
 		sqlOpen: boolean;
@@ -32,6 +33,7 @@
 	let query = $state('');
 	let running = $state(false);
 	let history = $state<HistoryEntry[]>([]);
+	let stateHydrated = $state(false);
 	let offlineNotice = $state(false);
 
 	let quickPrompts = $derived(
@@ -44,7 +46,19 @@
 		aiEnabled = loadGeneralPreferences().aiEnabled;
 	}
 
+	$effect(() => {
+		if (!stateHydrated) return;
+		savePageState('agent', { query, history: history.slice(0, 30) });
+	});
+
 	onMount(() => {
+		const saved = loadPageState<{ query: string; history: HistoryEntry[] }>('agent', {
+			query: '',
+			history: []
+		});
+		query = saved.query;
+		history = Array.isArray(saved.history) ? saved.history : [];
+		stateHydrated = true;
 		syncPrefs();
 		void loadData();
 		window.addEventListener('desktop-billing:prefs-changed', syncPrefs);

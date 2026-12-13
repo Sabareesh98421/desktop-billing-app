@@ -23,6 +23,7 @@
 	import { createUser, getAuthStatus, issueOtpForUser, listUsers } from '$lib/features/auth';
 	import { formatMinorUnits, formatTaxRate } from '$lib/features/inventory';
 	import { t } from '$lib/i18n';
+	import { loadPageState, savePageState } from '$lib/state/persist';
 	import {
 		ALLOWED_LOCAL_AI_MODELS,
 		INDIAN_STATES,
@@ -63,6 +64,7 @@
 	let saveError = $state('');
 	let offlineNotice = $state(false);
 	let showAdvanced = $state(false);
+	let stateHydrated = $state(false);
 
 	let aiEnv = $state<LocalAiEnvironment | null>(null);
 	let aiChecking = $state(false);
@@ -120,7 +122,36 @@
 		)
 	);
 
+	$effect(() => {
+		if (!stateHydrated) return;
+		savePageState('settings', {
+			activeTab,
+			showAdvanced,
+			samplePriceStr,
+			previewSlabId,
+			previewInterstate
+		});
+	});
+
 	onMount(() => {
+		const savedUi = loadPageState<{
+			activeTab: 'general' | 'tax' | 'alerts';
+			showAdvanced: boolean;
+			samplePriceStr: string;
+			previewSlabId: string;
+			previewInterstate: boolean;
+		}>('settings', {
+			activeTab: 'general',
+			showAdvanced: false,
+			samplePriceStr: '1000',
+			previewSlabId: 'general-18',
+			previewInterstate: false
+		});
+		showAdvanced = savedUi.showAdvanced;
+		samplePriceStr = savedUi.samplePriceStr;
+		previewSlabId = savedUi.previewSlabId;
+		previewInterstate = savedUi.previewInterstate;
+
 		general = loadGeneralPreferences();
 		applyGeneralPreferences(general);
 		if (typeof window !== 'undefined' && 'Notification' in window) {
@@ -128,13 +159,14 @@
 		}
 		const syncTabFromHash = () => {
 			const h = window.location.hash.replace('#', '');
-			if (h === 'tax' || h === 'alerts') {
+			if (h === 'tax' || h === 'alerts' || h === 'general') {
 				activeTab = h;
 			} else {
-				activeTab = 'general';
+				activeTab = savedUi.activeTab;
 			}
 		};
 		syncTabFromHash();
+		stateHydrated = true;
 		const onAuthChanged = () => {
 			authUsers = [];
 			issuedOtp = null;

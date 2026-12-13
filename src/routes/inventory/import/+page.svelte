@@ -16,6 +16,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import type { Product } from '$lib/domain';
 	import { tr } from '$lib/i18n/state.svelte';
+	import { loadPageState, savePageState } from '$lib/state/persist';
 	import { tryAsync } from '$lib/errors';
 	import {
 		adjustStock,
@@ -57,6 +58,7 @@
 	let expandedRowId = $state<string | null>(null);
 	let showSchemaMapper = $state(false);
 	let pageIndex = $state(0);
+	let stateHydrated = $state(false);
 
 	let fileName = $state('');
 	let fileSizeLabel = $state('');
@@ -84,7 +86,53 @@
 		activeRows.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE)
 	);
 
+	$effect(() => {
+		if (!stateHydrated) return;
+		savePageState('import', {
+			supplierName,
+			billRef,
+			billDate,
+			showSchemaMapper,
+			fileName,
+			fileSizeLabel,
+			rows,
+			analysis,
+			pageIndex
+		});
+	});
+
 	onMount(() => {
+		const saved = loadPageState<{
+			supplierName: string;
+			billRef: string;
+			billDate: string;
+			showSchemaMapper: boolean;
+			fileName: string;
+			fileSizeLabel: string;
+			rows: ExtractedImportRow[];
+			analysis: ImportAnalysis | null;
+			pageIndex: number;
+		}>('import', {
+			supplierName: '',
+			billRef: '',
+			billDate,
+			showSchemaMapper: false,
+			fileName: '',
+			fileSizeLabel: '',
+			rows: [],
+			analysis: null,
+			pageIndex: 0
+		});
+		supplierName = saved.supplierName;
+		billRef = saved.billRef;
+		if (saved.billDate) billDate = saved.billDate;
+		showSchemaMapper = saved.showSchemaMapper;
+		fileName = saved.fileName;
+		fileSizeLabel = saved.fileSizeLabel;
+		rows = Array.isArray(saved.rows) ? saved.rows : [];
+		analysis = saved.analysis;
+		pageIndex = saved.pageIndex;
+		stateHydrated = true;
 		void loadExistingProducts();
 	});
 

@@ -31,6 +31,7 @@
 	import { formatMinorUnits, listProducts } from '$lib/features/inventory';
 	import { loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
 	import { navLabel, t } from '$lib/i18n';
+	import { loadPageState, savePageState } from '$lib/state/persist';
 	import { navigationItems } from './navigation';
 
 	let {
@@ -46,6 +47,7 @@
 	} = $props();
 
 	let collapsed = $state(false);
+	let shellHydrated = $state(false);
 	let mobileOpen = $state(false);
 	let globalSearch = $state('');
 	let searchOpen = $state(false);
@@ -286,8 +288,26 @@
 		window.dispatchEvent(new Event('desktop-billing:auth-changed'));
 	}
 
+	$effect(() => {
+		if (!shellHydrated) return;
+		savePageState('shell', {
+			collapsed,
+			agentOpen,
+			agentHistory: agentHistory.slice(-20)
+		});
+	});
+
 	onMount(() => {
+		const savedShell = loadPageState<{
+			collapsed: boolean;
+			agentOpen: boolean;
+			agentHistory: AgentQueryResult[];
+		}>('shell', { collapsed: false, agentOpen: false, agentHistory: [] });
+		collapsed = savedShell.collapsed;
+		agentHistory = Array.isArray(savedShell.agentHistory) ? savedShell.agentHistory : [];
 		syncAiPreference();
+		if (aiEnabled) agentOpen = savedShell.agentOpen;
+		shellHydrated = true;
 		void refreshAuthStatus();
 		currentHash = window.location.hash;
 		const syncHash = () => {

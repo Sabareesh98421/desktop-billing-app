@@ -23,6 +23,7 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import type { Product, StockMovement } from '$lib/domain';
 	import { tr } from '$lib/i18n/state.svelte';
+	import { loadPageState, savePageState } from '$lib/state/persist';
 	import {
 		adjustStock,
 		createProduct,
@@ -47,6 +48,7 @@
 	let searchQuery = $state('');
 	let statusFilter = $state<'All' | 'Low' | 'Out'>('All');
 	let filterPanelOpen = $state(true);
+	let stateHydrated = $state(false);
 	let searchInput = $state<HTMLInputElement | null>(null);
 	let announcement = $state('');
 
@@ -123,7 +125,38 @@
 		}).format(d);
 	}
 
+	$effect(() => {
+		if (!stateHydrated) return;
+		savePageState('inventory', {
+			searchQuery,
+			statusFilter,
+			filterPanelOpen,
+			activeProductId,
+			expandedRowId
+		});
+	});
+
 	onMount(() => {
+		const saved = loadPageState<{
+			searchQuery: string;
+			statusFilter: 'All' | 'Low' | 'Out';
+			filterPanelOpen: boolean;
+			activeProductId: string | null;
+			expandedRowId: string | null;
+		}>('inventory', {
+			searchQuery: '',
+			statusFilter: 'All',
+			filterPanelOpen: true,
+			activeProductId: null,
+			expandedRowId: null
+		});
+		searchQuery = saved.searchQuery;
+		statusFilter =
+			saved.statusFilter === 'Low' || saved.statusFilter === 'Out' ? saved.statusFilter : 'All';
+		filterPanelOpen = saved.filterPanelOpen;
+		activeProductId = saved.activeProductId;
+		expandedRowId = saved.expandedRowId;
+		stateHydrated = true;
 		void loadProducts();
 	});
 
