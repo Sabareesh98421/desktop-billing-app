@@ -124,6 +124,19 @@ export interface Invoice {
 	createdAt: string;
 }
 
+export interface NotificationSettings {
+	pushEnabled: boolean;
+	alertOnLowStock: boolean;
+	alertOnOutOfStock: boolean;
+	dailySummary: boolean;
+	emailEnabled: boolean;
+	emailRecipient: string;
+	smtpHost: string;
+	smtpPort: number;
+	telegramEnabled: boolean;
+	telegramChatId: string;
+}
+
 export interface HealthStatus {
 	status: string;
 	dbDriver: string;

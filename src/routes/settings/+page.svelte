@@ -1,28 +1,37 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import Bell from '@lucide/svelte/icons/bell';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import Mail from '@lucide/svelte/icons/mail';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Save from '@lucide/svelte/icons/save';
+	import Send from '@lucide/svelte/icons/send';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import type { TaxSettings } from '$lib/domain';
+	import type { NotificationSettings, TaxSettings } from '$lib/domain';
+	import { tryAsync } from '$lib/errors';
 	import { formatMinorUnits, formatTaxRate } from '$lib/features/inventory';
 	import {
 		INDIAN_STATES,
 		calculateGstBreakdown,
+		defaultNotificationSettings,
 		defaultTaxSettings,
+		getNotificationSettings,
 		getTaxSettings,
+		saveNotificationSettings,
 		saveTaxSettings,
 		validateFormulaExpression
 	} from '$lib/features/settings';
 
 	let settings = $state<TaxSettings>(defaultTaxSettings());
+	let notifications = $state<NotificationSettings>(defaultNotificationSettings());
+	let webPushPermission = $state<'granted' | 'denied' | 'default' | 'unsupported'>('unsupported');
 	let loading = $state(true);
 	let saving = $state(false);
 	let saveMessage = $state('');
@@ -72,21 +81,38 @@
 	);
 
 	onMount(() => {
+		if (typeof window !== 'undefined' && 'Notification' in window) {
+			webPushPermission = Notification.permission;
+		}
 		void load();
 	});
 
 	async function load() {
 		loading = true;
 		offlineNotice = false;
-		const res = await getTaxSettings();
+		const [taxRes, notifRes] = await Promise.all([getTaxSettings(), getNotificationSettings()]);
 		loading = false;
-		if (!res.ok) {
+		if (!taxRes.ok || !notifRes.ok) {
 			offlineNotice = true;
 			return;
 		}
-		settings = res.data;
+		settings = taxRes.data;
+		notifications = notifRes.data;
 		const def = settings.slabs.find((s) => s.isDefault) ?? settings.slabs[0];
 		if (def) previewSlabId = def.id;
+	}
+
+	async function requestWebPushPermission() {
+		if (
+			typeof window === 'undefined' ||
+			!('Notification' in window) ||
+			typeof Notification.requestPermission !== 'function'
+		) {
+			webPushPermission = 'unsupported';
+			return;
+		}
+		const res = await tryAsync(() => Notification.requestPermission());
+		if (res.ok) webPushPermission = res.data;
 	}
 
 	function setEqualSplit() {
@@ -165,15 +191,38 @@
 			saveError = 'Invalid custom formula in Advanced settings.';
 			return;
 		}
-		saving = true;
-		const res = await saveTaxSettings(settings);
-		saving = false;
-		if (!res.ok) {
-			saveError = res.error.message;
+		const normalizedPort = Number(notifications.smtpPort);
+		if (
+			notifications.emailEnabled &&
+			(!Number.isInteger(normalizedPort) || normalizedPort < 1 || normalizedPort > 65535)
+		) {
+			saveError = 'SMTP port must be between 1 and 65535.';
 			return;
 		}
-		settings = res.data;
-		saveMessage = 'GST settings saved.';
+		const notifPayload: NotificationSettings = {
+			...notifications,
+			smtpPort:
+				Number.isInteger(normalizedPort) && normalizedPort >= 1 && normalizedPort <= 65535
+					? normalizedPort
+					: 587
+		};
+
+		saving = true;
+		const notifRes = await saveNotificationSettings(notifPayload);
+		if (!notifRes.ok) {
+			saving = false;
+			saveError = notifRes.error.message;
+			return;
+		}
+		const taxRes = await saveTaxSettings(settings);
+		saving = false;
+		if (!taxRes.ok) {
+			saveError = taxRes.error.message;
+			return;
+		}
+		settings = taxRes.data;
+		notifications = notifRes.data;
+		saveMessage = 'Store, GST, and alert settings saved.';
 	}
 
 	function handleShortcut(event: KeyboardEvent) {
@@ -331,8 +380,8 @@
 					</div>
 
 					<div class="grid gap-gutter-sm pt-gutter-xs sm:grid-cols-3">
-						<Input class="rounded-sm" aria-label="New GST rate name" placeholder="Rate name (e.g., Special 15%)" bind:value={newSlabName} />
-						<Input class="tabular-mono rounded-sm" aria-label="GST percentage" inputmode="decimal" placeholder="Total GST % (e.g., 15)" bind:value={newSlabRate} />
+						<Input id="new-slab-name" name="newSlabName" class="rounded-sm" aria-label="New GST rate name" placeholder="Rate name (e.g., Special 15%)" bind:value={newSlabName} />
+						<Input id="new-slab-rate" name="newSlabRate" class="tabular-mono rounded-sm" aria-label="GST percentage" inputmode="decimal" placeholder="Total GST % (e.g., 15)" bind:value={newSlabRate} />
 						<Button type="button" variant="outline" class="min-h-10 rounded-sm" onclick={addSlab}>
 							<Plus /> Add Rate
 						</Button>
@@ -340,6 +389,156 @@
 					{#if slabError}
 						<p class="text-label-sm text-error" role="alert">{slabError}</p>
 					{/if}
+				</section>
+
+				<!-- 3. Alerts & Notifications (Push: Android/Windows/Web + Email + Telegram) -->
+				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+						<div>
+							<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+								Alerts & Notifications
+							</h2>
+							<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
+								Get low-stock and out-of-stock alerts via Push, Email, or Telegram.
+							</p>
+						</div>
+						<Button
+							type="button"
+							size="sm"
+							variant={notifications.pushEnabled ? 'default' : 'outline'}
+							aria-pressed={notifications.pushEnabled}
+							class="min-h-9 rounded-sm"
+							onclick={() => (notifications.pushEnabled = !notifications.pushEnabled)}
+						>
+							<Bell class="size-4" />
+							{notifications.pushEnabled ? 'Push Enabled' : 'Push Off'}
+						</Button>
+					</div>
+
+					<!-- Platform push status -->
+					<div class="grid gap-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md text-label-sm sm:grid-cols-3">
+						<div>
+							<p class="font-semibold text-on-surface">Android</p>
+							<p class="mt-gutter-xs text-on-surface-variant">Native OS channel ready</p>
+						</div>
+						<div>
+							<p class="font-semibold text-on-surface">Windows Desktop</p>
+							<p class="mt-gutter-xs text-on-surface-variant">Uses native Windows toast (check OS Focus Assist)</p>
+						</div>
+						<div class="space-y-gutter-xs">
+							<p class="font-semibold text-on-surface">
+								Web Browser:
+								<span class="tabular-mono uppercase">{webPushPermission}</span>
+							</p>
+							{#if webPushPermission === 'default'}
+								<Button type="button" size="sm" variant="outline" class="h-7 rounded-sm text-label-sm" onclick={requestWebPushPermission}>
+									Check / Allow Web Push
+								</Button>
+							{:else if webPushPermission === 'denied'}
+								<p class="text-on-surface-variant">Blocked in browser site settings</p>
+							{/if}
+						</div>
+					</div>
+
+					<!-- Alert triggers -->
+					<div class="flex flex-wrap gap-gutter-sm">
+						<Button
+							type="button"
+							size="sm"
+							variant={notifications.alertOnLowStock ? 'default' : 'outline'}
+							aria-pressed={notifications.alertOnLowStock}
+							class="rounded-sm"
+							onclick={() => (notifications.alertOnLowStock = !notifications.alertOnLowStock)}
+						>
+							Low-stock alerts
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant={notifications.alertOnOutOfStock ? 'default' : 'outline'}
+							aria-pressed={notifications.alertOnOutOfStock}
+							class="rounded-sm"
+							onclick={() => (notifications.alertOnOutOfStock = !notifications.alertOnOutOfStock)}
+						>
+							Out-of-stock alerts
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant={notifications.dailySummary ? 'default' : 'outline'}
+							aria-pressed={notifications.dailySummary}
+							class="rounded-sm"
+							onclick={() => (notifications.dailySummary = !notifications.dailySummary)}
+						>
+							Daily sales summary
+						</Button>
+					</div>
+
+					<!-- Email channel -->
+					<div class="space-y-gutter-sm border-t border-outline-variant pt-gutter-md">
+						<div class="flex items-center justify-between gap-gutter-sm">
+							<span class="flex items-center gap-gutter-xs font-medium text-on-surface">
+								<Mail class="size-4 text-primary" /> Email Alerts
+							</span>
+							<Button
+								type="button"
+								size="sm"
+								variant={notifications.emailEnabled ? 'default' : 'outline'}
+								aria-pressed={notifications.emailEnabled}
+								class="rounded-sm"
+								onclick={() => (notifications.emailEnabled = !notifications.emailEnabled)}
+							>
+								{notifications.emailEnabled ? 'Enabled' : 'Enable'}
+							</Button>
+						</div>
+						{#if notifications.emailEnabled}
+							<div class="grid gap-gutter-sm sm:grid-cols-3">
+								<div class="space-y-gutter-xs">
+									<Label for="alert-email">Alert Recipient Email</Label>
+									<Input id="alert-email" type="email" class="rounded-sm" placeholder="owner@yourshop.in" bind:value={notifications.emailRecipient} />
+								</div>
+								<div class="space-y-gutter-xs">
+									<Label for="smtp-host">SMTP Host (optional)</Label>
+									<Input id="smtp-host" class="rounded-sm" placeholder="smtp.gmail.com" bind:value={notifications.smtpHost} />
+								</div>
+								<div class="space-y-gutter-xs">
+									<Label for="smtp-port">SMTP Port</Label>
+									<Input id="smtp-port" type="number" min={1} max={65535} step={1} class="tabular-mono rounded-sm" bind:value={notifications.smtpPort} />
+								</div>
+							</div>
+							<p class="text-label-sm text-on-surface-variant">
+								Keep your SMTP password in local <span class="tabular-mono">.env</span> (<span class="tabular-mono">SMTP_PASSWORD</span>) — never stored in the database.
+							</p>
+						{/if}
+					</div>
+
+					<!-- Telegram channel -->
+					<div class="space-y-gutter-sm border-t border-outline-variant pt-gutter-md">
+						<div class="flex items-center justify-between gap-gutter-sm">
+							<span class="flex items-center gap-gutter-xs font-medium text-on-surface">
+								<Send class="size-4 text-primary" /> Telegram Alerts
+							</span>
+							<Button
+								type="button"
+								size="sm"
+								variant={notifications.telegramEnabled ? 'default' : 'outline'}
+								aria-pressed={notifications.telegramEnabled}
+								class="rounded-sm"
+								onclick={() => (notifications.telegramEnabled = !notifications.telegramEnabled)}
+							>
+								{notifications.telegramEnabled ? 'Enabled' : 'Enable'}
+							</Button>
+						</div>
+						{#if notifications.telegramEnabled}
+							<div class="space-y-gutter-xs sm:max-w-md">
+								<Label for="telegram-chat-id">Telegram Chat ID or @channel</Label>
+								<Input id="telegram-chat-id" class="tabular-mono rounded-sm" placeholder="-1001234567890 or @shop_alerts" bind:value={notifications.telegramChatId} />
+							</div>
+							<p class="text-label-sm text-on-surface-variant">
+								Store your bot token securely in local <span class="tabular-mono">.env</span> (<span class="tabular-mono">TELEGRAM_BOT_TOKEN</span>) — never saved in plain database files.
+							</p>
+						{/if}
+					</div>
 				</section>
 
 				<!-- 3. Progressive Disclosure: Advanced (Collapsed by Default!) -->

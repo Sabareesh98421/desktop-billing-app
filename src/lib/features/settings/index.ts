@@ -1,11 +1,12 @@
 import { transport, type TransportClient } from '../../adapters';
-import type { TaxSettings } from '../../domain';
+import type { NotificationSettings, TaxSettings } from '../../domain';
 import type { Result } from '../../errors';
 
 export {
 	FORMULA_VARIABLES,
 	INDIAN_STATES,
 	calculateGstBreakdown,
+	defaultNotificationSettings,
 	defaultTaxSettings,
 	validateFormulaExpression
 } from './tax';
@@ -19,4 +20,17 @@ export function saveTaxSettings(
 	client: TransportClient = transport
 ): Promise<Result<TaxSettings>> {
 	return client.call<TaxSettings>('save_tax_settings', { input });
+}
+
+export function getNotificationSettings(
+	client: TransportClient = transport
+): Promise<Result<NotificationSettings>> {
+	return client.call<NotificationSettings>('get_notification_settings');
+}
+
+export function saveNotificationSettings(
+	input: NotificationSettings,
+	client: TransportClient = transport
+): Promise<Result<NotificationSettings>> {
+	return client.call<NotificationSettings>('save_notification_settings', { input });
 }

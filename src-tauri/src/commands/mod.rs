@@ -2,7 +2,8 @@ use tauri::State;
 
 use crate::db::DbPool;
 use crate::domain::{
-    HealthStatus, Invoice, NewInvoice, NewParty, NewProduct, Party, Product, TaxSettings,
+    HealthStatus, Invoice, NewInvoice, NewParty, NewProduct, NotificationSettings, Party, Product,
+    TaxSettings,
 };
 use crate::error::AppResult;
 use crate::services::{billing, inventory, settings};
@@ -56,6 +57,21 @@ pub async fn save_tax_settings(
     input: TaxSettings,
 ) -> AppResult<TaxSettings> {
     settings::save_tax_settings(&state.db, input).await
+}
+
+#[tauri::command]
+pub async fn get_notification_settings(
+    state: State<'_, AppState>,
+) -> AppResult<NotificationSettings> {
+    settings::get_notification_settings(&state.db).await
+}
+
+#[tauri::command]
+pub async fn save_notification_settings(
+    state: State<'_, AppState>,
+    input: NotificationSettings,
+) -> AppResult<NotificationSettings> {
+    settings::save_notification_settings(&state.db, input).await
 }
 
 #[tauri::command]

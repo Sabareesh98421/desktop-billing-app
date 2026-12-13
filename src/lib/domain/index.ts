@@ -12,6 +12,7 @@ export type {
 	NewInvoiceLine,
 	NewParty,
 	NewProduct,
+	NotificationSettings,
 	Party,
 	PartyType,
 	Product,

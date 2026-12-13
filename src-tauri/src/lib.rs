@@ -27,6 +27,8 @@ pub fn run() {
             commands::adjust_stock,
             commands::get_tax_settings,
             commands::save_tax_settings,
+            commands::get_notification_settings,
+            commands::save_notification_settings,
             commands::create_party,
             commands::list_parties,
             commands::create_invoice,

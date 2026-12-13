@@ -4,7 +4,8 @@ use desktop_billing_app_lib::{
     domain::{GstSplitMode, TaxPricingMode},
     error::AppError,
     services::settings::{
-        calculate_gst_breakdown, default_tax_settings, get_tax_settings, save_tax_settings,
+        calculate_gst_breakdown, default_notification_settings, default_tax_settings,
+        get_notification_settings, get_tax_settings, save_notification_settings, save_tax_settings,
     },
 };
 
@@ -91,4 +92,42 @@ fn calculates_exact_integer_sgst_cgst_and_igst_without_floats() {
     assert_eq!(inc.sgst_minor, 9_000);
     assert_eq!(inc.cgst_minor, 9_000);
     assert_eq!(inc.total_minor, 118_000);
+}
+
+#[tokio::test]
+async fn persists_and_validates_notification_settings_for_push_email_and_telegram() {
+    let db = memory_db().await;
+    let defaults = get_notification_settings(&db).await.expect("defaults");
+    assert!(defaults.push_enabled);
+    assert!(!defaults.email_enabled);
+    assert!(!defaults.telegram_enabled);
+
+    let mut bad_email = default_notification_settings();
+    bad_email.email_enabled = true;
+    bad_email.email_recipient = "not-an-email".to_string();
+    assert!(matches!(
+        save_notification_settings(&db, bad_email).await,
+        Err(AppError::Validation(_))
+    ));
+
+    let mut bad_tg = default_notification_settings();
+    bad_tg.telegram_enabled = true;
+    bad_tg.telegram_chat_id = "invalid chat!".to_string();
+    assert!(matches!(
+        save_notification_settings(&db, bad_tg).await,
+        Err(AppError::Validation(_))
+    ));
+
+    let mut valid = default_notification_settings();
+    valid.email_enabled = true;
+    valid.email_recipient = "owner@shop.in".to_string();
+    valid.smtp_host = "smtp.gmail.com".to_string();
+    valid.smtp_port = 587;
+    valid.telegram_enabled = true;
+    valid.telegram_chat_id = "-1001234567890".to_string();
+
+    let saved = save_notification_settings(&db, valid)
+        .await
+        .expect("valid notification settings");
+    assert_eq!(get_notification_settings(&db).await.unwrap(), saved);
 }

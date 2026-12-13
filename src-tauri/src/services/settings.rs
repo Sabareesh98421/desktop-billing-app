@@ -1,5 +1,8 @@
 use crate::db::DbPool;
-use crate::domain::{GstBreakdown, GstSlab, GstSplitMode, MinorUnits, TaxPricingMode, TaxSettings};
+use crate::domain::{
+    GstBreakdown, GstSlab, GstSplitMode, MinorUnits, NotificationSettings, TaxPricingMode,
+    TaxSettings,
+};
 use crate::error::{AppError, AppResult};
 
 const MAX_RATE_BPS: i64 = 10_000;
@@ -310,4 +313,108 @@ fn div_round_half_up(numerator: i128, denominator: i128) -> i128 {
 fn to_i64(value: i128) -> AppResult<i64> {
     i64::try_from(value)
         .map_err(|_| AppError::Validation("Calculated tax amount exceeds supported range".to_string()))
+}
+
+pub fn default_notification_settings() -> NotificationSettings {
+    NotificationSettings {
+        push_enabled: true,
+        alert_on_low_stock: true,
+        alert_on_out_of_stock: true,
+        daily_summary: false,
+        email_enabled: false,
+        email_recipient: String::new(),
+        smtp_host: String::new(),
+        smtp_port: 587,
+        telegram_enabled: false,
+        telegram_chat_id: String::new(),
+    }
+}
+
+pub async fn get_notification_settings(db: &DbPool) -> AppResult<NotificationSettings> {
+    Ok(db
+        .load_notification_settings()
+        .await?
+        .unwrap_or_else(default_notification_settings))
+}
+
+pub async fn save_notification_settings(
+    db: &DbPool,
+    mut input: NotificationSettings,
+) -> AppResult<NotificationSettings> {
+    input.email_recipient = input.email_recipient.trim().to_string();
+    input.smtp_host = input.smtp_host.trim().to_string();
+    input.telegram_chat_id = input.telegram_chat_id.trim().to_string();
+
+    if input.email_enabled {
+        if !is_valid_email(&input.email_recipient) {
+            return Err(AppError::Validation(
+                "Enter a valid alert email address".to_string(),
+            ));
+        }
+        if !input.smtp_host.is_empty()
+            && (input.smtp_host.chars().count() > 160
+                || !input
+                    .smtp_host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')))
+        {
+            return Err(AppError::Validation(
+                "SMTP host must be a valid hostname".to_string(),
+            ));
+        }
+        if input.smtp_port == 0 {
+            return Err(AppError::Validation(
+                "SMTP port must be between 1 and 65535".to_string(),
+            ));
+        }
+    }
+
+    if input.telegram_enabled && !is_valid_telegram_chat_id(&input.telegram_chat_id) {
+        return Err(AppError::Validation(
+            "Enter a valid Telegram Chat ID (numeric ID or @channel)".to_string(),
+        ));
+    }
+
+    db.upsert_notification_settings(&input).await?;
+    Ok(input)
+}
+
+fn is_valid_email(value: &str) -> bool {
+    if value.is_empty()
+        || value.len() > 254
+        || !value.is_ascii()
+        || value.contains("..")
+        || value
+            .chars()
+            .any(|c| c.is_ascii_control() || c.is_ascii_whitespace() || matches!(c, '<' | '>' | ',' | ';' | '"'))
+    {
+        return false;
+    }
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+}
+
+fn is_valid_telegram_chat_id(value: &str) -> bool {
+    if value.is_empty() || value.len() > 64 {
+        return false;
+    }
+    if let Some(rest) = value.strip_prefix('@') {
+        return rest.len() >= 5
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    }
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    !digits.is_empty()
+        && digits.chars().all(|c| c.is_ascii_digit())
+        && digits.chars().any(|c| c != '0')
 }

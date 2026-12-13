@@ -1,4 +1,4 @@
-import type { GstBreakdown, TaxSettings } from '../../domain';
+import type { GstBreakdown, NotificationSettings, TaxSettings } from '../../domain';
 
 export const INDIAN_STATES: readonly string[] = [
 	'Andhra Pradesh (37)',
@@ -201,4 +201,19 @@ export function validateFormulaExpression(formula: string): boolean {
 	}
 
 	return depth === 0;
+}
+
+export function defaultNotificationSettings(): NotificationSettings {
+	return {
+		pushEnabled: true,
+		alertOnLowStock: true,
+		alertOnOutOfStock: true,
+		dailySummary: false,
+		emailEnabled: false,
+		emailRecipient: '',
+		smtpHost: '',
+		smtpPort: 587,
+		telegramEnabled: false,
+		telegramChatId: ''
+	};
 }

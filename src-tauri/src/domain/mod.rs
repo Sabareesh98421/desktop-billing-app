@@ -179,6 +179,21 @@ pub struct Invoice {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationSettings {
+    pub push_enabled: bool,
+    pub alert_on_low_stock: bool,
+    pub alert_on_out_of_stock: bool,
+    pub daily_summary: bool,
+    pub email_enabled: bool,
+    pub email_recipient: String,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub telegram_enabled: bool,
+    pub telegram_chat_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthStatus {
