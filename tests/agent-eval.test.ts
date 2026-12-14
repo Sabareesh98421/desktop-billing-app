@@ -118,7 +118,8 @@ describe('Agent query engine & internal self-eval', () => {
 		const res = runAgentQuery('show recent invoices', SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en-ta', NOW);
 		expect(res.summary).toContain('Sabareesh');
 		expect(res.summary).toContain('பில்கள்');
-		expect(res.sqlPreview).toContain('\nFROM invoices\n');
+		expect(res.sqlPreview).toContain('\nFROM invoices i\n');
+		expect(res.sqlPreview).toContain('deleted_at IS NULL');
 		expect(res.evalReport.status).toBe('pass');
 	});
 

@@ -62,6 +62,7 @@ export interface Party {
 	contact: string;
 	openingBalanceMinor: MinorUnits;
 	createdAt: string;
+	deletedAt?: string | null;
 }
 
 export interface NewProduct {
@@ -88,6 +89,7 @@ export interface Product {
 	taxRateBps: number; // basis points (e.g., 1800 = 18.00%)
 	reorderLevel: number;
 	stockOnHand: number;
+	deletedAt?: string | null;
 }
 
 export interface StockMovement {
@@ -173,6 +175,7 @@ export interface Invoice {
 	status: InvoiceStatus;
 	reversalOfId: string | null;
 	createdAt: string;
+	deletedAt?: string | null;
 }
 
 export interface NotificationSettings {

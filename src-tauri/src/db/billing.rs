@@ -47,7 +47,7 @@ impl DbPool {
         let pool = self.sqlite_pool()?;
         let rows = sqlx::query(
             "SELECT id, name, party_type, contact, opening_balance_minor, created_at \
-             FROM parties ORDER BY name COLLATE NOCASE, id",
+             FROM parties WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE, id",
         )
         .fetch_all(pool)
         .await?;
@@ -82,7 +82,9 @@ impl DbPool {
         let pool = self.sqlite_pool()?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
-        let party_row = sqlx::query("SELECT name, opening_balance_minor FROM parties WHERE id = ?")
+        let party_row = sqlx::query(
+            "SELECT name, opening_balance_minor FROM parties WHERE id = ? AND deleted_at IS NULL",
+        )
             .bind(&input.party_id)
             .fetch_optional(&mut *tx)
             .await?
@@ -102,7 +104,7 @@ impl DbPool {
         let mut snapshots: HashMap<String, ProductSnapshot> = HashMap::new();
         for (&product_id, &needed) in &required_qty {
             let prod_row = sqlx::query(
-                "SELECT sku, name, unit, unit_price_minor, tax_rate_bps FROM products WHERE id = ?",
+                "SELECT sku, name, unit, unit_price_minor, tax_rate_bps FROM products WHERE id = ? AND deleted_at IS NULL",
             )
             .bind(product_id)
             .fetch_optional(&mut *tx)
@@ -110,7 +112,7 @@ impl DbPool {
             .ok_or_else(|| AppError::Validation("Product not found".to_string()))?;
 
             let current_stock: i64 = sqlx::query(
-                "SELECT COALESCE(SUM(quantity_delta), 0) FROM stock_movements WHERE product_id = ?",
+                "SELECT COALESCE(SUM(quantity_delta), 0) FROM stock_movements WHERE product_id = ? AND deleted_at IS NULL",
             )
             .bind(product_id)
             .fetch_one(&mut *tx)
@@ -143,8 +145,12 @@ impl DbPool {
         let mut grand_total_minor: i64 = 0;
         let mut line_views = Vec::with_capacity(input.lines.len());
 
-        if settings.gst_scope == GstScope::WholeBill && input.tax_mode != InvoiceTaxMode::None {
-            let bill_rate_bps = default_slab_rate_bps(settings);
+        if settings.gst_scope == GstScope::WholeBill {
+            let bill_rate_bps = if input.tax_mode == InvoiceTaxMode::None {
+                0
+            } else {
+                default_slab_rate_bps(settings)
+            };
             let is_interstate = input.tax_mode == InvoiceTaxMode::InterState;
             let mut gross_bill_minor: i64 = 0;
 
@@ -277,7 +283,7 @@ impl DbPool {
         if grand_total_minor > 0 {
             let prev_balance: i64 = sqlx::query(
                 "SELECT running_balance_minor FROM ledger_entries \
-                 WHERE party_id = ? ORDER BY rowid DESC LIMIT 1",
+                 WHERE party_id = ? AND deleted_at IS NULL ORDER BY rowid DESC LIMIT 1",
             )
             .bind(&input.party_id)
             .fetch_optional(&mut *tx)
@@ -321,6 +327,22 @@ impl DbPool {
         })
     }
 
+    pub(crate) async fn soft_delete_party(&self, party_id: &str) -> AppResult<()> {
+        let pool = self.sqlite_pool()?;
+        let now = Utc::now().to_rfc3339();
+        let res = sqlx::query(
+            "UPDATE parties SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(&now)
+        .bind(party_id)
+        .execute(pool)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(AppError::Validation("Customer / party not found".to_string()));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn select_invoices(&self) -> AppResult<Vec<Invoice>> {
         let pool = self.sqlite_pool()?;
         let rows = sqlx::query(
@@ -329,6 +351,7 @@ impl DbPool {
                     i.status, i.reversal_of_id, i.created_at \
              FROM invoices i \
              JOIN parties p ON p.id = i.party_id \
+             WHERE i.deleted_at IS NULL \
              ORDER BY i.rowid DESC",
         )
         .fetch_all(pool)
@@ -342,7 +365,7 @@ impl DbPool {
                         il.quantity, il.unit_price_minor, il.tax_rate_bps, il.line_total_minor \
                  FROM invoice_lines il \
                  JOIN products pr ON pr.id = il.product_id \
-                 WHERE il.invoice_id = ?",
+                 WHERE il.invoice_id = ? AND il.deleted_at IS NULL",
             )
             .bind(&id)
             .fetch_all(pool)
@@ -401,7 +424,7 @@ impl DbPool {
                     i.subtotal_minor, i.tax_total_minor, i.grand_total_minor, i.status, i.reversal_of_id \
              FROM invoices i \
              JOIN parties p ON p.id = i.party_id \
-             WHERE i.id = ?",
+             WHERE i.id = ? AND i.deleted_at IS NULL",
         )
         .bind(original_invoice_id)
         .fetch_optional(&mut *tx)
@@ -422,7 +445,8 @@ impl DbPool {
             ));
         }
 
-        let already_reversed = sqlx::query("SELECT 1 FROM invoices WHERE reversal_of_id = ?")
+        let already_reversed =
+            sqlx::query("SELECT 1 FROM invoices WHERE reversal_of_id = ? AND deleted_at IS NULL")
             .bind(original_invoice_id)
             .fetch_optional(&mut *tx)
             .await?
@@ -444,7 +468,7 @@ impl DbPool {
             "SELECT il.product_id, pr.sku, pr.name, pr.unit, il.quantity, il.unit_price_minor, il.tax_rate_bps, il.line_total_minor \
              FROM invoice_lines il \
              JOIN products pr ON pr.id = il.product_id \
-             WHERE il.invoice_id = ?",
+             WHERE il.invoice_id = ? AND il.deleted_at IS NULL",
         )
         .bind(original_invoice_id)
         .fetch_all(&mut *tx)
@@ -531,7 +555,7 @@ impl DbPool {
         if grand_total_minor > 0 {
             let prev_balance: i64 = sqlx::query(
                 "SELECT running_balance_minor FROM ledger_entries \
-                 WHERE party_id = ? ORDER BY rowid DESC LIMIT 1",
+                 WHERE party_id = ? AND deleted_at IS NULL ORDER BY rowid DESC LIMIT 1",
             )
             .bind(&party_id)
             .fetch_optional(&mut *tx)

@@ -99,8 +99,11 @@
 		year: 'numeric'
 	}).format(new Date());
 
+	let activeProducts = $derived(products.filter((p) => !p.deletedAt));
+	let activeInvoices = $derived(invoices.filter((inv) => !inv.deletedAt));
+
 	let reversedInvoiceIds = $derived(
-		new Set(invoices.map((i) => i.reversalOfId).filter((id): id is string => Boolean(id)))
+		new Set(activeInvoices.map((i) => i.reversalOfId).filter((id): id is string => Boolean(id)))
 	);
 
 	function isSameLocalDay(iso: string, ref: Date): boolean {
@@ -114,7 +117,7 @@
 	}
 
 	let netInvoices = $derived(
-		invoices.filter(
+		activeInvoices.filter(
 			(inv) => inv.status === 'posted' && !inv.reversalOfId && !reversedInvoiceIds.has(inv.id)
 		)
 	);
@@ -127,8 +130,8 @@
 	});
 
 	let activeInvoiceCount = $derived(netInvoices.length);
-	let lowStockCount = $derived(products.filter((p) => getStockStatus(p) === 'Low').length);
-	let outOfStockCount = $derived(products.filter((p) => getStockStatus(p) === 'Out').length);
+	let lowStockCount = $derived(activeProducts.filter((p) => getStockStatus(p) === 'Low').length);
+	let outOfStockCount = $derived(activeProducts.filter((p) => getStockStatus(p) === 'Out').length);
 
 	let postedTotalMinor = $derived(
 		netInvoices.reduce((sum, inv) => sum + inv.grandTotalMinor, 0)
@@ -198,7 +201,8 @@
 		}
 		products = prodRes.data;
 		invoices = invRes.data;
-		if (invoices.length > 0 && !expandedId) expandedId = invoices[0].id;
+		const visible = invoices.filter((inv) => !inv.deletedAt);
+		if (visible.length > 0 && !expandedId) expandedId = visible[0].id;
 	}
 
 	function toggleRow(id: string) {
@@ -452,7 +456,7 @@
 					</p>
 				</div>
 				<span class="tabular-mono text-mono-sm text-on-surface-variant">
-					{Math.min(invoices.length, 8)} / {invoices.length}
+					{Math.min(activeInvoices.length, 8)} / {activeInvoices.length}
 				</span>
 			</div>
 
@@ -475,14 +479,14 @@
 									{tr('dashboard.loadingActivity')}
 								</td>
 							</tr>
-						{:else if invoices.length === 0}
+						{:else if activeInvoices.length === 0}
 							<tr>
 								<td colspan={6} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
 									{tr('dashboard.noInvoices')}
 								</td>
 							</tr>
 						{:else}
-							{#each invoices.slice(0, 8) as inv (inv.id)}
+							{#each activeInvoices.slice(0, 8) as inv (inv.id)}
 								{@const isOpen = expandedId === inv.id}
 								{@const isReversedOriginal = reversedInvoiceIds.has(inv.id)}
 								<tr

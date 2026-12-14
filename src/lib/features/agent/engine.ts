@@ -66,12 +66,13 @@ function pickText(lang: AppLanguage, promptHasTamil: boolean, en: string, ta: st
 }
 
 const ACTIVE_INVOICE_WHERE = [
-	"status = 'posted'",
+	'deleted_at IS NULL',
+	"  AND status = 'posted'",
 	'  AND reversal_of_id IS NULL',
 	'  AND id NOT IN (',
 	'    SELECT reversal_of_id',
 	'    FROM invoices',
-	'    WHERE reversal_of_id IS NOT NULL',
+	'    WHERE deleted_at IS NULL AND reversal_of_id IS NOT NULL',
 	'  )'
 ].join('\n');
 
@@ -85,11 +86,13 @@ export function prettifySql(sql: string): string {
 
 export function runAgentQuery(
 	rawPrompt: string,
-	products: Product[],
-	invoices: Invoice[],
+	rawProducts: Product[],
+	rawInvoices: Invoice[],
 	lang: AppLanguage = 'en',
 	now: Date = new Date()
 ): AgentQueryResult {
+	const products = rawProducts.filter((p) => !p.deletedAt);
+	const invoices = rawInvoices.filter((inv) => !inv.deletedAt);
 	const prompt = rawPrompt.trim();
 	const low = prompt.toLowerCase();
 	const promptTa = hasTamil(prompt);
@@ -188,8 +191,8 @@ export function runAgentQuery(
 			'  COALESCE(SUM(sm.quantity_delta), 0) AS stock_on_hand,',
 			'  p.unit_price_minor',
 			'FROM products p',
-			'LEFT JOIN stock_movements sm ON sm.product_id = p.id',
-			`WHERE p.sku = '${safeSku}'`,
+			'LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.deleted_at IS NULL',
+			`WHERE p.deleted_at IS NULL AND p.sku = '${safeSku}'`,
 			'GROUP BY p.id;'
 		].join('\n');
 		metrics = [
@@ -211,7 +214,8 @@ export function runAgentQuery(
 			'  COALESCE(SUM(sm.quantity_delta), 0) AS stock_on_hand,',
 			'  p.reorder_level',
 			'FROM products p',
-			'LEFT JOIN stock_movements sm ON sm.product_id = p.id',
+			'LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.deleted_at IS NULL',
+			'WHERE p.deleted_at IS NULL',
 			'GROUP BY p.id',
 			'HAVING stock_on_hand <= p.reorder_level',
 			'ORDER BY stock_on_hand ASC;'
@@ -278,7 +282,8 @@ export function runAgentQuery(
 			'  COUNT(DISTINCT p.id) AS total_skus,',
 			'  COALESCE(SUM(sm.quantity_delta), 0) AS total_units',
 			'FROM products p',
-			'LEFT JOIN stock_movements sm ON sm.product_id = p.id;'
+			'LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.deleted_at IS NULL',
+			'WHERE p.deleted_at IS NULL;'
 		].join('\n');
 		metrics = [
 			{ label: L('Total SKUs', 'மொத்த SKU'), value: `${totalSkus}` },
@@ -305,14 +310,15 @@ export function runAgentQuery(
 		expectedToken = `₹${formatMinorUnits(totalSalesMinor)}`;
 		sqlPreview = [
 			'SELECT',
-			'  id,',
-			'  party_name,',
-			'  grand_total_minor,',
-			'  status,',
-			'  created_at',
-			'FROM invoices',
-			`WHERE ${ACTIVE_INVOICE_WHERE}`,
-			'ORDER BY created_at DESC',
+			'  i.id,',
+			'  p.name AS party_name,',
+			'  i.grand_total_minor,',
+			'  i.status,',
+			'  i.created_at',
+			'FROM invoices i',
+			'JOIN parties p ON p.id = i.party_id',
+			`WHERE i.${ACTIVE_INVOICE_WHERE.replace(/\n  AND /g, '\n  AND i.')}`,
+			'ORDER BY i.created_at DESC',
 			'LIMIT 10;'
 		].join('\n');
 		const latest = netInvoices[0];
@@ -363,8 +369,8 @@ export function runAgentQuery(
 		expectedToken = `${totalUnits}`;
 		sqlPreview = [
 			'SELECT',
-			'  (SELECT COUNT(*) FROM products) AS skus,',
-			'  (SELECT COALESCE(SUM(quantity_delta), 0) FROM stock_movements) AS units,',
+			'  (SELECT COUNT(*) FROM products WHERE deleted_at IS NULL) AS skus,',
+			'  (SELECT COALESCE(SUM(sm.quantity_delta), 0) FROM stock_movements sm JOIN products p ON p.id = sm.product_id WHERE p.deleted_at IS NULL AND sm.deleted_at IS NULL) AS units,',
 			'  (',
 			'    SELECT COALESCE(SUM(grand_total_minor), 0)',
 			'    FROM invoices',

@@ -86,6 +86,15 @@ pub async fn adjust_stock(
     .await
 }
 
+pub async fn soft_delete_product(db: &DbPool, product_id: &str) -> AppResult<()> {
+    crate::services::auth::require_superadmin(db, "Deleting products").await?;
+    let id = product_id.trim();
+    if id.is_empty() {
+        return Err(AppError::Validation("Product ID is required".to_string()));
+    }
+    db.soft_delete_product(id).await
+}
+
 fn validate_new_product(input: &NewProduct) -> AppResult<()> {
     if input.sku.is_empty() {
         return Err(AppError::Validation("SKU is required".to_string()));

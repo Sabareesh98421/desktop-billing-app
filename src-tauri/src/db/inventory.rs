@@ -9,7 +9,7 @@ const PRODUCT_SELECT: &str = "
            p.tax_rate_bps, p.reorder_level,
            COALESCE(SUM(sm.quantity_delta), 0) AS stock_on_hand
     FROM products p
-    LEFT JOIN stock_movements sm ON sm.product_id = p.id
+    LEFT JOIN stock_movements sm ON sm.product_id = p.id AND sm.deleted_at IS NULL
 ";
 
 impl DbPool {
@@ -51,7 +51,9 @@ impl DbPool {
 
     pub(crate) async fn select_products(&self) -> AppResult<Vec<Product>> {
         let pool = self.phase_one_sqlite()?;
-        let query = format!("{PRODUCT_SELECT} GROUP BY p.id ORDER BY p.name COLLATE NOCASE, p.id");
+        let query = format!(
+            "{PRODUCT_SELECT} WHERE p.deleted_at IS NULL GROUP BY p.id ORDER BY p.name COLLATE NOCASE, p.id"
+        );
         let rows = sqlx::query(&query).fetch_all(pool).await?;
         rows.iter().map(product_from_row).collect()
     }
@@ -67,17 +69,18 @@ impl DbPool {
         let pool = self.phase_one_sqlite()?;
         let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
 
-        let product_exists = sqlx::query("SELECT 1 FROM products WHERE id = ?")
-            .bind(product_id)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .is_some();
+        let product_exists =
+            sqlx::query("SELECT 1 FROM products WHERE id = ? AND deleted_at IS NULL")
+                .bind(product_id)
+                .fetch_optional(&mut *transaction)
+                .await?
+                .is_some();
         if !product_exists {
             return Err(AppError::Validation("Product not found".to_string()));
         }
 
         let current_stock: i64 = sqlx::query(
-            "SELECT COALESCE(SUM(quantity_delta), 0) FROM stock_movements WHERE product_id = ?",
+            "SELECT COALESCE(SUM(quantity_delta), 0) FROM stock_movements WHERE product_id = ? AND deleted_at IS NULL",
         )
         .bind(product_id)
         .fetch_one(&mut *transaction)
@@ -115,10 +118,11 @@ impl DbPool {
     ) -> AppResult<Vec<StockMovement>> {
         let pool = self.phase_one_sqlite()?;
         let rows = sqlx::query(
-            "SELECT id, product_id, quantity_delta, reason, ref_id, created_at \
-             FROM stock_movements \
-             WHERE product_id = ? \
-             ORDER BY rowid ASC",
+            "SELECT sm.id, sm.product_id, sm.quantity_delta, sm.reason, sm.ref_id, sm.created_at \
+             FROM stock_movements sm \
+             JOIN products p ON p.id = sm.product_id \
+             WHERE sm.product_id = ? AND sm.deleted_at IS NULL AND p.deleted_at IS NULL \
+             ORDER BY sm.rowid ASC",
         )
         .bind(product_id)
         .fetch_all(pool)
@@ -143,9 +147,25 @@ impl DbPool {
         Ok(movements)
     }
 
+    pub(crate) async fn soft_delete_product(&self, product_id: &str) -> AppResult<()> {
+        let pool = self.phase_one_sqlite()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let res = sqlx::query(
+            "UPDATE products SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(&now)
+        .bind(product_id)
+        .execute(pool)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(AppError::Validation("Product not found".to_string()));
+        }
+        Ok(())
+    }
+
     async fn select_product(&self, product_id: &str) -> AppResult<Option<Product>> {
         let pool = self.phase_one_sqlite()?;
-        let query = format!("{PRODUCT_SELECT} WHERE p.id = ? GROUP BY p.id");
+        let query = format!("{PRODUCT_SELECT} WHERE p.id = ? AND p.deleted_at IS NULL GROUP BY p.id");
         let row = sqlx::query(&query)
             .bind(product_id)
             .fetch_optional(pool)

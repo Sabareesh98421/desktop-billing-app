@@ -34,7 +34,7 @@ impl DbPool {
         sqlx::query(
             "INSERT INTO users (id, name, mobile, role, is_active, created_at, updated_at) \
              VALUES (?, ?, ?, 'superadmin', 1, ?, ?) \
-             ON CONFLICT(mobile) DO UPDATE SET name = excluded.name, role = 'superadmin', is_active = 1, updated_at = excluded.updated_at",
+             ON CONFLICT(mobile) DO UPDATE SET name = excluded.name, role = 'superadmin', is_active = 1, deleted_at = NULL, updated_at = excluded.updated_at",
         )
         .bind(id)
         .bind(name)
@@ -77,7 +77,7 @@ impl DbPool {
     pub(crate) async fn has_superadmin(&self) -> AppResult<bool> {
         let pool = self.auth_sqlite()?;
         let row = sqlx::query(
-            "SELECT 1 FROM users WHERE role = 'superadmin' AND is_active = 1 LIMIT 1",
+            "SELECT 1 FROM users WHERE role = 'superadmin' AND is_active = 1 AND deleted_at IS NULL LIMIT 1",
         )
         .fetch_optional(pool)
         .await?;
@@ -130,7 +130,7 @@ impl DbPool {
         let pool = self.auth_sqlite()?;
         let rows = sqlx::query(
             "SELECT id, name, mobile, role, is_active, created_at \
-             FROM users ORDER BY CASE role WHEN 'superadmin' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, name COLLATE NOCASE",
+             FROM users WHERE deleted_at IS NULL ORDER BY CASE role WHEN 'superadmin' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, name COLLATE NOCASE",
         )
         .fetch_all(pool)
         .await?;
@@ -141,7 +141,7 @@ impl DbPool {
         let pool = self.auth_sqlite()?;
         let row = sqlx::query(
             "SELECT id, name, mobile, role, is_active, created_at \
-             FROM users WHERE mobile = ? AND is_active = 1 LIMIT 1",
+             FROM users WHERE mobile = ? AND is_active = 1 AND deleted_at IS NULL LIMIT 1",
         )
         .bind(mobile)
         .fetch_optional(pool)
@@ -300,10 +300,10 @@ impl DbPool {
     pub(crate) async fn select_active_session(&self, now: &str) -> AppResult<Option<AuthSession>> {
         let pool = self.auth_sqlite()?;
         let row = sqlx::query(
-            "SELECT s.id AS session_id, s.user_id, u.name AS user_name, u.mobile, s.role, s.safe_mode, s.expires_at \
+            "SELECT s.id AS session_id, s.user_id, u.name AS user_name, u.mobile, u.role, s.safe_mode, s.expires_at \
              FROM auth_sessions s \
              JOIN users u ON u.id = s.user_id \
-             WHERE s.revoked_at IS NULL AND s.expires_at > ? AND u.is_active = 1 \
+             WHERE s.revoked_at IS NULL AND s.expires_at > ? AND u.is_active = 1 AND u.deleted_at IS NULL \
              ORDER BY s.created_at DESC LIMIT 1",
         )
         .bind(now)

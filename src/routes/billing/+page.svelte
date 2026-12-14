@@ -110,6 +110,8 @@
 		return matches.slice(0, 8);
 	});
 
+	let isWholeBillGst = $derived(taxSettings.gstScope === 'whole-bill' && taxMode !== 'none');
+
 	let totals = $derived.by(() =>
 		calculateInvoiceTotals(
 			cart.map((item) => ({
@@ -140,7 +142,11 @@
 			if (taxRes.ok) taxSettings = taxRes.data;
 		};
 		window.addEventListener('desktop-billing:tax-changed', syncTax);
-		return () => window.removeEventListener('desktop-billing:tax-changed', syncTax);
+		window.addEventListener('focus', syncTax);
+		return () => {
+			window.removeEventListener('desktop-billing:tax-changed', syncTax);
+			window.removeEventListener('focus', syncTax);
+		};
 	});
 
 	onDestroy(() => {
@@ -950,10 +956,16 @@
 										₹{formatMinorUnits(item.product.unitPriceMinor)}
 									</td>
 									<td class="tabular-mono px-gutter-md py-gutter-sm text-right text-mono-sm text-on-surface-variant">
-										{taxMode === 'none' ? '0%' : formatTaxRate(item.product.taxRateBps)}
+										{#if taxMode === 'none'}
+											0%
+										{:else if isWholeBillGst}
+											<span class="rounded-sm bg-surface-container px-1.5 py-0.5 text-label-sm">Bill</span>
+										{:else}
+											{formatTaxRate(item.product.taxRateBps)}
+										{/if}
 									</td>
 									<td class="tabular-mono px-gutter-md py-gutter-sm text-right text-mono-md font-semibold text-on-surface">
-										₹{formatMinorUnits(bd.totalMinor)}
+										₹{formatMinorUnits(taxSettings.gstScope === 'whole-bill' ? item.product.unitPriceMinor * item.quantity : bd.totalMinor)}
 									</td>
 									<td class="px-gutter-sm py-gutter-sm text-center">
 										<button
@@ -970,14 +982,23 @@
 									<tr class="bg-surface-container-low">
 										<td colspan={7} class="px-gutter-xl py-gutter-sm text-body-sm text-on-surface-variant">
 											<div class="tabular-mono flex flex-wrap items-center gap-gutter-lg text-mono-sm">
-												<span>Taxable: ₹{formatMinorUnits(bd.taxableMinor)}</span>
-												{#if taxMode === 'intra-state'}
-													<span>SGST: +₹{formatMinorUnits(bd.sgstMinor)}</span>
-													<span>CGST: +₹{formatMinorUnits(bd.cgstMinor)}</span>
-												{:else if taxMode === 'inter-state'}
-													<span>IGST: +₹{formatMinorUnits(bd.igstMinor)}</span>
+												{#if isWholeBillGst}
+													<span>Line Amount: ₹{formatMinorUnits(item.product.unitPriceMinor * item.quantity)}</span>
+													<span>
+														{taxSettings.pricingMode === 'inclusive'
+															? `GST (${formatTaxRate(getDefaultSlabRateBps(taxSettings))}) included in Whole Bill total`
+															: `GST (${formatTaxRate(getDefaultSlabRateBps(taxSettings))}) applied once on Whole Bill subtotal`}
+													</span>
 												{:else}
-													<span>Non-GST Bill (₹0.00 tax)</span>
+													<span>Taxable: ₹{formatMinorUnits(bd.taxableMinor)}</span>
+													{#if taxMode === 'intra-state'}
+														<span>SGST: +₹{formatMinorUnits(bd.sgstMinor)}</span>
+														<span>CGST: +₹{formatMinorUnits(bd.cgstMinor)}</span>
+													{:else if taxMode === 'inter-state'}
+														<span>IGST: +₹{formatMinorUnits(bd.igstMinor)}</span>
+													{:else}
+														<span>Non-GST Bill (₹0.00 tax)</span>
+													{/if}
 												{/if}
 											</div>
 										</td>

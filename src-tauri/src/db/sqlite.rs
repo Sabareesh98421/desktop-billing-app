@@ -43,6 +43,7 @@ pub async fn connect_sqlite(cfg: &DatabaseConfig) -> AppResult<SqlitePool> {
     let options = SqliteConnectOptions::from_str(&url)?
         .create_if_missing(true)
         .foreign_keys(true)
+        .pragma("recursive_triggers", "ON")
         .journal_mode(SqliteJournalMode::Wal);
 
     let max_conns = if is_memory || url.contains(":memory:") {

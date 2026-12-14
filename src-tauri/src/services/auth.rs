@@ -199,6 +199,32 @@ pub async fn ensure_not_safe_mode(db: &DbPool, action: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Strictly requires an active full Superadmin session (blocks Admin, Accountant, Cashier, Safe Mode, and logged-out users).
+pub async fn require_superadmin(db: &DbPool, action: &str) -> AppResult<AuthSession> {
+    if !db.has_superadmin().await? {
+        return Err(AppError::Unauthorized(format!(
+            "Superadmin account is not configured. Configure SUPERADMIN_MOBILE and SUPERADMIN_BOOTSTRAP_OTP in .env before performing {action}."
+        )));
+    }
+    let now = Utc::now().to_rfc3339();
+    let Some(session) = db.select_active_session(&now).await? else {
+        return Err(AppError::Unauthorized(format!(
+            "Only Superadmin can perform {action}. Sign in with a Superadmin OTP."
+        )));
+    };
+    if session.safe_mode {
+        return Err(AppError::Unauthorized(format!(
+            "Safe Mode cannot perform {action}. Sign in with a full Superadmin OTP."
+        )));
+    }
+    if session.role != UserRole::Superadmin {
+        return Err(AppError::Unauthorized(format!(
+            "Permission denied: only Superadmin can perform {action}."
+        )));
+    }
+    Ok(session)
+}
+
 async fn require_full_admin(db: &DbPool) -> AppResult<AuthSession> {
     let now = Utc::now().to_rfc3339();
     let Some(session) = db.select_active_session(&now).await? else {

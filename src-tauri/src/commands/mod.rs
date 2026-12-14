@@ -167,3 +167,13 @@ pub async fn issue_otp_for_user(
 ) -> AppResult<IssuedOtp> {
     auth::issue_otp_for_user(&state.db, &mobile).await
 }
+
+#[tauri::command]
+pub async fn soft_delete_product(state: State<'_, AppState>, product_id: String) -> AppResult<()> {
+    inventory::soft_delete_product(&state.db, &product_id).await
+}
+
+#[tauri::command]
+pub async fn soft_delete_party(state: State<'_, AppState>, party_id: String) -> AppResult<()> {
+    billing::soft_delete_party(&state.db, &party_id).await
+}

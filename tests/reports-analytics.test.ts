@@ -89,4 +89,18 @@ describe('Reports Metric & Chart Analytics', () => {
 		expect(a.topSkus[0].stockValueMinor).toBe(300000);
 		expect(a.topSkus[0].widthPct).toBe(100);
 	});
+
+	it('excludes soft-deleted (deletedAt != null) products and invoices from analytics', () => {
+		const withDeletedProducts = [
+			...PRODUCTS,
+			{ ...PRODUCTS[0], id: 'p-del', sku: 'DEL-1', stockOnHand: 99, deletedAt: '2026-12-14T10:00:00Z' }
+		];
+		const withDeletedInvoices = [
+			...INVOICES,
+			{ ...INVOICES[0], id: 'i-del', grandTotalMinor: 999900, deletedAt: '2026-12-14T10:00:00Z' }
+		];
+		const a = computeReportsAnalytics(withDeletedProducts, withDeletedInvoices, NOW);
+		expect(a.totalSkus).toBe(2);
+		expect(a.grandSalesMinor).toBe(118000);
+	});
 });

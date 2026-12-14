@@ -2,12 +2,14 @@ use desktop_billing_app_lib::{
     config::{DatabaseConfig, DbDriver},
     db::DbPool,
     domain::{
-        InvoiceStatus, InvoiceTaxMode, NewInvoice, NewInvoiceLine, NewParty, NewProduct, PartyType,
+        GstScope, InvoiceStatus, InvoiceTaxMode, NewInvoice, NewInvoiceLine, NewParty, NewProduct,
+        PartyType,
     },
     error::AppError,
     services::{
         billing::{create_invoice, create_party, list_invoices, reverse_invoice},
         inventory::{adjust_stock, create_product, list_products},
+        settings::{default_tax_settings, save_tax_settings},
     },
 };
 use sqlx::Row;
@@ -234,4 +236,106 @@ async fn create_invoice_supports_igst_and_non_gst_modes() {
     assert_eq!(non_gst_inv.tax_total_minor, 0);
     assert_eq!(non_gst_inv.grand_total_minor, 100_000);
     assert_eq!(non_gst_inv.lines[0].tax_rate_bps, 0);
+}
+
+#[tokio::test]
+async fn create_and_reverse_whole_bill_gst_and_rounded_non_gst_invoices() {
+    let db = memory_db().await;
+
+    let mut whole_bill_settings = default_tax_settings();
+    whole_bill_settings.gst_scope = GstScope::WholeBill;
+    whole_bill_settings.round_to_rupee = true;
+    save_tax_settings(&db, whole_bill_settings.clone())
+        .await
+        .expect("whole-bill settings should save");
+
+    let customer = create_party(
+        &db,
+        NewParty {
+            name: "Whole Bill Buyer".to_string(),
+            party_type: PartyType::Customer,
+            contact: "9999999999".to_string(),
+            opening_balance_minor: 0,
+        },
+    )
+    .await
+    .unwrap();
+
+    // Two products with different per-item GST slabs (5% and 12%)
+    let p1 = create_product(
+        &db,
+        NewProduct {
+            sku: "WB-01".to_string(),
+            name: "Item A".to_string(),
+            unit: "pcs".to_string(),
+            unit_price_minor: 1_040, // ₹10.40
+            tax_rate_bps: 500,       // 5% (ignored in WholeBill mode)
+            reorder_level: 1,
+        },
+    )
+    .await
+    .unwrap();
+    let p2 = create_product(
+        &db,
+        NewProduct {
+            sku: "WB-02".to_string(),
+            name: "Item B".to_string(),
+            unit: "pcs".to_string(),
+            unit_price_minor: 1_040, // ₹10.40
+            tax_rate_bps: 1_200,     // 12% (ignored in WholeBill mode)
+            reorder_level: 1,
+        },
+    )
+    .await
+    .unwrap();
+    adjust_stock(&db, &p1.id, 10, "Opening").await.unwrap();
+    adjust_stock(&db, &p2.id, 10, "Opening").await.unwrap();
+
+    // 1. Whole-Bill GST: base ₹20.80 (2080) @ default 18% = tax 374 paise -> raw 2454 -> rounds to ₹25.00 (2500)
+    let wb_inv = create_invoice(
+        &db,
+        NewInvoice {
+            party_id: customer.id.clone(),
+            tax_mode: InvoiceTaxMode::IntraState,
+            lines: vec![
+                NewInvoiceLine { product_id: p1.id.clone(), quantity: 1 },
+                NewInvoiceLine { product_id: p2.id.clone(), quantity: 1 },
+            ],
+        },
+    )
+    .await
+    .expect("whole-bill invoice should succeed");
+    assert_eq!(wb_inv.subtotal_minor, 2_080);
+    assert_eq!(wb_inv.tax_total_minor, 374);
+    assert_eq!(wb_inv.grand_total_minor, 2_500);
+    assert_eq!(wb_inv.lines[0].tax_rate_bps, 1_800);
+    assert_eq!(wb_inv.lines[0].line_total_minor, 1_040);
+
+    // 2. Whole-Bill Non-GST + round_to_rupee: ₹10.40 + ₹10.40 = ₹20.80 -> rounds ONCE to ₹21.00 (2100), not ₹20.00
+    let non_gst = create_invoice(
+        &db,
+        NewInvoice {
+            party_id: customer.id.clone(),
+            tax_mode: InvoiceTaxMode::None,
+            lines: vec![
+                NewInvoiceLine { product_id: p1.id.clone(), quantity: 1 },
+                NewInvoiceLine { product_id: p2.id.clone(), quantity: 1 },
+            ],
+        },
+    )
+    .await
+    .expect("whole-bill non-gst should succeed");
+    assert_eq!(non_gst.subtotal_minor, 2_080);
+    assert_eq!(non_gst.tax_total_minor, 0);
+    assert_eq!(non_gst.grand_total_minor, 2_100);
+
+    // 3. Switch settings back to PerProduct, then reverse the Whole-Bill invoice — must negate stored totals cleanly
+    whole_bill_settings.gst_scope = GstScope::PerProduct;
+    save_tax_settings(&db, whole_bill_settings).await.unwrap();
+    let rev = reverse_invoice(&db, &wb_inv.id)
+        .await
+        .expect("whole-bill reversal should succeed");
+    assert_eq!(rev.subtotal_minor, -2_080);
+    assert_eq!(rev.tax_total_minor, -374);
+    assert_eq!(rev.grand_total_minor, -2_500);
 }

@@ -75,3 +75,12 @@ pub async fn reverse_invoice(db: &DbPool, invoice_id: &str) -> AppResult<Invoice
     }
     db.append_invoice_reversal(id).await
 }
+
+pub async fn soft_delete_party(db: &DbPool, party_id: &str) -> AppResult<()> {
+    crate::services::auth::require_superadmin(db, "Deleting parties").await?;
+    let id = party_id.trim();
+    if id.is_empty() {
+        return Err(AppError::Validation("Party ID is required".to_string()));
+    }
+    db.soft_delete_party(id).await
+}

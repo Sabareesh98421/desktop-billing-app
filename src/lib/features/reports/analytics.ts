@@ -46,10 +46,13 @@ function localDateKey(d: Date): string {
 }
 
 export function computeReportsAnalytics(
-	products: Product[],
-	invoices: Invoice[],
+	rawProducts: Product[],
+	rawInvoices: Invoice[],
 	now: Date = new Date()
 ): ReportsAnalytics {
+	const products = rawProducts.filter((p) => !p.deletedAt);
+	const invoices = rawInvoices.filter((inv) => !inv.deletedAt);
+
 	const reversedIds = new Set(
 		invoices.map((i) => i.reversalOfId).filter((id): id is string => Boolean(id))
 	);

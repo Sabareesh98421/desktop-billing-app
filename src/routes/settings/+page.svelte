@@ -407,7 +407,7 @@
 	}
 
 	async function handleSave() {
-		if (saving) return;
+		if (saving || loading || offlineNotice) return;
 		saveError = '';
 		saveMessage = '';
 		saveGeneralPreferences(general);
@@ -430,12 +430,20 @@
 			};
 			saving = true;
 			const notifRes = await saveNotificationSettings(notifPayload);
-			saving = false;
 			if (!notifRes.ok) {
+				saving = false;
 				saveError = notifRes.error.message;
 				return;
 			}
 			notifications = notifRes.data;
+			if (formulasValid) {
+				const taxRes = await saveTaxSettings(settings);
+				if (taxRes.ok) {
+					settings = taxRes.data;
+					window.dispatchEvent(new Event('desktop-billing:tax-changed'));
+				}
+			}
+			saving = false;
 			saveMessage = 'Alert & notification settings saved.';
 			return;
 		}

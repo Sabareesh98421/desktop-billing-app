@@ -170,9 +170,9 @@ export function calculateInvoiceTotals(
 	taxMode: InvoiceTaxMode,
 	settings: TaxSettings
 ): { taxable: number; sgst: number; cgst: number; igst: number; total: number } {
-	if (settings.gstScope === 'whole-bill' && taxMode !== 'none') {
+	if (settings.gstScope === 'whole-bill') {
 		const billBase = lines.reduce((sum, l) => sum + l.unitPriceMinor * l.quantity, 0);
-		const billRate = getDefaultSlabRateBps(settings);
+		const billRate = taxMode === 'none' ? 0 : getDefaultSlabRateBps(settings);
 		const g = calculateGstBreakdown(billBase, billRate, taxMode === 'inter-state', settings);
 		return {
 			taxable: g.taxableMinor,
