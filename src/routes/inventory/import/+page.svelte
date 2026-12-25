@@ -4,7 +4,9 @@
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
+	import FileText from '@lucide/svelte/icons/file-text';
 	import FileUp from '@lucide/svelte/icons/file-up';
+	import ImageIcon from '@lucide/svelte/icons/image';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import X from '@lucide/svelte/icons/x';
@@ -26,13 +28,16 @@
 	} from '$lib/features/inventory';
 	import {
 		analyzeImportMatrix,
-		parseCsvMatrix,
 		parseMoneyToMinor,
-		parseXlsxMatrix,
+		parseSpreadsheetWorkbook,
 		type CanonicalColumn,
 		type ExtractedImportRow,
-		type ImportAnalysis
+		type ImportAnalysis,
+		type WorkbookSheet
 	} from '$lib/features/inventory/import-engine';
+	import { detectImageFormat, extractImageText } from '$lib/features/inventory/ocr-client';
+	import { parsePdfDocument } from '$lib/features/inventory/pdf-parser';
+	import { parseTextToImportMatrix, type BillMetadata } from '$lib/features/inventory/text-parser';
 
 	const COLUMN_OPTIONS: { value: CanonicalColumn; label: string }[] = [
 		{ value: 'sku', label: 'SKU / Code' },
@@ -51,12 +56,21 @@
 	const PAGE_SIZE = 8;
 
 	let existingProducts = $state<Product[]>([]);
+	let workbookSheets = $state<WorkbookSheet[]>([]);
+	let activeSheetIndex = $state(0);
 	let rawMatrix = $state<string[][]>([]);
 	let columnOverrides = $state<Record<number, CanonicalColumn>>({});
 	let analysis = $state<ImportAnalysis | null>(null);
 	let rows = $state<ExtractedImportRow[]>([]);
 	let expandedRowId = $state<string | null>(null);
 	let showSchemaMapper = $state(false);
+	let showRawTextEditor = $state(false);
+	let rawExtractedText = $state('');
+	let sourceKind = $state<'spreadsheet' | 'pdf' | 'image'>('spreadsheet');
+	let sourceBadge = $state('');
+	let previewDataUrl = $state<string | null>(null);
+	let previewZoomed = $state(false);
+	let isDragging = $state(false);
 	let pageIndex = $state(0);
 	let stateHydrated = $state(false);
 
@@ -141,12 +155,49 @@
 		if (res.ok) existingProducts = res.data;
 	}
 
+	function applyMetadataDefaults(meta: BillMetadata) {
+		if (!supplierName.trim() && meta.supplierName) supplierName = meta.supplierName;
+		if (!billRef.trim() && meta.billRef) billRef = meta.billRef;
+		if (meta.billDate) billDate = meta.billDate;
+	}
+
 	function rebuildAnalysis() {
 		if (rawMatrix.length === 0) return;
 		const next = analyzeImportMatrix(rawMatrix, existingProducts, columnOverrides);
 		analysis = next;
 		rows = next.rows;
 		pageIndex = 0;
+		applyMetadataDefaults(next.metadata);
+	}
+
+	function selectSheet(index: number) {
+		if (index < 0 || index >= workbookSheets.length) return;
+		activeSheetIndex = index;
+		columnOverrides = {};
+		rawMatrix = workbookSheets[index].matrix;
+		rebuildAnalysis();
+	}
+
+	function reparseExtractedText() {
+		fileError = '';
+		const parsed = parseTextToImportMatrix(rawExtractedText);
+		if (parsed.matrix.length < 2) {
+			fileError = 'Could not detect product line items from the edited text. Include at least a product name, quantity, and rate.';
+			return;
+		}
+		columnOverrides = {};
+		rawMatrix = parsed.matrix;
+		applyMetadataDefaults(parsed.metadata);
+		rebuildAnalysis();
+	}
+
+	function readFileAsDataUrl(file: File): Promise<string> {
+		return new Promise((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(String(reader.result ?? ''));
+			reader.onerror = () => reject(new Error('Failed to preview image.'));
+			reader.readAsDataURL(file);
+		});
 	}
 
 	function updateColumnMapping(colIdx: number, mapped: CanonicalColumn) {
@@ -154,17 +205,20 @@
 		rebuildAnalysis();
 	}
 
-	async function handleFileSelect(event: Event) {
+	async function processFile(file: File) {
 		fileError = '';
 		importResult = '';
 		rows = [];
 		analysis = null;
 		rawMatrix = [];
+		workbookSheets = [];
+		activeSheetIndex = 0;
 		columnOverrides = {};
-
-		const input = event.currentTarget as HTMLInputElement;
-		const file = input.files?.[0];
-		if (!file) return;
+		rawExtractedText = '';
+		previewDataUrl = null;
+		previewZoomed = false;
+		showRawTextEditor = false;
+		sourceBadge = '';
 
 		if (file.size > appConfig.storage.maxImportFileBytes) {
 			fileError = 'File exceeds the 10 MB security size limit.';
@@ -179,37 +233,148 @@
 		const lower = file.name.toLowerCase();
 		parsing = true;
 
-		if (lower.endsWith('.csv')) {
-			const res = await tryAsync(() => file.text());
+		const bufRes = await tryAsync(() => file.arrayBuffer());
+		if (!bufRes.ok) {
+			parsing = false;
+			fileError = 'Could not read selected file.';
+			return;
+		}
+		const bytes = new Uint8Array(bufRes.data);
+		const isSpreadsheet =
+			lower.endsWith('.xlsx') ||
+			lower.endsWith('.xls') ||
+			lower.endsWith('.csv') ||
+			lower.endsWith('.tsv');
+		const isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
+		const imageFormat = detectImageFormat(bytes);
+		const isImage =
+			imageFormat !== null ||
+			/\.(png|jpe?g|webp|bmp)$/i.test(lower) ||
+			file.type.startsWith('image/');
+
+		if (isSpreadsheet) {
+			sourceKind = 'spreadsheet';
+			const res = await tryAsync(() => parseSpreadsheetWorkbook(bytes, file.name));
 			parsing = false;
 			if (!res.ok) {
-				fileError = 'Could not read CSV file.';
+				fileError = `Could not parse spreadsheet: ${res.error.message}`;
 				return;
 			}
-			rawMatrix = parseCsvMatrix(res.data);
-		} else if (lower.endsWith('.xlsx')) {
-			const res = await tryAsync(async () => {
-				const buf = await file.arrayBuffer();
-				return parseXlsxMatrix(new Uint8Array(buf));
-			});
-			parsing = false;
-			if (!res.ok) {
-				fileError = `Could not parse Excel (.xlsx) file: ${res.error.message}`;
+			workbookSheets = res.data;
+			if (workbookSheets.length === 0 || workbookSheets[0].matrix.length < 2) {
+				fileError = 'Spreadsheet must include a header row and at least one product row.';
 				return;
 			}
-			rawMatrix = res.data;
-		} else {
-			parsing = false;
-			fileError =
-				'Excel (.xlsx) and CSV files parse instantly offline. PDF and bill-photo OCR parsers are tracked in Issue #5.';
+			sourceBadge = workbookSheets.length > 1 ? `${workbookSheets.length} sheets` : 'Spreadsheet';
+			rawMatrix = workbookSheets[0].matrix;
+			rebuildAnalysis();
 			return;
 		}
 
-		if (rawMatrix.length < 2) {
-			fileError = 'Spreadsheet must include a header row and at least one product row.';
+		if (isPdf) {
+			sourceKind = 'pdf';
+			const res = await tryAsync(() =>
+				parsePdfDocument(bytes, {
+					ocrImage: async (pngBytes, pageLabel) => {
+						const ocrRes = await extractImageText(pngBytes, pageLabel);
+						if (!ocrRes.ok) throw ocrRes.error;
+						return ocrRes.data.text;
+					}
+				})
+			);
+			parsing = false;
+			if (!res.ok) {
+				fileError = `Could not parse PDF: ${res.error.message}`;
+				return;
+			}
+			rawExtractedText = res.data.rawText;
+			previewDataUrl = res.data.previewDataUrl;
+			sourceBadge = res.data.engineNote;
+			applyMetadataDefaults(res.data.metadata);
+			if (res.data.matrix.length < 2) {
+				showRawTextEditor = true;
+				fileError =
+					res.data.rawText.trim().length > 0
+						? 'PDF text was extracted below, but no line-item table was detected automatically. Edit the text below and click Re-parse.'
+						: 'No selectable text or OCR text found in this PDF. Ensure OCR is available or paste/type lines below.';
+				return;
+			}
+			rawMatrix = res.data.matrix;
+			rebuildAnalysis();
 			return;
 		}
-		rebuildAnalysis();
+
+		if (isImage) {
+			sourceKind = 'image';
+			const previewRes = await tryAsync(() => readFileAsDataUrl(file));
+			if (previewRes.ok) previewDataUrl = previewRes.data;
+
+			if (!imageFormat) {
+				parsing = false;
+				fileError = 'Unsupported image format. Upload a PNG, JPG, WebP, or BMP bill photo.';
+				return;
+			}
+
+			const ocrRes = await extractImageText(bytes, file.name);
+			parsing = false;
+			if (!ocrRes.ok) {
+				showRawTextEditor = true;
+				fileError = `${ocrRes.error.message} You can also paste or type the bill lines below and click Re-parse.`;
+				return;
+			}
+
+			rawExtractedText = ocrRes.data.text;
+			sourceBadge = ocrRes.data.engine;
+			const parsed = parseTextToImportMatrix(ocrRes.data.text);
+			applyMetadataDefaults(parsed.metadata);
+
+			if (parsed.matrix.length < 2) {
+				showRawTextEditor = true;
+				fileError =
+					ocrRes.data.warnings[0] ??
+					'OCR text was extracted below, but line items could not be structured automatically. Clean up the lines below and click Re-parse.';
+				return;
+			}
+			rawMatrix = parsed.matrix;
+			rebuildAnalysis();
+			return;
+		}
+
+		parsing = false;
+		fileError =
+			'Unsupported file type. Upload Excel (.xlsx, .xls, .csv, .tsv), PDF (.pdf), or a bill image (.png, .jpg, .webp, .bmp).';
+	}
+
+	async function handleFileSelect(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		await processFile(file);
+		input.value = '';
+	}
+
+	function handleDrop(event: DragEvent) {
+		event.preventDefault();
+		isDragging = false;
+		const file = event.dataTransfer?.files?.[0];
+		if (file) void processFile(file);
+	}
+
+	function handlePaste(event: ClipboardEvent) {
+		const target = event.target as HTMLElement | null;
+		if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+		const items = event.clipboardData?.items;
+		if (!items) return;
+		for (const item of items) {
+			if (item.kind === 'file') {
+				const file = item.getAsFile();
+				if (file) {
+					event.preventDefault();
+					void processFile(file);
+					return;
+				}
+			}
+		}
 	}
 
 	function updateRowField(
@@ -335,7 +500,7 @@
 <svelte:head>
 	<title>{tr('import.title')} · Desktop Billing</title>
 </svelte:head>
-<svelte:window onkeydown={handleShortcut} />
+<svelte:window onkeydown={handleShortcut} onpaste={handlePaste} />
 
 <AppShell title={tr('import.title')} subtitle={tr('import.subtitle')} currentPath="/inventory/import">
 	<div class="flex flex-col gap-gutter-md">
@@ -358,18 +523,32 @@
 					</p>
 				</div>
 			</div>
-			{#if analysis}
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					class="rounded-sm bg-surface"
-					onclick={() => (showSchemaMapper = !showSchemaMapper)}
-				>
-					<SlidersHorizontal class="size-4" />
-					{showSchemaMapper ? tr('import.hideMapper') : tr('import.mapColumns')}
-				</Button>
-			{/if}
+			<div class="flex items-center gap-gutter-sm">
+				{#if rawExtractedText || sourceKind !== 'spreadsheet'}
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						class="rounded-sm bg-surface"
+						onclick={() => (showRawTextEditor = !showRawTextEditor)}
+					>
+						<FileText class="size-4" />
+						{showRawTextEditor ? 'Hide Extracted Text' : 'Edit Extracted Text'}
+					</Button>
+				{/if}
+				{#if analysis}
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						class="rounded-sm bg-surface"
+						onclick={() => (showSchemaMapper = !showSchemaMapper)}
+					>
+						<SlidersHorizontal class="size-4" />
+						{showSchemaMapper ? tr('import.hideMapper') : tr('import.mapColumns')}
+					</Button>
+				{/if}
+			</div>
 		</div>
 
 		{#if fileError}
@@ -390,41 +569,94 @@
 			<div class="flex flex-col justify-between gap-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg lg:col-span-7">
 				<label
 					for="bill-file-input"
-					class="flex cursor-pointer flex-col items-center justify-center gap-gutter-xs rounded-card border-2 border-dashed border-outline-variant bg-surface-container-low p-gutter-lg text-center transition-colors hover:border-primary"
+					ondragover={(e) => {
+						e.preventDefault();
+						isDragging = true;
+					}}
+					ondragleave={() => (isDragging = false)}
+					ondrop={handleDrop}
+					class="flex cursor-pointer flex-col items-center justify-center gap-gutter-xs rounded-card border-2 border-dashed p-gutter-lg text-center transition-colors {isDragging
+						? 'border-primary bg-primary-tint/30'
+						: 'border-outline-variant bg-surface-container-low hover:border-primary'}"
 				>
 					<FileUp class="size-7 text-primary" aria-hidden="true" />
 					<span class="font-heading text-title-md font-semibold text-on-surface">
 						{tr('import.dropTitle')}
 					</span>
 					<span class="text-body-sm text-on-surface-variant">
-						{tr('import.dropHint')} (<span class="tabular-mono">asset/inventory-sample.xlsx</span>)
+						Excel (<span class="tabular-mono">.xlsx, .xls, .csv</span>), PDF (<span class="tabular-mono">.pdf</span>), or bill image (<span class="tabular-mono">.png, .jpg, .webp</span>) · Drag, browse, or paste (<kbd class="tabular-mono">Ctrl+V</kbd>)
 					</span>
 					<input
 						id="bill-file-input"
 						type="file"
-						accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg"
+						accept=".xlsx,.xls,.csv,.tsv,.pdf,.png,.jpg,.jpeg,.webp,.bmp"
 						class="sr-only"
 						onchange={handleFileSelect}
 					/>
 				</label>
 
 				{#if fileName}
-					<div class="flex items-center justify-between gap-gutter-sm rounded-sm border border-primary/20 bg-primary-tint/50 px-gutter-md py-gutter-sm">
+					<div class="flex flex-wrap items-center justify-between gap-gutter-sm rounded-sm border border-primary/20 bg-primary-tint/50 px-gutter-md py-gutter-sm">
 						<div class="flex min-w-0 items-center gap-gutter-sm">
-							<FileSpreadsheet class="size-5 shrink-0 text-primary" aria-hidden="true" />
+							{#if sourceKind === 'image'}
+								<ImageIcon class="size-5 shrink-0 text-primary" aria-hidden="true" />
+							{:else if sourceKind === 'pdf'}
+								<FileText class="size-5 shrink-0 text-primary" aria-hidden="true" />
+							{:else}
+								<FileSpreadsheet class="size-5 shrink-0 text-primary" aria-hidden="true" />
+							{/if}
 							<div class="min-w-0">
 								<div class="truncate text-body-sm font-semibold text-on-surface">{fileName}</div>
 								<div class="tabular-mono text-mono-sm text-on-surface-variant">
 									{fileSizeLabel} · {activeRows.length} line items extracted
+									{#if sourceBadge}
+										· {sourceBadge}
+									{/if}
 									{#if analysis && analysis.skippedBlankRows > 0}
 										· {analysis.skippedBlankRows} blank rows cleaned
 									{/if}
 								</div>
 							</div>
 						</div>
-						<Badge class="bg-success-container text-on-success-container">
-							{parsing ? 'Parsing…' : 'Parsed'}
-						</Badge>
+						<div class="flex items-center gap-2">
+							{#if workbookSheets.length > 1}
+								<select
+									aria-label="Select worksheet"
+									value={activeSheetIndex}
+									onchange={(e) => selectSheet(Number(e.currentTarget.value))}
+									class="h-7 rounded-sm border border-outline-variant bg-surface px-2 text-label-sm text-on-surface"
+								>
+									{#each workbookSheets as sheet, idx (sheet.name + idx)}
+										<option value={idx}>{sheet.name}</option>
+									{/each}
+								</select>
+							{/if}
+							<Badge class="bg-success-container text-on-success-container">
+								{parsing ? 'Parsing…' : 'Parsed'}
+							</Badge>
+						</div>
+					</div>
+				{/if}
+
+				{#if previewDataUrl}
+					<div class="flex items-start justify-between gap-gutter-md rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+						<button
+							type="button"
+							onclick={() => (previewZoomed = !previewZoomed)}
+							class="cursor-pointer overflow-hidden rounded-sm border border-outline-variant bg-surface text-left"
+						>
+							<img
+								src={previewDataUrl}
+								alt={`Uploaded bill preview: ${fileName}`}
+								class={previewZoomed ? 'max-h-[480px] w-auto object-contain' : 'h-24 w-auto object-contain'}
+							/>
+						</button>
+						<div class="flex flex-1 flex-col items-end gap-1 text-right">
+							<span class="text-label-sm font-semibold text-on-surface">Uploaded Bill Preview</span>
+							<span class="text-body-sm text-on-surface-variant">
+								Click image to {previewZoomed ? 'shrink' : 'expand'} for visual verification
+							</span>
+						</div>
 					</div>
 				{/if}
 			</div>
@@ -502,6 +734,32 @@
 					</div>
 				</div>
 				<Badge class="bg-surface text-on-surface">Self-Check Eval</Badge>
+			</section>
+		{/if}
+
+		<!-- Editable Extracted Text (PDF / OCR) -->
+		{#if showRawTextEditor}
+			<section class="space-y-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg">
+				<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+					<div>
+						<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+							Extracted Document Text (PDF / Image OCR)
+						</h2>
+						<p class="text-body-sm text-on-surface-variant">
+							Fix any OCR typo or paste bill lines, then click Re-parse Text to refresh the table below.
+						</p>
+					</div>
+					<Button type="button" size="sm" class="rounded-sm" onclick={reparseExtractedText}>
+						Re-parse Text
+					</Button>
+				</div>
+				<textarea
+					rows={7}
+					bind:value={rawExtractedText}
+					aria-label="Extracted document text"
+					placeholder="SKU   Product Name   Qty   Rate   Amount&#10;PLM-101   UPVC Pipe 1in   10   245   2450"
+					class="tabular-mono w-full rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-mono-sm text-on-surface"
+				></textarea>
 			</section>
 		{/if}
 

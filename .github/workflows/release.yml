@@ -104,6 +104,7 @@ jobs:
             exit 1
           fi
           for f in "${FILES[@]}"; do
+            [[ "$(basename "$f")" == linuxdeploy* ]] && continue
             gh release upload "$TAG" "$f" --repo "${{ github.repository }}" --clobber
           done
 
@@ -150,5 +151,6 @@ jobs:
           shopt -s nullglob globstar
           FILES=(src-tauri/gen/android/app/build/outputs/apk/**/*.apk)
           for f in "${FILES[@]}"; do
+            [[ "$(basename "$f")" == linuxdeploy* ]] && continue
             gh release upload "$TAG" "$f" --repo "${{ github.repository }}" --clobber
           done

@@ -1,4 +1,11 @@
 import type { Product } from '../../domain';
+import { extractBillMetadataFromLines, type BillMetadata } from './text-parser';
+import { parseLegacyXlsWorkbook } from './xls-parser';
+
+export interface WorkbookSheet {
+	name: string;
+	matrix: string[][];
+}
 
 export type CanonicalColumn =
 	| 'sku'
@@ -60,6 +67,8 @@ export interface ImportAnalysis {
 	totalCheck: TotalRowCheck;
 	cleanedRowCount: number;
 	skippedBlankRows: number;
+	headerRowIndex: number;
+	metadata: BillMetadata;
 }
 
 /** Strip spreadsheet formula-injection prefixes and clean whitespace. */
@@ -151,17 +160,29 @@ function isTotalRowLabel(cells: string[]): string | null {
 	return null;
 }
 
-/** Parse RFC-4180 style CSV text into a 2D matrix of strings. */
+/** Parse RFC-4180 style CSV/TSV/semicolon-delimited text into a 2D matrix of strings. */
 export function parseCsvMatrix(text: string): string[][] {
+	const cleaned = text.replace(/^\uFEFF/, '');
+	const firstLine = cleaned.split(/\r?\n/, 1)[0] ?? '';
+	const tabCount = (firstLine.match(/\t/g) ?? []).length;
+	const commaCount = (firstLine.match(/,/g) ?? []).length;
+	const semiCount = (firstLine.match(/;/g) ?? []).length;
+	const delimiter =
+		tabCount > commaCount && tabCount >= semiCount
+			? '\t'
+			: semiCount > commaCount && semiCount > tabCount
+				? ';'
+				: ',';
+
 	const rows: string[][] = [];
 	let currentRow: string[] = [];
 	let currentCell = '';
 	let inQuotes = false;
 
-	for (let i = 0; i < text.length; i++) {
-		const ch = text[i];
+	for (let i = 0; i < cleaned.length; i++) {
+		const ch = cleaned[i];
 		if (inQuotes) {
-			if (ch === '"' && text[i + 1] === '"') {
+			if (ch === '"' && cleaned[i + 1] === '"') {
 				currentCell += '"';
 				i++;
 			} else if (ch === '"') {
@@ -171,7 +192,7 @@ export function parseCsvMatrix(text: string): string[][] {
 			}
 		} else if (ch === '"') {
 			inQuotes = true;
-		} else if (ch === ',') {
+		} else if (ch === delimiter) {
 			currentRow.push(currentCell);
 			currentCell = '';
 		} else if (ch === '\n') {
@@ -190,20 +211,130 @@ export function parseCsvMatrix(text: string): string[][] {
 	return rows;
 }
 
-/** Minimal zero-dependency XLSX (ZIP + XML) reader for Sheet 1. */
+function isZipArchive(bytes: Uint8Array): boolean {
+	return (
+		bytes.length >= 4 &&
+		bytes[0] === 0x50 &&
+		bytes[1] === 0x4b &&
+		bytes[2] === 0x03 &&
+		bytes[3] === 0x04
+	);
+}
+
+/** Zero-dependency multi-sheet XLSX (ZIP + XML) reader. */
+export async function parseXlsxWorkbook(
+	bytes: Uint8Array,
+	inflateRaw?: (compressed: Uint8Array) => Promise<Uint8Array> | Uint8Array
+): Promise<WorkbookSheet[]> {
+	const files = await unzipEntries(bytes, inflateRaw);
+	const lookup = (target: string) => {
+		const lower = target.replace(/^\/+/, '').toLowerCase();
+		for (const [key, val] of files.entries()) {
+			if (key.toLowerCase() === lower) return val;
+		}
+		return undefined;
+	};
+
+	const sharedXml = lookup('xl/sharedStrings.xml');
+	const sharedStrings = sharedXml ? parseSharedStrings(sharedXml) : [];
+	const workbookXml = lookup('xl/workbook.xml');
+	const relsXml = lookup('xl/_rels/workbook.xml.rels');
+
+	const sheetTargets = resolveWorkbookSheetTargets(workbookXml, relsXml, files);
+	const sheets: WorkbookSheet[] = [];
+	for (const target of sheetTargets) {
+		const xml = lookup(target.path);
+		if (!xml) continue;
+		const matrix = parseSheetXml(xml, sharedStrings);
+		if (matrix.length > 0) {
+			sheets.push({ name: target.name, matrix });
+		}
+	}
+
+	if (sheets.length === 0) {
+		throw new Error('Could not find any readable worksheet inside the Excel (.xlsx) file.');
+	}
+	return sheets;
+}
+
+/** Minimal zero-dependency XLSX (ZIP + XML) reader returning the first non-empty sheet. */
 export async function parseXlsxMatrix(
 	bytes: Uint8Array,
 	inflateRaw?: (compressed: Uint8Array) => Promise<Uint8Array> | Uint8Array
 ): Promise<string[][]> {
-	const files = await unzipEntries(bytes, inflateRaw);
-	const sharedXml = files.get('xl/sharedStrings.xml');
-	const sheetXml = files.get('xl/worksheets/sheet1.xml');
-	if (!sheetXml) {
-		throw new Error('Could not find worksheet sheet1.xml inside the Excel file.');
+	const sheets = await parseXlsxWorkbook(bytes, inflateRaw);
+	return sheets[0].matrix;
+}
+
+/** Unified offline spreadsheet parser supporting .xlsx, .xls (BIFF8/HTML/XML), .csv, and .tsv. */
+export async function parseSpreadsheetWorkbook(
+	bytes: Uint8Array,
+	fileName: string,
+	inflateRaw?: (compressed: Uint8Array) => Promise<Uint8Array> | Uint8Array
+): Promise<WorkbookSheet[]> {
+	const lower = fileName.toLowerCase();
+	if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
+		const text = new TextDecoder('utf-8').decode(bytes);
+		const matrix = parseCsvMatrix(text);
+		return matrix.length > 0 ? [{ name: fileName, matrix }] : [];
+	}
+	if (isZipArchive(bytes)) {
+		return parseXlsxWorkbook(bytes, inflateRaw);
+	}
+	if (lower.endsWith('.xls')) {
+		return parseLegacyXlsWorkbook(bytes);
+	}
+	if (lower.endsWith('.xlsx')) {
+		return parseXlsxWorkbook(bytes, inflateRaw);
+	}
+	throw new Error('Unsupported spreadsheet format. Use .xlsx, .xls, .csv, or .tsv.');
+}
+
+function resolveWorkbookSheetTargets(
+	workbookXml: string | undefined,
+	relsXml: string | undefined,
+	files: Map<string, string>
+): { name: string; path: string }[] {
+	const relMap = new Map<string, string>();
+	if (relsXml) {
+		const relRe = /<Relationship\b([^>]+)\/?>/gi;
+		let m: RegExpExecArray | null;
+		while ((m = relRe.exec(relsXml)) !== null) {
+			const attrs = m[1];
+			const id = attrs.match(/\bId="([^"]+)"/)?.[1];
+			const target = attrs.match(/\bTarget="([^"]+)"/)?.[1];
+			if (id && target) {
+				const normalized = target.startsWith('/')
+					? target.slice(1)
+					: target.startsWith('xl/')
+						? target
+						: `xl/${target.replace(/^\.\//, '')}`;
+				relMap.set(id, normalized);
+			}
+		}
 	}
 
-	const sharedStrings = sharedXml ? parseSharedStrings(sharedXml) : [];
-	return parseSheetXml(sheetXml, sharedStrings);
+	const ordered: { name: string; path: string }[] = [];
+	if (workbookXml) {
+		const sheetRe = /<sheet\b([^>]+)\/?>/gi;
+		let m: RegExpExecArray | null;
+		while ((m = sheetRe.exec(workbookXml)) !== null) {
+			const attrs = m[1];
+			const name = decodeXmlEntities(attrs.match(/\bname="([^"]+)"/)?.[1] ?? '');
+			const rid = attrs.match(/\br:id="([^"]+)"/)?.[1];
+			const path = rid ? relMap.get(rid) : undefined;
+			if (path) {
+				ordered.push({ name: name || `Sheet${ordered.length + 1}`, path });
+			}
+		}
+	}
+
+	if (ordered.length > 0) return ordered;
+
+	const fallbackPaths = [...files.keys()]
+		.filter((k) => /^xl\/worksheets\/[^/]+\.xml$/i.test(k))
+		.sort();
+	return fallbackPaths.map((path, i) => ({ name: `Sheet${i + 1}`, path }));
 }
 
 const MAX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024;
@@ -280,7 +411,13 @@ async function unzipEntries(
 		const name = decoder.decode(data.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
 		cdOffset += 46 + nameLen + extraLen + commentLen;
 
-		if (name !== 'xl/sharedStrings.xml' && name !== 'xl/worksheets/sheet1.xml') continue;
+		const lowerName = name.toLowerCase();
+		const isWanted =
+			lowerName === 'xl/sharedstrings.xml' ||
+			lowerName === 'xl/workbook.xml' ||
+			lowerName === 'xl/_rels/workbook.xml.rels' ||
+			/^xl\/worksheets\/[^/]+\.xml$/.test(lowerName);
+		if (!isWanted) continue;
 		if (uncompSize > MAX_UNCOMPRESSED_BYTES || compSize === 0xffffffff) {
 			throw new Error('Excel entry exceeds safety limits.');
 		}
@@ -368,15 +505,23 @@ function parseSheetXml(xml: string, sharedStrings: string[]): string[][] {
 			let value = '';
 			if (body) {
 				if (cellType === 'inlineStr') {
-					const t = body.match(/<t\b[^>]*>([\s\S]*?)<\/t>/);
-					value = t ? decodeXmlEntities(t[1]) : '';
+					const parts: string[] = [];
+					const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+					let tm: RegExpExecArray | null;
+					while ((tm = tRe.exec(body)) !== null) {
+						parts.push(decodeXmlEntities(tm[1]));
+					}
+					value = parts.join('');
 				} else {
 					const v = body.match(/<v>([\s\S]*?)<\/v>/);
 					if (v) {
-						value =
-							cellType === 's'
-								? (sharedStrings[Number(v[1])] ?? '')
-								: decodeXmlEntities(v[1]);
+						if (cellType === 's') {
+							value = sharedStrings[Number(v[1])] ?? '';
+						} else if (cellType === 'b') {
+							value = v[1] === '1' ? 'TRUE' : 'FALSE';
+						} else {
+							value = decodeXmlEntities(v[1]);
+						}
 					}
 				}
 			}
@@ -417,12 +562,37 @@ export function analyzeImportMatrix(
 				status: 'not-found'
 			},
 			cleanedRowCount: 0,
-			skippedBlankRows: matrix.length
+			skippedBlankRows: matrix.length,
+			headerRowIndex: 0,
+			metadata: { supplierName: '', billRef: '', billDate: '' }
 		};
 	}
 
-	const headers = nonEmpty[0].map((h) => cleanCellText(h));
-	const dataRows = nonEmpty.slice(1);
+	// Detect real table header row (skips supplier title / invoice preamble rows)
+	let headerRowIndex = 0;
+	let bestScore = -1;
+	const scanLimit = Math.min(nonEmpty.length, 12);
+	for (let r = 0; r < scanLimit; r++) {
+		const roles = new Set<CanonicalColumn>();
+		for (const cell of nonEmpty[r]) {
+			const role = inferColumnRole(cleanCellText(cell));
+			if (role !== 'ignore') roles.add(role);
+		}
+		const hasAnchor = roles.has('name') || roles.has('sku');
+		const score = roles.size * 2 + (hasAnchor ? 1 : 0);
+		if (roles.size >= 2 && score > bestScore) {
+			bestScore = score;
+			headerRowIndex = r;
+		}
+	}
+
+	const preambleLines = nonEmpty
+		.slice(0, headerRowIndex)
+		.map((r) => r.map(cleanCellText).filter(Boolean).join(' '));
+	const metadata = extractBillMetadataFromLines(preambleLines);
+
+	const headers = nonEmpty[headerRowIndex].map((h) => cleanCellText(h));
+	const dataRows = nonEmpty.slice(headerRowIndex + 1);
 	const columns: DetectedColumn[] = headers.map((header, index) => ({
 		index,
 		header,
@@ -571,6 +741,8 @@ export function analyzeImportMatrix(
 		rows: extracted,
 		totalCheck,
 		cleanedRowCount,
-		skippedBlankRows: matrix.length - nonEmpty.length
+		skippedBlankRows: matrix.length - nonEmpty.length,
+		headerRowIndex,
+		metadata
 	};
 }

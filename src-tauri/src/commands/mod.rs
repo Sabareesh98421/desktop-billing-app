@@ -6,7 +6,7 @@ use crate::domain::{
     NewProduct, NewUser, NotificationSettings, Party, Product, StockMovement, TaxSettings,
 };
 use crate::error::AppResult;
-use crate::services::{ai, auth, billing, inventory, settings};
+use crate::services::{ai, auth, billing, inventory, ocr, settings};
 
 pub struct AppState {
     pub db: DbPool,
@@ -166,6 +166,16 @@ pub async fn issue_otp_for_user(
     mobile: String,
 ) -> AppResult<IssuedOtp> {
     auth::issue_otp_for_user(&state.db, &mobile).await
+}
+
+#[tauri::command]
+pub async fn extract_image_text(
+    image_base64: String,
+    #[allow(unused_variables)] file_name: Option<String>,
+) -> AppResult<ocr::OcrExtractResult> {
+    tauri::async_runtime::spawn_blocking(move || ocr::extract_image_text(&image_base64))
+        .await
+        .map_err(|_| crate::error::AppError::Config("image OCR task failed".to_string()))?
 }
 
 #[tauri::command]

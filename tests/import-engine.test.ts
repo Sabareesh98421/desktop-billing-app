@@ -5,10 +5,47 @@ import {
 	analyzeImportMatrix,
 	inferColumnRole,
 	parseCsvMatrix,
+	parseSpreadsheetWorkbook,
 	parseXlsxMatrix
 } from '../src/lib/features/inventory/import-engine';
+import { detectImageFormat } from '../src/lib/features/inventory/ocr-client';
+import { parsePdfDocument } from '../src/lib/features/inventory/pdf-parser';
+import { parseTextToImportMatrix } from '../src/lib/features/inventory/text-parser';
 
-describe('import-engine (Excel parsing, schema inference, cleanup & total-row self-check)', () => {
+/** Builds a minimal valid single-page text PDF containing positioned invoice lines. */
+function buildSampleInvoicePdf(lines: string[]): Uint8Array {
+	const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+	const streamOps = [
+		'BT',
+		'/F1 11 Tf',
+		...lines.map((line, i) => `1 0 0 1 40 ${760 - i * 18} Tm (${esc(line)}) Tj`),
+		'ET'
+	].join('\n');
+
+	const objects = [
+		'1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+		'2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+		'3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+		'4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+		`5 0 obj\n<< /Length ${streamOps.length} >>\nstream\n${streamOps}\nendstream\nendobj\n`
+	];
+
+	let pdf = '%PDF-1.4\n';
+	const offsets: number[] = [0];
+	for (const obj of objects) {
+		offsets.push(pdf.length);
+		pdf += obj;
+	}
+	const xrefPos = pdf.length;
+	pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+	for (let i = 1; i < offsets.length; i++) {
+		pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+	}
+	pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+	return new TextEncoder().encode(pdf);
+}
+
+describe('import-engine (Excel, PDF & image OCR parsing, schema inference & total-row self-check)', () => {
 	it('parses the real openpyxl-generated asset/inventory-sample.xlsx without external deps', async () => {
 		const bytes = new Uint8Array(readFileSync('asset/inventory-sample.xlsx'));
 		const matrix = await parseXlsxMatrix(bytes, (buf) => new Uint8Array(inflateRawSync(buf)));
@@ -29,6 +66,93 @@ describe('import-engine (Excel parsing, schema inference, cleanup & total-row se
 		expect(analysis.rows[0].name).toBe('Water 1-inch UPVC Pipe (10ft)');
 		expect(analysis.rows[0].sellPriceMinor).toBe(24500);
 		expect(analysis.rows[0].qty).toBe(60);
+	});
+
+	it('parses legacy HTML-table and SpreadsheetML .xls files and detects preamble headers', async () => {
+		const htmlXls = `<html><body><table>
+			<tr><td colspan="5">Sri Murugan Hardware</td></tr>
+			<tr><td colspan="5">Invoice No: BILL-908 Date: 24-Dec-2026</td></tr>
+			<tr><th>SKU</th><th>Particulars</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
+			<tr><td>PLM-10</td><td>Brass Elbow</td><td>4</td><td>150</td><td>600</td></tr>
+			<tr><td>Total</td><td></td><td>4</td><td></td><td>600</td></tr>
+		</table></body></html>`;
+		const htmlSheets = await parseSpreadsheetWorkbook(
+			new TextEncoder().encode(htmlXls),
+			'supplier-bill.xls'
+		);
+		expect(htmlSheets).toHaveLength(1);
+		const htmlAnalysis = analyzeImportMatrix(htmlSheets[0].matrix, []);
+		expect(htmlAnalysis.headerRowIndex).toBe(2);
+		expect(htmlAnalysis.metadata.supplierName).toBe('Sri Murugan Hardware');
+		expect(htmlAnalysis.metadata.billRef).toBe('BILL-908');
+		expect(htmlAnalysis.metadata.billDate).toBe('24-Dec-2026');
+		expect(htmlAnalysis.rows).toHaveLength(1);
+		expect(htmlAnalysis.rows[0].sku).toBe('PLM-10');
+		expect(htmlAnalysis.totalCheck.status).toBe('verified');
+
+		const xmlXls = `<?xml version="1.0"?><Workbook><Worksheet ss:Name="Stock"><Table>
+			<Row><Cell><Data>SKU</Data></Cell><Cell><Data>Product</Data></Cell><Cell><Data>Qty</Data></Cell><Cell><Data>Rate</Data></Cell></Row>
+			<Row><Cell><Data>ELC-55</Data></Cell><Cell><Data>LED Bulb 9W</Data></Cell><Cell><Data>12</Data></Cell><Cell><Data>95</Data></Cell></Row>
+		</Table></Worksheet></Workbook>`;
+		const xmlSheets = await parseSpreadsheetWorkbook(
+			new TextEncoder().encode(xmlXls),
+			'stock.xls'
+		);
+		expect(xmlSheets[0].name).toBe('Stock');
+		expect(analyzeImportMatrix(xmlSheets[0].matrix, []).rows[0].sellPriceMinor).toBe(9500);
+	});
+
+	it('parses real digital PDF invoices offline and verifies total row', async () => {
+		const pdfBytes = buildSampleInvoicePdf([
+			'Kaveri Electrical Distributors',
+			'Invoice No: KED-2026-41   Date: 25/12/2026',
+			'SKU   Particulars   Qty   Rate   Amount',
+			'ELC-101   Copper Wire 90m   2   1500.00   3000.00',
+			'ELC-202   Modular Switch 16A   10   85.00   850.00',
+			'Grand Total   12   3850.00'
+		]);
+
+		const parsed = await parsePdfDocument(pdfBytes);
+		expect(parsed.pageCount).toBe(1);
+		expect(parsed.usedOcr).toBe(false);
+		expect(parsed.metadata.supplierName).toBe('Kaveri Electrical Distributors');
+		expect(parsed.metadata.billRef).toBe('KED-2026-41');
+		expect(parsed.metadata.billDate).toBe('25/12/2026');
+
+		const analysis = analyzeImportMatrix(parsed.matrix, []);
+		expect(analysis.rows).toHaveLength(2);
+		expect(analysis.rows[0].sku).toBe('ELC-101');
+		expect(analysis.rows[0].sellPriceMinor).toBe(150_000);
+		expect(analysis.rows[1].qty).toBe(10);
+		expect(analysis.totalCheck.status).toBe('verified');
+	});
+
+	it('parses OCR text from bill photos (including unstructured lines) and validates image signatures', () => {
+		const ocrText = [
+			'ANNAI PIPES AND FITTINGS',
+			'Bill No: APF-772  Date: 20-12-2026',
+			'1. PLM-501 UPVC Pipe 1 Inch 5 pcs 240.00 1200.00',
+			'2. Brass Tap Heavy 4 nos 350.00 1400.00',
+			'Grand Total 9 2600.00'
+		].join('\n');
+
+		const parsed = parseTextToImportMatrix(ocrText);
+		expect(parsed.metadata.supplierName).toBe('ANNAI PIPES AND FITTINGS');
+		expect(parsed.metadata.billRef).toBe('APF-772');
+
+		const analysis = analyzeImportMatrix(parsed.matrix, []);
+		expect(analysis.rows).toHaveLength(2);
+		expect(analysis.rows[0].sku).toBe('PLM-501');
+		expect(analysis.rows[0].unit).toBe('pcs');
+		expect(analysis.rows[0].qty).toBe(5);
+		expect(analysis.rows[0].sellPriceMinor).toBe(24_000);
+		expect(analysis.rows[1].name).toBe('Brass Tap Heavy');
+		expect(analysis.rows[1].unit).toBe('nos');
+		expect(analysis.totalCheck.status).toBe('verified');
+
+		expect(detectImageFormat(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe('png');
+		expect(detectImageFormat(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe('jpeg');
+		expect(detectImageFormat(new TextEncoder().encode('%PDF-1.7'))).toBeNull();
 	});
 
 	it('infers arbitrary user column headers and cleans currency/formula injection', () => {

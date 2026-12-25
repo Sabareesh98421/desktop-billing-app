@@ -42,6 +42,7 @@ pub fn run() {
             commands::reverse_invoice,
             commands::check_local_ai_environment,
             commands::pull_ollama_model,
+            commands::extract_image_text,
             commands::auth_status,
             commands::login_with_otp,
             commands::logout,
