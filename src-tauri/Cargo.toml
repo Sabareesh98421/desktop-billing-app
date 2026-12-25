@@ -1,6 +1,6 @@
 [package]
 name = "desktop-billing-app"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-platform offline-first desktop billing, inventory, and double-entry ledger app"
 edition = "2021"
 publish = false

@@ -1,8 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "windows": {
+      "staticVCRuntime": true
+    }
+  },
   "bundle": {
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "windows": {
+      "allowDowngrades": true,
       "nsis": { "installMode": "both" },
       "webviewInstallMode": { "type": "embedBootstrapper" }
     }
