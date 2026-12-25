@@ -28,6 +28,23 @@ async fn memory_db() -> DbPool {
 }
 
 #[tokio::test]
+async fn invoice_history_looks_up_lines_without_scanning_the_whole_table() {
+    let DbPool::Sqlite(pool) = memory_db().await else {
+        panic!("expected SQLite");
+    };
+    let rows = sqlx::query(
+        "EXPLAIN QUERY PLAN SELECT product_id, quantity FROM invoice_lines \
+         WHERE invoice_id = ? AND deleted_at IS NULL",
+    )
+    .bind("invoice")
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let plan: Vec<String> = rows.iter().map(|row| row.get("detail")).collect();
+    assert!(plan.iter().any(|step| step.contains("SEARCH invoice_lines")), "{plan:?}");
+}
+
+#[tokio::test]
 async fn create_invoice_atomically_deducts_stock_and_posts_ledger_and_reverses_cleanly() {
     let db = memory_db().await;
 

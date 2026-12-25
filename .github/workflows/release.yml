@@ -45,8 +45,19 @@ jobs:
         include:
           - platform: ubuntu-22.04
             args: '--bundles deb,appimage'
+            bundle_dir: src-tauri/target/release/bundle
           - platform: windows-latest
-            args: '--bundles msi,nsis'
+            target: x86_64-pc-windows-msvc
+            args: '--bundles msi,nsis --target x86_64-pc-windows-msvc'
+            bundle_dir: src-tauri/target/x86_64-pc-windows-msvc/release/bundle
+          - platform: windows-latest
+            target: i686-pc-windows-msvc
+            args: '--bundles msi,nsis --target i686-pc-windows-msvc'
+            bundle_dir: src-tauri/target/i686-pc-windows-msvc/release/bundle
+          - platform: windows-latest
+            target: aarch64-pc-windows-msvc
+            args: '--bundles nsis --target aarch64-pc-windows-msvc'
+            bundle_dir: src-tauri/target/aarch64-pc-windows-msvc/release/bundle
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -57,6 +68,8 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - name: Install Linux Tauri dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -70,8 +83,13 @@ jobs:
           npm run check
           npm test
 
+      - name: Test Windows billing backend
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
       - name: Build Tauri desktop bundles
-        run: npx tauri build ${{ matrix.args }}
+        shell: bash
+        run: npx tauri build --ci ${{ matrix.args }} -- --locked
 
       - name: Upload desktop installers to GitHub Release
         env:
@@ -80,7 +98,11 @@ jobs:
         run: |
           TAG="${{ needs.create-release.outputs.release_tag }}"
           shopt -s nullglob globstar
-          FILES=(src-tauri/target/release/bundle/**/*.{deb,AppImage,msi,exe})
+          FILES=(${{ matrix.bundle_dir }}/**/*.{deb,AppImage,msi,exe})
+          if (( ${#FILES[@]} == 0 )); then
+            echo "No installers found in ${{ matrix.bundle_dir }}" >&2
+            exit 1
+          fi
           for f in "${FILES[@]}"; do
             gh release upload "$TAG" "$f" --repo "${{ github.repository }}" --clobber
           done

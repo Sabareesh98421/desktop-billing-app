@@ -4,6 +4,9 @@ use serde::Deserialize;
 
 use crate::error::{AppError, AppResult};
 
+#[cfg(any(test, all(windows, not(debug_assertions))))]
+mod windows;
+
 const EMBEDDED_DEFAULT_CONFIG: &str = include_str!("../../../config/app.config.json");
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

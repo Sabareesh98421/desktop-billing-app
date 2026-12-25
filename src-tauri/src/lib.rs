@@ -12,9 +12,13 @@ pub use error::{AppError, AppResult};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let _ = dotenvy::dotenv();
-
-    let cfg = AppConfig::load_default().expect("failed to load config/app.config.json");
+    #[cfg(all(windows, not(debug_assertions)))]
+    let cfg = AppConfig::load_windows_install().expect("failed to load Windows billing settings");
+    #[cfg(not(all(windows, not(debug_assertions))))]
+    let cfg = {
+        let _ = dotenvy::dotenv();
+        AppConfig::load_default().expect("failed to load config/app.config.json")
+    };
     let pool = tauri::async_runtime::block_on(DbPool::connect(&cfg.database))
         .expect("failed to initialize database pool");
     let _ = tauri::async_runtime::block_on(services::auth::seed_from_env(&pool));

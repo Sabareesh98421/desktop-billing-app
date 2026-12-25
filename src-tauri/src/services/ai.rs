@@ -181,6 +181,18 @@ fn read_installer_state() -> (Option<String>, Option<bool>, Option<String>) {
     (parsed.ai_install_choice, parsed.ai_enabled, model)
 }
 
+fn hidden_command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // Prevent console window flash in GUI builds (`CREATE_NO_WINDOW`).
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
 fn detect_total_ram_mb() -> u64 {
     #[cfg(target_os = "linux")]
     {
@@ -213,7 +225,7 @@ fn detect_total_ram_mb() -> u64 {
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("powershell")
+        hidden_command("powershell")
             .args([
                 "-NoProfile",
                 "-Command",
@@ -254,7 +266,7 @@ fn detect_free_disk_mb() -> u64 {
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("powershell")
+        hidden_command("powershell")
             .args([
                 "-NoProfile",
                 "-Command",
@@ -274,7 +286,7 @@ fn detect_free_disk_mb() -> u64 {
 }
 
 fn detect_ollama() -> (bool, Option<String>, Vec<String>) {
-    let version_out = Command::new("ollama").arg("--version").output().ok();
+    let version_out = hidden_command("ollama").arg("--version").output().ok();
     let Some(ver) = version_out.filter(|o| o.status.success()) else {
         return (false, None, Vec::new());
     };
@@ -286,7 +298,7 @@ fn detect_ollama() -> (bool, Option<String>, Vec<String>) {
         .filter(|s| !s.is_empty());
 
     let mut models = Vec::new();
-    if let Ok(list_out) = Command::new("ollama").arg("list").output() {
+    if let Ok(list_out) = hidden_command("ollama").arg("list").output() {
         if list_out.status.success() {
             let text = String::from_utf8_lossy(&list_out.stdout);
             for line in text.lines().skip(1) {
@@ -350,7 +362,7 @@ pub fn pull_ollama_model(model: &str) -> AppResult<String> {
         )));
     }
 
-    let output = Command::new("ollama")
+    let output = hidden_command("ollama")
         .args(["pull", trimmed])
         .output()
         .map_err(|_| {
