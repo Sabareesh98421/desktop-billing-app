@@ -132,6 +132,16 @@ pub async fn pull_ollama_model(state: State<'_, AppState>, model: String) -> App
 }
 
 #[tauri::command]
+pub async fn generate_local_ai_insight(
+    model: String,
+    prompt: String,
+) -> AppResult<ai::LocalAiInsightResponse> {
+    tauri::async_runtime::spawn_blocking(move || ai::generate_local_ai_insight(&model, &prompt))
+        .await
+        .map_err(|_| crate::error::AppError::Config("local AI inference task failed".to_string()))?
+}
+
+#[tauri::command]
 pub async fn auth_status(state: State<'_, AppState>) -> AppResult<AuthStatus> {
     auth::get_auth_status(&state.db).await
 }

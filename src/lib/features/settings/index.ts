@@ -17,8 +17,11 @@ export {
 
 export {
 	ALLOWED_LOCAL_AI_MODELS,
+	DASHBOARD_GEMMA_MODELS,
+	DEFAULT_DASHBOARD_GEMMA_MODEL,
 	assessLocalAiCompatibility,
 	checkLocalAiEnvironment,
+	generateLocalAiInsight,
 	isAllowedLocalAiModel,
 	pullLocalAiModel,
 	recommendLocalAiModel,
@@ -26,6 +29,7 @@ export {
 	type LocalAiCompatibility,
 	type LocalAiEnvironment,
 	type LocalAiGap,
+	type LocalAiInsightResponse,
 	type LocalAiRecommendation,
 	type SystemSpecs
 } from './ai';

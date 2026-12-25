@@ -42,7 +42,10 @@ describe('recommendLocalAiModel (multitasking-aware sizing)', () => {
 		expect(rec.multitaskingHeadroomMb).toBeGreaterThanOrEqual(19_660);
 	});
 
-	it('strictly validates allowed Ollama model tags', () => {
+	it('strictly validates allowed Ollama model tags including small Google Gemma models', () => {
+		expect(ALLOWED_LOCAL_AI_MODELS).toContain('gemma3:1b');
+		expect(ALLOWED_LOCAL_AI_MODELS).toContain('gemma2:2b');
+		expect(ALLOWED_LOCAL_AI_MODELS).toContain('gemma3:4b');
 		for (const m of ALLOWED_LOCAL_AI_MODELS) {
 			expect(isAllowedLocalAiModel(m)).toBe(true);
 		}

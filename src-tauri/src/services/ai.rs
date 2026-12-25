@@ -5,13 +5,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 
-pub const ALLOWED_MODELS: [&str; 5] = [
+pub const ALLOWED_MODELS: [&str; 8] = [
+    "gemma3:1b",
+    "gemma2:2b",
+    "gemma3:4b",
     "qwen2.5:1.5b",
     "qwen2.5:3b",
     "qwen2.5:7b",
     "llama3.2:1b",
     "llama3.2:3b",
 ];
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalAiInsightResponse {
+    pub status: String,
+    pub model: String,
+    pub response: String,
+    pub note: String,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,8 +60,10 @@ pub fn is_allowed_model(model: &str) -> bool {
 
 pub fn model_required_ram_mb(model: &str) -> u64 {
     match model {
+        "gemma3:1b" => 1024,
         "llama3.2:1b" | "qwen2.5:1.5b" => 1536,
-        "llama3.2:3b" | "qwen2.5:3b" => 3400,
+        "gemma2:2b" => 2200,
+        "gemma3:4b" | "llama3.2:3b" | "qwen2.5:3b" => 3400,
         "qwen2.5:7b" => 5600,
         _ => u64::MAX,
     }
@@ -57,8 +71,9 @@ pub fn model_required_ram_mb(model: &str) -> u64 {
 
 pub fn model_required_disk_mb(model: &str) -> u64 {
     match model {
-        "llama3.2:1b" | "qwen2.5:1.5b" => 3072,
-        "llama3.2:3b" | "qwen2.5:3b" => 5120,
+        "gemma3:1b" => 1536,
+        "gemma2:2b" | "llama3.2:1b" | "qwen2.5:1.5b" => 3072,
+        "gemma3:4b" | "llama3.2:3b" | "qwen2.5:3b" => 5120,
         "qwen2.5:7b" => 8192,
         _ => u64::MAX,
     }
@@ -380,6 +395,114 @@ pub fn pull_ollama_model(model: &str) -> AppResult<String> {
     Ok(format!("Model {trimmed} is ready for offline use."))
 }
 
+fn strip_ansi_escapes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' {
+            if matches!(chars.peek(), Some('[')) {
+                chars.next();
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if ch != '\r' {
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
+}
+
+pub fn generate_local_ai_insight(model: &str, prompt: &str) -> AppResult<LocalAiInsightResponse> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let trimmed_model = model.trim();
+    if !is_allowed_model(trimmed_model) {
+        return Err(AppError::Validation(
+            "Selected model is not in the multitasking-safe allowlist.".to_string(),
+        ));
+    }
+    let trimmed_prompt = prompt.trim();
+    if trimmed_prompt.is_empty() || trimmed_prompt.chars().count() > 6000 {
+        return Err(AppError::Validation(
+            "Dashboard AI prompt must be between 1 and 6000 characters.".to_string(),
+        ));
+    }
+
+    let (ollama_installed, _, installed_models) = detect_ollama();
+    if !ollama_installed {
+        return Ok(LocalAiInsightResponse {
+            status: "ollama_unavailable".to_string(),
+            model: trimmed_model.to_string(),
+            response: String::new(),
+            note: "Ollama is not installed or not running. Showing verified SQLite baseline with live Eval."
+                .to_string(),
+        });
+    }
+
+    let has_model = installed_models
+        .iter()
+        .any(|m| m == trimmed_model || m.starts_with(&format!("{trimmed_model}:")));
+    if !has_model {
+        return Ok(LocalAiInsightResponse {
+            status: "model_missing".to_string(),
+            model: trimmed_model.to_string(),
+            response: String::new(),
+            note: format!(
+                "{trimmed_model} is not downloaded yet in Ollama. Click Download {trimmed_model} to enable local Gemma insights."
+            ),
+        });
+    }
+
+    let mut child = hidden_command("ollama")
+        .args(["run", trimmed_model, "--nowordwrap"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| AppError::Validation("Failed to start local Ollama runtime.".to_string()))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(trimmed_prompt.as_bytes());
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|_| AppError::Validation("Local Ollama inference failed.".to_string()))?;
+
+    if !output.status.success() {
+        return Ok(LocalAiInsightResponse {
+            status: "ollama_error".to_string(),
+            model: trimmed_model.to_string(),
+            response: String::new(),
+            note: "Ollama did not return a response (ensure Ollama service is running). Showing verified baseline."
+                .to_string(),
+        });
+    }
+
+    let cleaned = strip_ansi_escapes(&String::from_utf8_lossy(&output.stdout));
+    if cleaned.is_empty() {
+        return Ok(LocalAiInsightResponse {
+            status: "ollama_error".to_string(),
+            model: trimmed_model.to_string(),
+            response: String::new(),
+            note: "Model returned an empty response. Showing verified baseline.".to_string(),
+        });
+    }
+
+    Ok(LocalAiInsightResponse {
+        status: "ok".to_string(),
+        model: trimmed_model.to_string(),
+        response: cleaned,
+        note: format!("Generated locally by {trimmed_model} and verified by Dashboard Eval."),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,8 +542,19 @@ mod tests {
 
     #[test]
     fn rejects_non_allowlisted_models() {
+        assert!(is_allowed_model("gemma3:1b"));
+        assert!(is_allowed_model("gemma2:2b"));
+        assert!(is_allowed_model("gemma3:4b"));
         assert!(is_allowed_model("qwen2.5:3b"));
         assert!(!is_allowed_model("qwen2.5:72b"));
         assert!(!is_allowed_model("foo; rm -rf /"));
+    }
+
+    #[test]
+    fn six_gb_budget_includes_ultra_light_google_gemma_1b() {
+        let rec = recommend_model(6144, 20_000);
+        let safe = safe_models_for_budget(rec.safe_ai_ram_mb, 20_000);
+        assert!(safe.contains(&"gemma3:1b".to_string()));
+        assert!(!safe.contains(&"qwen2.5:7b".to_string()));
     }
 }

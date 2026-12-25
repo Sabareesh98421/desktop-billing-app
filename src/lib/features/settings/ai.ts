@@ -2,12 +2,25 @@ import { transport, type TransportClient } from '../../adapters';
 import type { Result } from '../../errors';
 
 export const ALLOWED_LOCAL_AI_MODELS = [
+	'gemma3:1b',
+	'gemma2:2b',
+	'gemma3:4b',
 	'qwen2.5:1.5b',
 	'qwen2.5:3b',
 	'qwen2.5:7b',
 	'llama3.2:1b',
 	'llama3.2:3b'
 ] as const;
+
+export const DEFAULT_DASHBOARD_GEMMA_MODEL = 'gemma3:1b' as const;
+export const DASHBOARD_GEMMA_MODELS = ['gemma3:1b', 'gemma2:2b', 'gemma3:4b'] as const;
+
+export interface LocalAiInsightResponse {
+	status: 'ok' | 'ollama_unavailable' | 'model_missing' | 'ollama_error';
+	model: string;
+	response: string;
+	note: string;
+}
 
 export type AllowedLocalAiModel = (typeof ALLOWED_LOCAL_AI_MODELS)[number];
 
@@ -161,4 +174,12 @@ export async function pullLocalAiModel(
 	client: TransportClient = transport
 ): Promise<Result<string>> {
 	return client.call<string>('pull_ollama_model', { model });
+}
+
+export async function generateLocalAiInsight(
+	model: AllowedLocalAiModel,
+	prompt: string,
+	client: TransportClient = transport
+): Promise<Result<LocalAiInsightResponse>> {
+	return client.call<LocalAiInsightResponse>('generate_local_ai_insight', { model, prompt });
 }

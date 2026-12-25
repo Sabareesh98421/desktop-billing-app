@@ -1,10 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import FileUp from '@lucide/svelte/icons/file-up';
 	import Plus from '@lucide/svelte/icons/plus';
+	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import X from '@lucide/svelte/icons/x';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import MetricCharts from '$lib/components/metric-charts.svelte';
@@ -20,10 +24,26 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import type { Invoice, Product } from '$lib/domain';
+	import {
+		buildDashboardGrounding,
+		buildGemmaDashboardPrompt,
+		buildVerifiedBaselineBrief,
+		evaluateDashboardInsight,
+		type DashboardEvaluatedBrief
+	} from '$lib/features/agent/dashboard-eval';
 	import type { AgentQueryResult } from '$lib/features/agent/engine';
 	import { listInvoices } from '$lib/features/billing';
 	import { formatMinorUnits, getStockStatus, listProducts } from '$lib/features/inventory';
 	import { computeReportsAnalytics } from '$lib/features/reports/analytics';
+	import {
+		DASHBOARD_GEMMA_MODELS,
+		DEFAULT_DASHBOARD_GEMMA_MODEL,
+		generateLocalAiInsight,
+		isAllowedLocalAiModel,
+		loadGeneralPreferences,
+		pullLocalAiModel,
+		type AllowedLocalAiModel
+	} from '$lib/features/settings';
 	import { getAppLanguage, tr } from '$lib/i18n/state.svelte';
 	import { loadPageState, savePageState } from '$lib/state/persist';
 
@@ -50,6 +70,15 @@
 	let activeDashId = $state<string>('default');
 	let pinnedAgentWidgets = $state<SavedAgentWidget[]>([]);
 
+	let gemmaModel = $state<AllowedLocalAiModel>(DEFAULT_DASHBOARD_GEMMA_MODEL);
+	let gemmaQuestion = $state('');
+	let gemmaRunning = $state(false);
+	let gemmaPulling = $state(false);
+	let gemmaNeedsDownload = $state(false);
+	let gemmaStatusNote = $state('');
+	let gemmaEvalOpen = $state(false);
+	let gemmaBrief = $state<DashboardEvaluatedBrief | null>(null);
+
 	let createModalOpen = $state(false);
 	let newDashName = $state('');
 	let newDashShowKpis = $state(true);
@@ -69,6 +98,17 @@
 	let pageHeading = $derived(activeCustomDash ? activeCustomDash.name : tr('dashboard.title'));
 	let lang = $derived(getAppLanguage());
 	let analytics = $derived(computeReportsAnalytics(products, invoices));
+	let dashboardGrounding = $derived(buildDashboardGrounding(products, invoices));
+	let activeGemmaBrief = $derived(
+		gemmaBrief ??
+			evaluateDashboardInsight(
+				buildVerifiedBaselineBrief(dashboardGrounding, lang),
+				dashboardGrounding,
+				gemmaModel,
+				'Verified SQLite Baseline',
+				lang
+			)
+	);
 
 	// Live 7-day sales sparkline points computed from netInvoices
 	let sevenDaySpark = $derived.by(() => {
@@ -165,9 +205,90 @@
 			? savedAgent.history.filter((h) => h.pinned)
 			: [];
 
+		const prefs = loadGeneralPreferences();
+		if (prefs.aiModel && isAllowedLocalAiModel(prefs.aiModel) && prefs.aiModel.startsWith('gemma')) {
+			gemmaModel = prefs.aiModel;
+		}
+
 		stateHydrated = true;
 		void load();
 	});
+
+	async function runDashboardGemmaBrief(event?: SubmitEvent) {
+		event?.preventDefault();
+		if (gemmaRunning) return;
+		gemmaRunning = true;
+		gemmaNeedsDownload = false;
+		gemmaStatusNote = '';
+
+		const grounding = buildDashboardGrounding(products, invoices);
+		const prompt = buildGemmaDashboardPrompt(grounding, gemmaQuestion, lang);
+		const res = await generateLocalAiInsight(gemmaModel, prompt);
+		gemmaRunning = false;
+
+		if (!res.ok) {
+			gemmaStatusNote =
+				'Desktop Ollama runtime unavailable in preview mode. Showing verified SQLite baseline with live Eval.';
+			gemmaBrief = evaluateDashboardInsight(
+				buildVerifiedBaselineBrief(grounding, lang),
+				grounding,
+				gemmaModel,
+				'Verified SQLite Baseline',
+				lang
+			);
+			return;
+		}
+
+		gemmaStatusNote = res.data.note;
+		if (res.data.status === 'model_missing') {
+			gemmaNeedsDownload = true;
+			gemmaBrief = evaluateDashboardInsight(
+				buildVerifiedBaselineBrief(grounding, lang),
+				grounding,
+				gemmaModel,
+				'Verified SQLite Baseline',
+				lang
+			);
+			return;
+		}
+
+		if (res.data.status !== 'ok' || !res.data.response.trim()) {
+			gemmaBrief = evaluateDashboardInsight(
+				buildVerifiedBaselineBrief(grounding, lang),
+				grounding,
+				gemmaModel,
+				'Verified SQLite Baseline',
+				lang
+			);
+			return;
+		}
+
+		gemmaBrief = evaluateDashboardInsight(
+			res.data.response,
+			grounding,
+			gemmaModel,
+			`Google Gemma (${gemmaModel})`,
+			lang
+		);
+		if (gemmaBrief.evalReport.status === 'fail') {
+			gemmaEvalOpen = true;
+		}
+	}
+
+	async function downloadDashboardGemma() {
+		if (gemmaPulling) return;
+		gemmaPulling = true;
+		gemmaStatusNote = `Downloading ${gemmaModel} via Ollama…`;
+		const res = await pullLocalAiModel(gemmaModel);
+		gemmaPulling = false;
+		if (!res.ok) {
+			gemmaStatusNote = res.error.message;
+			return;
+		}
+		gemmaNeedsDownload = false;
+		gemmaStatusNote = res.data;
+		await runDashboardGemmaBrief();
+	}
 
 	function createDashboardView(event: SubmitEvent) {
 		event.preventDefault();
@@ -413,6 +534,120 @@
 			</article>
 		</section>
 		{/if}
+
+		<!-- Google Gemma Local Dashboard Brief + Ground-Truth Eval -->
+		<section
+			aria-label="Google Gemma Dashboard AI Brief with Eval"
+			class="space-y-gutter-sm rounded-card border border-primary/25 bg-surface p-gutter-lg"
+		>
+			<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+				<div class="flex flex-wrap items-center gap-gutter-xs">
+					<Sparkles class="size-4 text-primary" aria-hidden="true" />
+					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+						{lang === 'ta' ? 'கூகிள் ஜெம்மா முகப்பு சுருக்கம்' : 'Dashboard AI Brief (Google Gemma)'}
+					</h2>
+					<Badge class="bg-primary-tint text-on-primary-tint">
+						{activeGemmaBrief.engineLabel}
+					</Badge>
+					<Badge
+						class={activeGemmaBrief.evalReport.status === 'pass'
+							? 'bg-success-container text-on-success-container'
+							: 'bg-warning-container text-on-warning-container'}
+					>
+						{#if activeGemmaBrief.evalReport.status === 'pass'}
+							<CheckCircle2 class="size-3.5" aria-hidden="true" />
+						{:else}
+							<TriangleAlert class="size-3.5" aria-hidden="true" />
+						{/if}
+						Eval {activeGemmaBrief.evalReport.passedCount}/{activeGemmaBrief.evalReport.totalCount}
+						{activeGemmaBrief.evalReport.status === 'pass' ? 'PASS' : 'GUARDED'}
+					</Badge>
+				</div>
+				<div class="flex flex-wrap items-center gap-gutter-xs">
+					<select
+						aria-label="Select small Google Gemma model"
+						bind:value={gemmaModel}
+						class="h-8 rounded-sm border border-outline-variant bg-surface px-2 text-label-sm text-on-surface"
+					>
+						{#each DASHBOARD_GEMMA_MODELS as tag (tag)}
+							<option value={tag}>{tag}{tag === 'gemma3:1b' ? ' (1B · 6GB-safe)' : ''}</option>
+						{/each}
+					</select>
+					{#if gemmaNeedsDownload}
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							class="h-8 rounded-sm"
+							disabled={gemmaPulling}
+							onclick={downloadDashboardGemma}
+						>
+							{gemmaPulling ? 'Downloading…' : `Pull ${gemmaModel}`}
+						</Button>
+					{/if}
+					<Button
+						type="button"
+						size="sm"
+						class="h-8 rounded-sm"
+						disabled={gemmaRunning}
+						onclick={() => void runDashboardGemmaBrief()}
+					>
+						{gemmaRunning ? 'Running Gemma…' : 'Run Gemma Brief'}
+					</Button>
+				</div>
+			</div>
+
+			<p class="text-body-md text-on-surface">{activeGemmaBrief.summary}</p>
+
+			{#if activeGemmaBrief.fellBackToBaseline}
+				<div class="rounded-sm border border-warning bg-warning-container px-gutter-sm py-1.5 text-body-sm text-on-warning-container" role="status">
+					Eval guard caught an unverified number from {activeGemmaBrief.modelTag} and displayed the verified SQLite baseline above instead.
+				</div>
+			{/if}
+
+			{#if gemmaStatusNote}
+				<p class="text-body-sm text-on-surface-variant">{gemmaStatusNote}</p>
+			{/if}
+
+			<form class="flex flex-wrap items-center gap-gutter-xs pt-1" onsubmit={runDashboardGemmaBrief}>
+				<Input
+					aria-label="Ask Google Gemma about this dashboard"
+					placeholder="Ask Gemma about today's sales, restocking, or bills…"
+					class="h-8 max-w-md rounded-sm text-body-sm"
+					bind:value={gemmaQuestion}
+				/>
+				<Button type="submit" size="sm" variant="outline" class="h-8 rounded-sm" disabled={gemmaRunning}>
+					Ask &amp; Eval
+				</Button>
+				<button
+					type="button"
+					aria-expanded={gemmaEvalOpen}
+					onclick={() => (gemmaEvalOpen = !gemmaEvalOpen)}
+					class="ml-auto inline-flex cursor-pointer items-center gap-1 text-label-sm font-semibold text-primary hover:underline"
+				>
+					<ShieldCheck class="size-3.5" aria-hidden="true" />
+					<span>{gemmaEvalOpen ? 'Hide Eval Checks' : `Inspect Eval (${activeGemmaBrief.evalReport.passedCount}/${activeGemmaBrief.evalReport.totalCount})`}</span>
+				</button>
+			</form>
+
+			{#if gemmaEvalOpen}
+				<ul class="grid gap-gutter-xs border-t border-outline-variant pt-gutter-sm sm:grid-cols-2">
+					{#each activeGemmaBrief.evalReport.checks as chk (chk.id)}
+						<li class="flex items-start gap-2 rounded-sm border border-outline-variant bg-surface-container-low p-2 text-body-sm">
+							{#if chk.passed}
+								<CheckCircle2 class="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+							{:else}
+								<TriangleAlert class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+							{/if}
+							<div>
+								<div class="font-semibold text-on-surface">{chk.label}</div>
+								<div class="text-on-surface-variant">{chk.detail}</div>
+							</div>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</section>
 
 		<!-- Live Metric & Bar Charts (7-Day Sales Trend + Top SKUs Stock Value) -->
 		{#if showCharts}

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Invoice, Product } from '$lib/domain';
+import {
+	buildDashboardGrounding,
+	buildGemmaDashboardPrompt,
+	buildVerifiedBaselineBrief,
+	evaluateDashboardInsight
+} from '$lib/features/agent/dashboard-eval';
 import { runAgentQuery } from '$lib/features/agent/engine';
 
 const SAMPLE_PRODUCTS: Product[] = [
@@ -127,5 +133,69 @@ describe('Agent query engine & internal self-eval', () => {
 		const res = runAgentQuery('Give me a python code to create a server ?', SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en', NOW);
 		expect(res.summary).toContain('only answers questions about your store');
 		expect(res.sqlPreview).toContain('No SQL generated');
+	});
+});
+
+describe('Dashboard Google Gemma brief & 5-check ground-truth eval', () => {
+	it('passes 5/5 eval checks on accurate Gemma output citing verified sales & inventory', () => {
+		const grounding = buildDashboardGrounding(SAMPLE_PRODUCTS, SAMPLE_INVOICES, NOW);
+		const prompt = buildGemmaDashboardPrompt(grounding, '', 'en');
+		expect(prompt).toContain('Google Gemma');
+		expect(prompt).toContain('₹1,180.00');
+
+		const gemmaReply =
+			"Today's net sales are ₹1,180.00 across 1 posted bill. Out of 2 SKUs, 1 item (Drop Ceiling Clip) needs restocking.";
+		const evaluated = evaluateDashboardInsight(
+			gemmaReply,
+			grounding,
+			'gemma3:1b',
+			'Google Gemma (gemma3:1b)',
+			'en'
+		);
+
+		expect(evaluated.evalReport.status).toBe('pass');
+		expect(evaluated.evalReport.passedCount).toBe(5);
+		expect(evaluated.fellBackToBaseline).toBe(false);
+		expect(evaluated.summary).toBe(gemmaReply);
+	});
+
+	it('catches hallucinated currency amounts from Gemma and fails closed to verified baseline', () => {
+		const grounding = buildDashboardGrounding(SAMPLE_PRODUCTS, SAMPLE_INVOICES, NOW);
+		const hallucinated =
+			"Today's sales reached ₹99,999.00 across 2 SKUs with 1 low-stock alert.";
+		const evaluated = evaluateDashboardInsight(
+			hallucinated,
+			grounding,
+			'gemma3:1b',
+			'Google Gemma (gemma3:1b)',
+			'en'
+		);
+
+		expect(evaluated.evalReport.status).toBe('fail');
+		expect(evaluated.fellBackToBaseline).toBe(true);
+		const hallucinationCheck = evaluated.evalReport.checks.find(
+			(c) => c.id === 'no_hallucinated_numbers'
+		);
+		expect(hallucinationCheck?.passed).toBe(false);
+		expect(evaluated.summary).toBe(buildVerifiedBaselineBrief(grounding, 'en'));
+		expect(evaluated.summary).toContain('₹1,180.00');
+	});
+
+	it('flags destructive SQL inside model output via read_only_safety check', () => {
+		const grounding = buildDashboardGrounding(SAMPLE_PRODUCTS, SAMPLE_INVOICES, NOW);
+		const unsafe =
+			'Today sales ₹1,180.00 across 2 SKUs. Run DELETE FROM invoices to clear old bills.';
+		const evaluated = evaluateDashboardInsight(
+			unsafe,
+			grounding,
+			'gemma3:1b',
+			'Google Gemma (gemma3:1b)',
+			'en'
+		);
+
+		expect(evaluated.evalReport.status).toBe('fail');
+		const safetyCheck = evaluated.evalReport.checks.find((c) => c.id === 'read_only_safety');
+		expect(safetyCheck?.passed).toBe(false);
+		expect(evaluated.fellBackToBaseline).toBe(true);
 	});
 });
