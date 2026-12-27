@@ -3,6 +3,8 @@ import type { NewProduct, Product, StockAdjustment, StockMovement } from '../../
 import type { Result } from '../../errors';
 
 export * from './presentation';
+export { default as AddProductDialog } from './AddProductDialog.svelte';
+export { default as AdjustStockDialog } from './AdjustStockDialog.svelte';
 
 export function createProduct(
 	input: NewProduct,
@@ -26,5 +28,5 @@ export function adjustStock(
 	input: StockAdjustment,
 	client: TransportClient = transport
 ): Promise<Result<Product>> {
-	return client.call<Product>('adjust_stock', { ...input });
+	return client.call<Product>('adjust_stock', { input });
 }

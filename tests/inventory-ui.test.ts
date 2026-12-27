@@ -76,9 +76,9 @@ describe('Inventory presentation', () => {
 });
 
 describe('Inventory form parsing', () => {
-	it('normalizes a valid product draft and converts decimals to exact integers', () => {
+	it('normalizes a valid product draft with ASCII-consistent SKU uppercase and exact integers', () => {
 		const result = parseProductDraft({
-			sku: ' sku-001 ',
+			sku: ' sku-i001 ',
 			name: ' Surgical gloves ',
 			unit: ' box ',
 			unitPrice: '125.05',
@@ -89,7 +89,7 @@ describe('Inventory form parsing', () => {
 		expect(result).toEqual({
 			ok: true,
 			value: {
-				sku: 'SKU-001',
+				sku: 'SKU-I001',
 				name: 'Surgical gloves',
 				unit: 'box',
 				unitPriceMinor: 12_505,

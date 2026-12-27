@@ -11,13 +11,6 @@
 	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
-	import {
-		Dialog,
-		DialogContent,
-		DialogDescription,
-		DialogHeader,
-		DialogTitle
-	} from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -25,6 +18,8 @@
 	import { tr } from '$lib/i18n/state.svelte';
 	import { loadPageState, savePageState } from '$lib/state/persist';
 	import {
+		AddProductDialog,
+		AdjustStockDialog,
 		adjustStock,
 		createProduct,
 		formatMinorUnits,
@@ -260,23 +255,17 @@
 	function handleSearchShortcut(event: KeyboardEvent) {
 		if (addOpen || adjustOpen || event.ctrlKey || event.metaKey || event.altKey) return;
 		const target = event.target;
-		if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+		if (
+			target instanceof HTMLInputElement ||
+			target instanceof HTMLTextAreaElement ||
+			target instanceof HTMLSelectElement ||
+			(target instanceof HTMLElement && target.isContentEditable)
+		) {
+			return;
+		}
 		if (event.key !== '/') return;
 		event.preventDefault();
 		searchInput?.focus();
-	}
-
-	function getAddOpen() {
-		return addOpen;
-	}
-	function setAddOpen(open: boolean) {
-		if (!addPending) addOpen = open;
-	}
-	function getAdjustOpen() {
-		return adjustOpen;
-	}
-	function setAdjustOpen(open: boolean) {
-		if (!adjustPending) adjustOpen = open;
 	}
 
 	function statusClass(status: StockStatus): string {
@@ -689,118 +678,21 @@
 
 <p class="sr-only" role="status" aria-live="polite">{announcement}</p>
 
-<Dialog bind:open={getAddOpen, setAddOpen}>
-	<DialogContent
-		class="max-h-[calc(100dvh-var(--layout-topbar-height))] gap-gutter-lg overflow-y-auto rounded-card sm:max-w-xl"
-		showCloseButton={!addPending}
-	>
-		<DialogHeader>
-			<DialogTitle class="font-heading text-headline-md">Add Product</DialogTitle>
-			<DialogDescription class="text-body-sm text-on-surface-variant">
-				Create a catalog item. Stock starts at zero; use Stock In to record a receipt.
-			</DialogDescription>
-		</DialogHeader>
-		<form class="space-y-gutter-md" onsubmit={submitProduct} novalidate>
-			{#if addServerError}
-				<div class="rounded-sm border border-error bg-error-container p-gutter-sm text-body-sm text-on-error-container" role="alert">
-					{addServerError}
-				</div>
-			{/if}
-			<div class="space-y-gutter-xs">
-				<Label for="product-name">Product name</Label>
-				<Input id="product-name" class="rounded-sm" bind:value={addDraft.name} maxlength={200} aria-invalid={!!addErrors.name} aria-describedby={addErrors.name ? 'product-name-error' : undefined} />
-				{#if addErrors.name}<p id="product-name-error" class="text-label-sm text-error">{addErrors.name}</p>{/if}
-			</div>
-			<div class="grid gap-gutter-md sm:grid-cols-2">
-				<div class="space-y-gutter-xs">
-					<Label for="product-sku">SKU</Label>
-					<Input id="product-sku" class="tabular-mono rounded-sm" bind:value={addDraft.sku} maxlength={64} aria-invalid={!!addErrors.sku} aria-describedby={addErrors.sku ? 'product-sku-error' : undefined} />
-					{#if addErrors.sku}<p id="product-sku-error" class="text-label-sm text-error">{addErrors.sku}</p>{/if}
-				</div>
-				<div class="space-y-gutter-xs">
-					<Label for="product-unit">Unit</Label>
-					<Input id="product-unit" class="rounded-sm" placeholder="box, pack, each" bind:value={addDraft.unit} maxlength={32} aria-invalid={!!addErrors.unit} aria-describedby={addErrors.unit ? 'product-unit-error' : undefined} />
-					{#if addErrors.unit}<p id="product-unit-error" class="text-label-sm text-error">{addErrors.unit}</p>{/if}
-				</div>
-				<div class="space-y-gutter-xs">
-					<Label for="product-price">Unit price</Label>
-					<Input id="product-price" class="tabular-mono rounded-sm" inputmode="decimal" placeholder="0.00" bind:value={addDraft.unitPrice} aria-invalid={!!addErrors.unitPrice} aria-describedby={addErrors.unitPrice ? 'product-price-error' : undefined} />
-					{#if addErrors.unitPrice}<p id="product-price-error" class="text-label-sm text-error">{addErrors.unitPrice}</p>{/if}
-				</div>
-				<div class="space-y-gutter-xs">
-					<Label for="product-tax">GST Slab / Tax rate (%)</Label>
-					<Input id="product-tax" class="tabular-mono rounded-sm" inputmode="decimal" bind:value={addDraft.taxRate} aria-invalid={!!addErrors.taxRate} aria-describedby={addErrors.taxRate ? 'product-tax-error' : undefined} />
-					<div class="flex flex-wrap gap-gutter-xs pt-gutter-xs">
-						{#each ['0', '5', '12', '18', '28'] as slab (slab)}
-							<Button type="button" size="sm" variant={addDraft.taxRate === slab ? 'default' : 'outline'} class="h-7 rounded-sm px-gutter-sm text-label-sm" onclick={() => (addDraft.taxRate = slab)}>
-								{slab}%
-							</Button>
-						{/each}
-					</div>
-					{#if addErrors.taxRate}<p id="product-tax-error" class="text-label-sm text-error">{addErrors.taxRate}</p>{/if}
-				</div>
-			</div>
-			<div class="space-y-gutter-xs">
-				<Label for="product-reorder">Re-stock alert level</Label>
-				<Input id="product-reorder" class="tabular-mono rounded-sm" inputmode="numeric" bind:value={addDraft.reorderLevel} aria-invalid={!!addErrors.reorderLevel} aria-describedby={addErrors.reorderLevel ? 'product-reorder-error' : 'product-reorder-hint'} />
-				{#if addErrors.reorderLevel}
-					<p id="product-reorder-error" class="text-label-sm text-error">{addErrors.reorderLevel}</p>
-				{:else}
-					<p id="product-reorder-hint" class="text-label-sm text-on-surface-variant">
-						Minimum stock before a Low Stock alert triggers. Example: enter 5 to get alerted when 5 or fewer units remain (enter 0 to turn off).
-					</p>
-				{/if}
-			</div>
-			<div class="flex flex-col-reverse gap-gutter-sm border-t border-outline-variant pt-gutter-md sm:flex-row sm:justify-end">
-				<Button type="button" variant="outline" class="rounded-sm" disabled={addPending} onclick={() => (addOpen = false)}>Cancel</Button>
-				<Button type="submit" class="rounded-sm" disabled={addPending}>{addPending ? 'Saving…' : 'Save Product'}</Button>
-			</div>
-		</form>
-	</DialogContent>
-</Dialog>
+<AddProductDialog
+	bind:open={addOpen}
+	pending={addPending}
+	bind:draft={addDraft}
+	errors={addErrors}
+	serverError={addServerError}
+	onsubmit={submitProduct}
+/>
 
-<Dialog bind:open={getAdjustOpen, setAdjustOpen}>
-	<DialogContent class="gap-gutter-lg rounded-card sm:max-w-md" showCloseButton={!adjustPending}>
-		<DialogHeader>
-			<DialogTitle class="font-heading text-headline-md">Adjust Stock</DialogTitle>
-			<DialogDescription class="text-body-sm text-on-surface-variant">
-				{#if selectedProduct}
-					{selectedProduct.name} · Current stock:
-					<span class="tabular-mono font-semibold">{selectedProduct.stockOnHand} {selectedProduct.unit}</span>
-				{/if}
-			</DialogDescription>
-		</DialogHeader>
-		<form class="space-y-gutter-md" onsubmit={submitAdjustment} novalidate>
-			{#if adjustServerError}
-				<div class="rounded-sm border border-error bg-error-container p-gutter-sm text-body-sm text-on-error-container" role="alert">
-					{adjustServerError}
-				</div>
-			{/if}
-			<fieldset>
-				<legend class="text-sm font-medium">Movement type</legend>
-				<div class="mt-gutter-xs grid grid-cols-2 gap-gutter-sm">
-					<Button type="button" variant={adjustDraft.direction === 'in' ? 'default' : 'outline'} class="rounded-sm" aria-pressed={adjustDraft.direction === 'in'} onclick={() => (adjustDraft.direction = 'in')}>
-						<Plus /> Receipt
-					</Button>
-					<Button type="button" variant={adjustDraft.direction === 'out' ? 'default' : 'outline'} class="rounded-sm" aria-pressed={adjustDraft.direction === 'out'} onclick={() => (adjustDraft.direction = 'out')}>
-						<Minus /> Issue
-					</Button>
-				</div>
-			</fieldset>
-			<div class="space-y-gutter-xs">
-				<Label for="adjust-quantity">Quantity</Label>
-				<Input id="adjust-quantity" class="tabular-mono rounded-sm" inputmode="numeric" placeholder="0" bind:value={adjustDraft.quantity} aria-invalid={!!adjustErrors.quantity} aria-describedby={adjustErrors.quantity ? 'adjust-quantity-error' : undefined} />
-				{#if adjustErrors.quantity}<p id="adjust-quantity-error" class="text-label-sm text-error">{adjustErrors.quantity}</p>{/if}
-			</div>
-			<div class="space-y-gutter-xs">
-				<Label for="adjust-reason">Reason</Label>
-				<Input id="adjust-reason" class="rounded-sm" placeholder={adjustDraft.direction === 'in' ? 'Opening stock, purchase…' : 'Sale, damage…'} bind:value={adjustDraft.reason} maxlength={500} aria-invalid={!!adjustErrors.reason} aria-describedby={adjustErrors.reason ? 'adjust-reason-error' : undefined} />
-				{#if adjustErrors.reason}<p id="adjust-reason-error" class="text-label-sm text-error">{adjustErrors.reason}</p>{/if}
-			</div>
-			<div class="flex flex-col-reverse gap-gutter-sm border-t border-outline-variant pt-gutter-md sm:flex-row sm:justify-end">
-				<Button type="button" variant="outline" class="rounded-sm" disabled={adjustPending} onclick={() => (adjustOpen = false)}>Cancel</Button>
-				<Button type="submit" class="rounded-sm" disabled={adjustPending}>{adjustPending ? 'Adjusting…' : 'Apply Adjustment'}</Button>
-			</div>
-		</form>
-	</DialogContent>
-</Dialog>
+<AdjustStockDialog
+	bind:open={adjustOpen}
+	pending={adjustPending}
+	product={selectedProduct}
+	bind:draft={adjustDraft}
+	errors={adjustErrors}
+	serverError={adjustServerError}
+	onsubmit={submitAdjustment}
+/>

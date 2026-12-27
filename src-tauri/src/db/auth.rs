@@ -149,6 +149,7 @@ impl DbPool {
         row.as_ref().map(user_from_row).transpose()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn insert_otp_challenge(
         &self,
         id: &str,

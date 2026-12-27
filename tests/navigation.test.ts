@@ -1,6 +1,10 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { navigationItems } from '../src/lib/components/navigation';
+import {
+	isNavItemActive,
+	navigationItems,
+	resolveRouteMeta
+} from '../src/lib/components/navigation';
 
 describe('Application navigation', () => {
 	it('matches Stitch desktop sidebar navigation items and Inventory sub-navigation', () => {
@@ -37,5 +41,19 @@ describe('Application navigation', () => {
 			const routeFile = cleanPath === '/' ? 'src/routes/+page.svelte' : `src/routes${cleanPath}/+page.svelte`;
 			expect(existsSync(routeFile), `missing ${routeFile}`).toBe(true);
 		}
+	});
+
+	it('resolves route metadata and active navigation state across top-level and child routes (Issue #1)', () => {
+		expect(resolveRouteMeta('/billing')).toMatchObject({
+			id: 'billing',
+			title: 'Billing Counter'
+		});
+		expect(resolveRouteMeta('/inventory/import').id).toBe('inventory');
+		expect(resolveRouteMeta('/settings#tax').id).toBe('settings');
+
+		const inventoryItem = navigationItems.find((i) => i.id === 'inventory')!;
+		expect(isNavItemActive(inventoryItem, '/')).toBe(true);
+		expect(isNavItemActive(inventoryItem, '/inventory/import')).toBe(true);
+		expect(isNavItemActive(inventoryItem, '/billing')).toBe(false);
 	});
 });

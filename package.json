@@ -13,6 +13,9 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource/manrope": "^6.0.0",
+    "@fontsource/public-sans": "^6.0.1",
+    "@fontsource/red-hat-mono": "^6.0.0",
     "@lucide/svelte": "^1.91.0",
     "@tauri-apps/api": "^2.2.0",
     "bits-ui": "^2.24.1",
