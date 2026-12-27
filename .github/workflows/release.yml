@@ -126,11 +126,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         shell: bash
         run: |
-          UPDATER_FLAG=""
+          UPDATER_ARGS=()
           if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            UPDATER_FLAG='--config {"bundle":{"createUpdaterArtifacts":true}}'
+            UPDATER_ARGS=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
           fi
-          npx tauri build --ci $UPDATER_FLAG ${{ matrix.args }} -- --locked
+          npx tauri build --ci "${UPDATER_ARGS[@]}" ${{ matrix.args }} -- --locked
 
       - name: Upload desktop installers & updater signatures to GitHub Release
         env:
