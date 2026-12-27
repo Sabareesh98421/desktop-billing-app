@@ -4,6 +4,26 @@ This guide defines the mandatory workflow for reviewing changes, merging pull re
 
 ---
 
+## 0. Supported Platform Categories & License
+
+### Platform Matrix
+| Platform | Sub-Category / Package Manager | Supported OS / Version | Release Artifacts |
+| --- | --- | --- | --- |
+| **Windows** | `x64` (Intel/AMD 64-bit) | Windows 10 / 11 (64-bit) | `*_x64-setup.exe` (NSIS), `*_x64_en-US.msi` |
+| **Windows** | `x86` (Intel/AMD 32-bit) | Windows 10 (32-bit) | `*_x86-setup.exe` (NSIS), `*_x86_en-US.msi` |
+| **Windows** | `ARM64` (Snapdragon / ARM) | Windows 11 on ARM | `*_arm64-setup.exe` (NSIS) |
+| **Linux** | **`apt` / `dpkg`** (Debian, Ubuntu 22.04+, Mint, Pop!_OS) | Linux x86_64 | `*_amd64.deb` |
+| **Linux** | **`dnf` / `zypper` / `rpm`** (Fedora 39+, RHEL/Rocky/Alma 9+, openSUSE) | Linux x86_64 | `*.x86_64.rpm` |
+| **Linux** | **Universal Portable** (Arch `pacman`, Manjaro, NixOS, any distro) | Linux x86_64 (FUSE) | `*_amd64.AppImage` |
+| **Mobile (Android)** | **Android APK (`arm64-v8a`)** | **Min: Android 7.0 Nougat (API 24)** · **Target: Android 14 (API 34)** · Tested up to Android 15 (API 35) | `*.apk` |
+
+### License Terms Included with Every Release
+Every release ships under [`LICENSE`](../LICENSE) (**Proprietary Internal-Use License — Copyright © 2026 Padmanabhan**):
+- **Prasath** (and authorized store staff) may install, run, update, and use the application for Prasath's internal business operations.
+- **Selling, reselling, sublicensing, leasing, or redistributing** this application is strictly prohibited.
+
+---
+
 ## 1. Mandatory Non-Disruptive Application Updates
 
 Every desktop release supports **mandatory background updates while the user continues working**:
