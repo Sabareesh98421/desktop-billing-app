@@ -542,12 +542,12 @@
 
       <details class="fix-item" open>
         <summary>
-          <span>1. Stray <code>.github/workflows/rust.yml</code> failed on every commit</span>
+          <span>1. <code>.github/workflows/rust.yml</code> failed looking for root <code>Cargo.toml</code></span>
           <span class="tag">FIXED</span>
         </summary>
         <div class="fix-body">
-          <p><strong>Why it failed:</strong> GitHub's default Rust starter workflow ran <code>cargo build</code> in the repository root, where there is no <code>Cargo.toml</code> (our Tauri crate lives at <code>src-tauri/Cargo.toml</code>).</p>
-          <p><strong>How we fixed it:</strong> Deleted <code>.github/workflows/rust.yml</code> because <code>.github/workflows/ci.yml</code> already runs <code>cargo test --locked</code> and <code>cargo clippy --all-targets -- -D warnings</code> on both Ubuntu and Windows with <code>--manifest-path src-tauri/Cargo.toml</code>.</p>
+          <p><strong>Why it failed:</strong> GitHub's starter Rust workflow ran <code>cargo build</code> in the repository root, where there is no <code>Cargo.toml</code> (our Tauri crate lives at <code>src-tauri/Cargo.toml</code>) and lacked Linux WebKit/GTK libraries.</p>
+          <p><strong>How we fixed it:</strong> Kept and configured <code>.github/workflows/rust.yml</code> as our dedicated cross-platform Rust workflow (Ubuntu + Windows) with <code>--manifest-path src-tauri/Cargo.toml</code>, Linux Tauri GTK/WebKit2GTK deps, <code>Swatinem/rust-cache@v2</code>, <code>cargo build</code>, <code>cargo test --locked</code>, and <code>cargo clippy --all-targets -- -D warnings</code> (and removed the duplicate Rust job from <code>ci.yml</code>).</p>
         </div>
       </details>
 
