@@ -18,6 +18,8 @@
     "@fontsource/red-hat-mono": "^6.0.0",
     "@lucide/svelte": "^1.91.0",
     "@tauri-apps/api": "^2.2.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "bits-ui": "^2.24.1",
     "clsx": "^2.1.1",
     "pdfjs-dist": "^6.5.438",

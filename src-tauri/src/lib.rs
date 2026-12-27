@@ -24,6 +24,21 @@ pub fn run() {
     let _ = tauri::async_runtime::block_on(services::auth::seed_from_env(&pool));
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
+        .setup(|app| {
+            #[cfg(desktop)]
+            {
+                // Register signed desktop updater when pubkey/endpoints are configured;
+                // falls back gracefully in unsigned/dev builds without panicking.
+                if let Err(err) = app
+                    .handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())
+                {
+                    eprintln!("desktop updater inactive (configure plugins.updater.pubkey): {err}");
+                }
+            }
+            Ok(())
+        })
         .manage(AppState { db: pool })
         .invoke_handler(tauri::generate_handler![
             commands::health_check,
