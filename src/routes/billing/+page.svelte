@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
+	import ArrowRightLeft from '@lucide/svelte/icons/arrow-right-left';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import Pause from '@lucide/svelte/icons/pause';
 	import Phone from '@lucide/svelte/icons/phone';
 	import Printer from '@lucide/svelte/icons/printer';
@@ -20,24 +22,33 @@
 	import { tr } from '$lib/i18n/state.svelte';
 	import {
 		InvoiceDocumentDialog,
+		buildEstimationBill,
 		clearActiveDraft,
 		createInvoice,
 		createParty,
+		deleteEstimation,
 		discardHeldBill,
+		estimationToBillDraft,
+		estimationToPrintableInvoice,
 		filterCustomerSuggestions,
+		formatInvoiceDate,
 		formatInvoiceNumber,
 		hasDraftContent,
 		holdBillDraft,
 		listInvoices,
 		listParties,
 		loadActiveDraft,
+		loadEstimations,
 		loadHeldBills,
 		resolveCustomerMatch,
 		resumeHeldBill,
 		reverseInvoice,
 		saveActiveDraft,
+		saveEstimations,
 		saveHeldBills,
+		type BillDocumentKind,
 		type BillDraft,
+		type EstimationBill,
 		type HeldBill
 	} from '$lib/features/billing';
 	import { formatMinorUnits, formatTaxRate, listProducts } from '$lib/features/inventory';
@@ -69,6 +80,7 @@
 	let customerPhone = $state('');
 	let activeCustomerField = $state<'name' | 'phone' | null>(null);
 	let activeCustomerIndex = $state(0);
+	let billMode = $state<BillDocumentKind>('invoice');
 	let taxMode = $state<InvoiceTaxMode>('intra-state');
 	let productQuery = $state('');
 	let searchFocused = $state(false);
@@ -76,6 +88,7 @@
 	let searchInput = $state<HTMLInputElement | null>(null);
 	let cart = $state<CartLine[]>([]);
 	let heldBills = $state<HeldBill[]>([]);
+	let estimations = $state<EstimationBill[]>([]);
 	let draftHydrated = $state(false);
 	let expandedLineId = $state<string | null>(null);
 
@@ -85,6 +98,9 @@
 	let errorMessage = $state('');
 	let successMessage = $state('');
 	let activeDocInvoice = $state<Invoice | null>(null);
+	let activeDocKind = $state<BillDocumentKind>('invoice');
+	let activeDocContact = $state('');
+	let activeDocValidDays = $state(7);
 	let docDialogOpen = $state(false);
 	let undoRemoved = $state<{ line: CartLine; timer: ReturnType<typeof setTimeout> } | null>(null);
 
@@ -92,10 +108,24 @@
 
 	function openInvoiceDocument(invoice: Invoice) {
 		activeDocInvoice = invoice;
+		activeDocKind = 'invoice';
+		activeDocContact = partyContactById.get(invoice.partyId) ?? '';
+		activeDocValidDays = 7;
 		docDialogOpen = true;
 	}
 
-	let hasStockError = $derived(cart.some((item) => item.quantity > item.product.stockOnHand));
+	function openEstimationDocument(est: EstimationBill) {
+		activeDocInvoice = estimationToPrintableInvoice(est);
+		activeDocKind = 'estimation';
+		activeDocContact = est.customerPhone;
+		activeDocValidDays = est.validDays;
+		docDialogOpen = true;
+	}
+
+	let isEstimationMode = $derived(billMode === 'estimation');
+	let hasStockError = $derived(
+		!isEstimationMode && cart.some((item) => item.quantity > item.product.stockOnHand)
+	);
 
 	let customerMatch = $derived(resolveCustomerMatch(parties, customerName, customerPhone));
 	let customerSuggestions = $derived(
@@ -148,6 +178,7 @@
 
 	onMount(() => {
 		heldBills = loadHeldBills();
+		estimations = loadEstimations();
 		void loadAll();
 		const syncTax = async () => {
 			const taxRes = await getTaxSettings();
@@ -244,14 +275,14 @@
 		productQuery = '';
 		searchFocused = false;
 		activeResultIndex = 0;
-		if (product.stockOnHand <= 0) {
-			errorMessage = `${product.name} is out of stock. Add stock in Inventory first.`;
+		if (!isEstimationMode && product.stockOnHand <= 0) {
+			errorMessage = `${product.name} is out of stock. Add stock in Inventory first (or switch to Estimation Bill mode to quote it).`;
 			return;
 		}
 		errorMessage = '';
 		const existing = cart.find((c) => c.product.id === product.id);
 		if (existing) {
-			if (existing.quantity < product.stockOnHand) {
+			if (isEstimationMode || existing.quantity < product.stockOnHand) {
 				cart = cart.map((c) =>
 					c.product.id === product.id ? { ...c, quantity: c.quantity + 1 } : c
 				);
@@ -304,6 +335,82 @@
 		if (!cart.some((c) => c.product.id === line.product.id)) {
 			cart = [...cart, line];
 		}
+	}
+
+	function handleSaveEstimation() {
+		errorMessage = '';
+		successMessage = '';
+		if (!customerName.trim()) {
+			errorMessage =
+				'Enter a customer name (or click Walk-in customer) before saving an estimation bill.';
+			return;
+		}
+		if (cart.length === 0) {
+			errorMessage = 'Add at least one product to prepare an estimation bill.';
+			return;
+		}
+		const est = buildEstimationBill({
+			customerName,
+			customerPhone,
+			taxMode,
+			items: cart,
+			taxSettings,
+			existing: estimations
+		});
+		estimations = [est, ...estimations];
+		saveEstimations(estimations);
+		if (undoRemoved) {
+			clearTimeout(undoRemoved.timer);
+			undoRemoved = null;
+		}
+		cart = [];
+		expandedLineId = null;
+		customerName = '';
+		customerPhone = '';
+		taxMode = 'intra-state';
+		clearActiveDraft();
+		openEstimationDocument(est);
+		successMessage = `Estimation ${est.estimateNumber} saved (₹${formatMinorUnits(est.grandTotalMinor)}). No stock or ledger affected.`;
+	}
+
+	function handleConvertEstimationToInvoice(est: EstimationBill) {
+		errorMessage = '';
+		successMessage = '';
+		const draft = estimationToBillDraft(est);
+		const productMap = new Map(products.map((p) => [p.id, p]));
+		const resolved: CartLine[] = [];
+		let missingCount = 0;
+		for (const item of draft.items) {
+			const product = productMap.get(item.productId);
+			if (product) {
+				resolved.push({ product, quantity: item.quantity });
+			} else {
+				missingCount += 1;
+			}
+		}
+		billMode = 'invoice';
+		customerName = draft.customerName;
+		customerPhone = draft.customerPhone;
+		taxMode = draft.taxMode;
+		cart = resolved;
+		expandedLineId = null;
+		successMessage =
+			missingCount > 0
+				? `Loaded ${est.estimateNumber} into Tax Invoice mode (${missingCount} deleted item(s) skipped). Review stock & click Save Invoice (F9).`
+				: `Loaded ${est.estimateNumber} into Tax Invoice mode. Review stock & click Save Invoice (F9).`;
+	}
+
+	function handleDeleteEstimation(id: string) {
+		estimations = deleteEstimation(estimations, id);
+		saveEstimations(estimations);
+	}
+
+	async function handlePrimarySave() {
+		if (isEstimationMode) {
+			handleSaveEstimation();
+			return;
+		}
+		await handleSaveInvoice();
 	}
 
 	async function handleSaveInvoice() {
@@ -365,8 +472,7 @@
 		clearActiveDraft();
 		await loadAll();
 		if (!errorMessage) {
-			activeDocInvoice = res.data;
-			docDialogOpen = true;
+			openInvoiceDocument(res.data);
 			successMessage = `Invoice ${formatInvoiceNumber(res.data)} saved (₹${formatMinorUnits(res.data.grandTotalMinor)}). Stock & ledger updated.`;
 		}
 	}
@@ -456,7 +562,7 @@
 			handleHoldBill();
 		} else if (event.key === 'F9') {
 			event.preventDefault();
-			void handleSaveInvoice();
+			void handlePrimarySave();
 		}
 	}
 
@@ -488,9 +594,15 @@
 		<!-- Stitch Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
 			<div class="flex flex-wrap items-center gap-gutter-sm">
-				<h1 class="font-heading text-headline-lg font-bold text-on-surface">{tr('billing.title')}</h1>
-				<span class="tabular-mono rounded-sm bg-surface-container px-gutter-sm py-0.5 text-mono-sm text-on-surface-variant">
-					{tr('billing.new')} · {taxMode === 'intra-state' ? 'GST' : taxMode === 'inter-state' ? 'IGST' : tr('billing.nonGst')}
+				<h1 class="font-heading text-headline-lg font-bold text-on-surface">
+					{isEstimationMode ? 'Estimation Bill' : tr('billing.title')}
+				</h1>
+				<span
+					class="tabular-mono rounded-sm px-gutter-sm py-0.5 text-mono-sm {isEstimationMode
+						? 'bg-warning-container text-on-warning-container'
+						: 'bg-surface-container text-on-surface-variant'}"
+				>
+					{isEstimationMode ? 'Quotation · No stock deducted' : tr('billing.new')} · {taxMode === 'intra-state' ? 'GST' : taxMode === 'inter-state' ? 'IGST' : tr('billing.nonGst')}
 					{#if taxSettings.gstScope === 'whole-bill' && taxMode !== 'none'}
 						· Bill {formatTaxRate(getDefaultSlabRateBps(taxSettings))}
 					{/if}
@@ -498,6 +610,40 @@
 			</div>
 
 			<div class="flex flex-wrap items-center gap-gutter-md">
+				<!-- Document Kind Toggle: Tax Invoice vs Estimation Bill -->
+				<div
+					class="inline-flex rounded-sm border border-outline-variant bg-surface p-0.5"
+					role="group"
+					aria-label="Bill document type"
+				>
+					<button
+						type="button"
+						aria-pressed={!isEstimationMode}
+						onclick={() => {
+							billMode = 'invoice';
+							errorMessage = '';
+						}}
+						class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {!isEstimationMode
+							? 'bg-primary text-on-primary'
+							: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
+					>
+						Tax Invoice
+					</button>
+					<button
+						type="button"
+						aria-pressed={isEstimationMode}
+						onclick={() => {
+							billMode = 'estimation';
+							errorMessage = '';
+						}}
+						class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {isEstimationMode
+							? 'bg-warning text-on-warning'
+							: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
+					>
+						Estimation Bill
+					</button>
+				</div>
+
 				<!-- Compact 3-way Tax Mode Toggle (crisp contrast) -->
 				<div
 					class="inline-flex rounded-sm border border-outline-variant bg-surface p-0.5"
@@ -877,7 +1023,7 @@
 											class="flex w-full cursor-pointer items-center justify-between gap-gutter-md px-gutter-md py-2 text-left text-body-sm transition-colors hover:bg-surface-container-low {idx ===
 											activeResultIndex
 												? 'bg-primary-tint/50'
-												: ''} {p.stockOnHand <= 0 ? 'opacity-65' : ''}"
+												: ''} {!isEstimationMode && p.stockOnHand <= 0 ? 'opacity-65' : ''}"
 										>
 											<div class="min-w-0">
 												<span class="font-semibold text-on-surface">{p.name}</span>
@@ -923,7 +1069,8 @@
 							{#each cart as item (item.product.id)}
 								{@const bd = lineBreakdown(item)}
 								{@const isOpen = expandedLineId === item.product.id}
-								{@const overStock = item.quantity > item.product.stockOnHand}
+								{@const exceedsStock = item.quantity > item.product.stockOnHand}
+								{@const overStock = !isEstimationMode && exceedsStock}
 								<tr
 									class="transition-colors {overStock
 										? 'bg-error-container/20 hover:bg-error-container/30'
@@ -957,6 +1104,10 @@
 												>
 													<TriangleAlert class="size-3.5" aria-hidden="true" />
 													Only {item.product.stockOnHand} {item.product.unit} in stock (requested {item.quantity})
+												</span>
+											{:else if isEstimationMode && exceedsStock}
+												<span class="rounded-sm bg-warning-container px-1.5 py-0.5 text-label-sm font-medium text-on-warning-container">
+													Quoted above stock (estimate only)
 												</span>
 											{/if}
 										</div>
@@ -1029,6 +1180,96 @@
 										</td>
 									</tr>
 								{/if}
+							{/each}
+						{/if}
+					</tbody>
+				</table>
+			</div>
+		</section>
+
+		<!-- Saved Estimation Bills (Quotations — never deduct stock) -->
+		<section class="overflow-hidden rounded-card border border-outline-variant bg-surface">
+			<div class="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-outline-variant px-gutter-lg py-gutter-md">
+				<div class="flex items-center gap-gutter-sm">
+					<FileSpreadsheet class="size-4 text-primary" aria-hidden="true" />
+					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+						Saved Estimation Bills ({estimations.length})
+					</h2>
+				</div>
+				<span class="text-body-sm text-on-surface-variant">
+					Quotations never deduct inventory. Convert any estimate to a Tax Invoice in one click.
+				</span>
+			</div>
+			<div class="overflow-x-auto">
+				<table class="w-full border-collapse text-left">
+					<thead class="border-b border-outline-variant bg-surface-container-low">
+						<tr>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Estimate #</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('billing.customer')}</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">Items</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.total')}</th>
+							<th scope="col" class="px-gutter-md py-gutter-sm text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.action')}</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-outline-variant">
+						{#if estimations.length === 0}
+							<tr>
+								<td colspan={5} class="px-gutter-lg py-gutter-lg text-center text-body-sm text-on-surface-variant">
+									No estimation bills yet. Switch to <strong>Estimation Bill</strong> above to create a customer quote without deducting stock.
+								</td>
+							</tr>
+						{:else}
+							{#each estimations as est (est.id)}
+								<tr class="hover:bg-surface-container-low">
+									<td class="px-gutter-md py-gutter-sm">
+										<div class="tabular-mono text-mono-sm font-semibold text-on-surface">{est.estimateNumber}</div>
+										<div class="tabular-mono text-mono-sm text-on-surface-variant">{formatInvoiceDate(est.createdAt)}</div>
+									</td>
+									<td class="px-gutter-md py-gutter-sm">
+										<div class="text-body-md font-medium text-on-surface">{est.customerName}</div>
+										{#if est.customerPhone}
+											<div class="tabular-mono text-mono-sm text-on-surface-variant">{est.customerPhone}</div>
+										{/if}
+									</td>
+									<td class="tabular-mono px-gutter-md py-gutter-sm text-right text-mono-sm text-on-surface-variant">
+										{est.lines.length}
+									</td>
+									<td class="tabular-mono px-gutter-md py-gutter-sm text-right text-mono-md font-semibold text-on-surface">
+										₹{formatMinorUnits(est.grandTotalMinor)}
+									</td>
+									<td class="px-gutter-md py-gutter-sm text-right">
+										<div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+											<Button
+												type="button"
+												size="sm"
+												variant="outline"
+												class="rounded-sm"
+												onclick={() => openEstimationDocument(est)}
+											>
+												<Printer class="size-4" /> Print / PDF / E-Bill
+											</Button>
+											<Button
+												type="button"
+												size="sm"
+												variant="outline"
+												class="rounded-sm"
+												onclick={() => handleConvertEstimationToInvoice(est)}
+											>
+												<ArrowRightLeft class="size-4" /> Convert to Invoice
+											</Button>
+											<Button
+												type="button"
+												size="sm"
+												variant="outline"
+												aria-label={`Delete ${est.estimateNumber}`}
+												class="rounded-sm text-error hover:bg-error-container hover:text-error"
+												onclick={() => handleDeleteEstimation(est.id)}
+											>
+												<Trash2 class="size-4" />
+											</Button>
+										</div>
+									</td>
+								</tr>
 							{/each}
 						{/if}
 					</tbody>
@@ -1157,9 +1398,15 @@
 					type="button"
 					class="min-h-10 rounded-sm px-gutter-lg"
 					disabled={submitting || loading}
-					onclick={handleSaveInvoice}
+					onclick={handlePrimarySave}
 				>
-					<span>{submitting ? tr('billing.saving') : tr('billing.saveInvoice')}</span>
+					<span>
+						{#if isEstimationMode}
+							Save Estimation
+						{:else}
+							{submitting ? tr('billing.saving') : tr('billing.saveInvoice')}
+						{/if}
+					</span>
 					<kbd class="tabular-mono ml-1 rounded-sm bg-primary-container px-1.5 py-0.5 text-mono-sm text-on-primary-container">F9</kbd>
 				</Button>
 			</div>
@@ -1188,6 +1435,8 @@
 		bind:open={docDialogOpen}
 		invoice={activeDocInvoice}
 		{taxSettings}
-		customerContact={activeDocInvoice ? (partyContactById.get(activeDocInvoice.partyId) ?? '') : ''}
+		customerContact={activeDocContact}
+		documentKind={activeDocKind}
+		validDays={activeDocValidDays}
 	/>
 </AppShell>
