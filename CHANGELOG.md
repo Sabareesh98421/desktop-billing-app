@@ -35,7 +35,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Inventory UI & Navigation (#1, #2 / PR #18):** Extracted `AddProductDialog.svelte` and `AdjustStockDialog.svelte`, switched SKU normalization to ASCII uppercase matching Rust, guarded `HTMLSelectElement` and `contenteditable` in search shortcuts, exported `AppShell` from `src/lib/components/index.ts`, and added `resolveRouteMeta` / `isNavItemActive`.
 
 ### Changed
-- Updated `.github/workflows/release.yml` to extract release notes directly from `CHANGELOG.md`, build signed Tauri updater artifacts when `TAURI_SIGNING_PRIVATE_KEY` is configured, and publish `latest.json`.
+- Updated `.github/workflows/release.yml` to extract release notes directly from `CHANGELOG.md`, build signed Tauri updater artifacts when `TAURI_SIGNING_PRIVATE_KEY` is configured, publish `latest.json`, build native Linux `.rpm` alongside `.deb` and `.AppImage`, and exclude stray `.deb` build internals (`control.tar.gz`, `data.tar.gz`).
+- Updated [`LICENSE`](LICENSE) to grant **Prasath** authorized internal business use while strictly prohibiting selling, reselling, sublicensing, or redistributing the application.
+- Categorized all supported platforms across [`README.md`](README.md) and [`docs/RELEASE.md`](docs/RELEASE.md): **Windows** (`x64`/`x86`/`ARM64`), **Linux by package manager** (`apt`/`.deb`, `dnf`/`zypper`/`.rpm`, universal `.AppImage`), and **Mobile Android** (minimum **Android 7.0 Nougat / API 24**, target **Android 14 / API 34**, `arm64-v8a` `.apk`).
 
 ---
 

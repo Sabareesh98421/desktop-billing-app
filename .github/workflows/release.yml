@@ -74,7 +74,7 @@ jobs:
         include:
           - platform: ubuntu-22.04
             updater_key: linux-x86_64
-            args: '--bundles deb,appimage'
+            args: '--bundles deb,rpm,appimage'
             bundle_dir: src-tauri/target/release/bundle
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
@@ -139,13 +139,14 @@ jobs:
         run: |
           TAG="${{ needs.create-release.outputs.release_tag }}"
           shopt -s nullglob globstar
-          FILES=(${{ matrix.bundle_dir }}/**/*.{deb,AppImage,msi,exe,sig,zip,tar.gz})
+          FILES=(${{ matrix.bundle_dir }}/**/*.{deb,rpm,AppImage,msi,exe,sig,zip,tar.gz})
           if (( ${#FILES[@]} == 0 )); then
             echo "No installers found in ${{ matrix.bundle_dir }}" >&2
             exit 1
           fi
           for f in "${FILES[@]}"; do
-            [[ "$(basename "$f")" == linuxdeploy* ]] && continue
+            base="$(basename "$f")"
+            [[ "$base" == linuxdeploy* || "$base" == "control.tar.gz" || "$base" == "data.tar.gz" ]] && continue
             gh release upload "$TAG" "$f" --repo "${{ github.repository }}" --clobber
           done
 
@@ -218,11 +219,14 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
-
       - name: Install Android NDK & build tools
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+          SDK_BIN="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_BIN" ]; then
+            SDK_BIN="$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          fi
+          yes | "$SDK_BIN" --licenses || true
+          "$SDK_BIN" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
           echo "NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
