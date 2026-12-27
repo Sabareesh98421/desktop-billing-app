@@ -2,12 +2,15 @@ use desktop_billing_app_lib::{
     config::{DatabaseConfig, DbDriver},
     db::DbPool,
     domain::{
-        GstScope, InvoiceStatus, InvoiceTaxMode, NewInvoice, NewInvoiceLine, NewParty, NewProduct,
-        PartyType,
+        GstScope, InvoiceStatus, InvoiceTaxMode, NewInvoice, NewInvoiceLine, NewParty, NewPayment,
+        NewProduct, NewSupplierBill, PartyType, PaymentDirection,
     },
     error::AppError,
     services::{
-        billing::{create_invoice, create_party, list_invoices, reverse_invoice},
+        billing::{
+            create_invoice, create_party, list_invoices, list_party_balances, list_party_ledger,
+            record_payment, record_supplier_bill, reverse_invoice,
+        },
         inventory::{adjust_stock, create_product, list_products},
         settings::{default_tax_settings, save_tax_settings},
     },
@@ -355,4 +358,88 @@ async fn create_and_reverse_whole_bill_gst_and_rounded_non_gst_invoices() {
     assert_eq!(rev.subtotal_minor, -2_080);
     assert_eq!(rev.tax_total_minor, -374);
     assert_eq!(rev.grand_total_minor, -2_500);
+}
+
+#[tokio::test]
+async fn creditors_and_debtors_track_balances_supplier_bills_and_payments_atomically() {
+    let db = memory_db().await;
+
+    // 1. Debtor (Customer) with ₹1,000 opening receivable, pays ₹400 via UPI -> ₹600 remaining
+    let debtor = create_party(
+        &db,
+        NewParty {
+            name: "Karthik Contractors".to_string(),
+            party_type: PartyType::Customer,
+            contact: "9876543210".to_string(),
+            opening_balance_minor: 100_000,
+        },
+    )
+    .await
+    .unwrap();
+
+    record_payment(
+        &db,
+        NewPayment {
+            party_id: debtor.id.clone(),
+            amount_minor: 40_000,
+            direction: PaymentDirection::In,
+            method: "UPI".to_string(),
+            linked_invoice_id: None,
+        },
+    )
+    .await
+    .expect("debtor receipt should post");
+
+    // 2. Creditor (Supplier) with ₹0 opening, receives ₹5,000 purchase bill, shop pays ₹2,000 -> -₹3,000 payable
+    let creditor = create_party(
+        &db,
+        NewParty {
+            name: "Finolex Cables Depot".to_string(),
+            party_type: PartyType::Supplier,
+            contact: "9000011111".to_string(),
+            opening_balance_minor: 0,
+        },
+    )
+    .await
+    .unwrap();
+
+    record_supplier_bill(
+        &db,
+        NewSupplierBill {
+            party_id: creditor.id.clone(),
+            amount_minor: 500_000,
+            reference: "FIN-2026-088".to_string(),
+        },
+    )
+    .await
+    .expect("supplier bill should post");
+
+    record_payment(
+        &db,
+        NewPayment {
+            party_id: creditor.id.clone(),
+            amount_minor: 200_000,
+            direction: PaymentDirection::Out,
+            method: "Bank Transfer".to_string(),
+            linked_invoice_id: None,
+        },
+    )
+    .await
+    .expect("supplier payment should post");
+
+    let balances = list_party_balances(&db).await.unwrap();
+    let debtor_bal = balances.iter().find(|b| b.party.id == debtor.id).unwrap();
+    let creditor_bal = balances.iter().find(|b| b.party.id == creditor.id).unwrap();
+
+    assert_eq!(debtor_bal.current_balance_minor, 60_000);
+    assert_eq!(creditor_bal.current_balance_minor, -300_000);
+    assert_eq!(creditor_bal.total_credit_minor, 500_000);
+    assert_eq!(creditor_bal.total_debit_minor, 200_000);
+
+    let creditor_ledger = list_party_ledger(&db, &creditor.id).await.unwrap();
+    assert_eq!(creditor_ledger.len(), 2);
+    assert_eq!(creditor_ledger[0].ref_type, "payment_out");
+    assert_eq!(creditor_ledger[0].running_balance_minor, -300_000);
+    assert_eq!(creditor_ledger[1].ref_type, "purchase_bill");
+    assert_eq!(creditor_ledger[1].ref_id, "FIN-2026-088");
 }

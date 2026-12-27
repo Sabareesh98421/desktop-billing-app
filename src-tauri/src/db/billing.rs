@@ -6,8 +6,9 @@ use uuid::Uuid;
 
 use super::DbPool;
 use crate::domain::{
-    GstScope, Invoice, InvoiceLineView, InvoiceStatus, InvoiceTaxMode, MinorUnits, NewInvoice,
-    Party, PartyType, TaxSettings,
+    GstScope, Invoice, InvoiceLineView, InvoiceStatus, InvoiceTaxMode, LedgerEntry, MinorUnits,
+    NewInvoice, NewPayment, NewSupplierBill, Party, PartyBalance, PartyType, Payment,
+    PaymentDirection, TaxSettings,
 };
 use crate::error::{AppError, AppResult};
 use crate::services::settings::{calculate_gst_breakdown, default_slab_rate_bps};
@@ -594,6 +595,264 @@ impl DbPool {
             grand_total_minor: -grand_total_minor,
             status: InvoiceStatus::Reversed,
             reversal_of_id: Some(original_invoice_id.to_string()),
+            created_at: now,
+        })
+    }
+
+    pub(crate) async fn select_party_balances(&self) -> AppResult<Vec<PartyBalance>> {
+        let pool = self.sqlite_pool()?;
+        let rows = sqlx::query(
+            "SELECT p.id, p.name, p.party_type, p.contact, p.opening_balance_minor, p.created_at, \
+                    COALESCE(SUM(le.debit_minor), 0) AS total_debit_minor, \
+                    COALESCE(SUM(le.credit_minor), 0) AS total_credit_minor, \
+                    MAX(le.created_at) AS last_activity_at, \
+                    (SELECT le2.running_balance_minor FROM ledger_entries le2 \
+                     WHERE le2.party_id = p.id AND le2.deleted_at IS NULL \
+                     ORDER BY le2.rowid DESC LIMIT 1) AS latest_balance_minor \
+             FROM parties p \
+             LEFT JOIN ledger_entries le ON le.party_id = p.id AND le.deleted_at IS NULL \
+             WHERE p.deleted_at IS NULL \
+             GROUP BY p.id \
+             ORDER BY p.name COLLATE NOCASE, p.id",
+        )
+        .fetch_all(pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                let pt_raw: String = row.try_get("party_type")?;
+                let party_type = match pt_raw.as_str() {
+                    "customer" => PartyType::Customer,
+                    "supplier" => PartyType::Supplier,
+                    _ => PartyType::Both,
+                };
+                let opening_balance_minor: i64 = row.try_get("opening_balance_minor")?;
+                let latest: Option<i64> = row.try_get("latest_balance_minor")?;
+                Ok(PartyBalance {
+                    party: Party {
+                        id: row.try_get("id")?,
+                        name: row.try_get("name")?,
+                        party_type,
+                        contact: row.try_get("contact")?,
+                        opening_balance_minor,
+                        created_at: row.try_get("created_at")?,
+                    },
+                    current_balance_minor: latest.unwrap_or(opening_balance_minor),
+                    total_debit_minor: row.try_get("total_debit_minor")?,
+                    total_credit_minor: row.try_get("total_credit_minor")?,
+                    last_activity_at: row.try_get("last_activity_at")?,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) async fn select_party_ledger(&self, party_id: &str) -> AppResult<Vec<LedgerEntry>> {
+        let pool = self.sqlite_pool()?;
+        let rows = sqlx::query(
+            "SELECT id, party_id, debit_minor, credit_minor, running_balance_minor, ref_type, ref_id, created_at \
+             FROM ledger_entries \
+             WHERE party_id = ? AND deleted_at IS NULL \
+             ORDER BY rowid DESC",
+        )
+        .bind(party_id)
+        .fetch_all(pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                Ok(LedgerEntry {
+                    id: row.try_get("id")?,
+                    party_id: row.try_get("party_id")?,
+                    debit_minor: row.try_get("debit_minor")?,
+                    credit_minor: row.try_get("credit_minor")?,
+                    running_balance_minor: row.try_get("running_balance_minor")?,
+                    ref_type: row.try_get("ref_type")?,
+                    ref_id: row.try_get("ref_id")?,
+                    created_at: row.try_get("created_at")?,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) async fn select_all_ledger_entries(&self) -> AppResult<Vec<LedgerEntry>> {
+        let pool = self.sqlite_pool()?;
+        let rows = sqlx::query(
+            "SELECT le.id, le.party_id, le.debit_minor, le.credit_minor, le.running_balance_minor, \
+                    le.ref_type, le.ref_id, le.created_at \
+             FROM ledger_entries le \
+             JOIN parties p ON p.id = le.party_id \
+             WHERE le.deleted_at IS NULL AND p.deleted_at IS NULL \
+             ORDER BY le.rowid DESC",
+        )
+        .fetch_all(pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                Ok(LedgerEntry {
+                    id: row.try_get("id")?,
+                    party_id: row.try_get("party_id")?,
+                    debit_minor: row.try_get("debit_minor")?,
+                    credit_minor: row.try_get("credit_minor")?,
+                    running_balance_minor: row.try_get("running_balance_minor")?,
+                    ref_type: row.try_get("ref_type")?,
+                    ref_id: row.try_get("ref_id")?,
+                    created_at: row.try_get("created_at")?,
+                })
+            })
+            .collect()
+    }
+
+    /// Atomically records an incoming debtor receipt (`in`) or outgoing creditor payout (`out`)
+    /// in both `payments` and `ledger_entries`.
+    pub(crate) async fn insert_payment(&self, input: &NewPayment) -> AppResult<Payment> {
+        let pool = self.sqlite_pool()?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+
+        let party_row = sqlx::query(
+            "SELECT name, opening_balance_minor FROM parties WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(&input.party_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Validation("Party not found".to_string()))?;
+
+        let party_name: String = party_row.try_get("name")?;
+        let opening_balance: i64 = party_row.try_get("opening_balance_minor")?;
+
+        let prev_balance: i64 = sqlx::query(
+            "SELECT running_balance_minor FROM ledger_entries \
+             WHERE party_id = ? AND deleted_at IS NULL ORDER BY rowid DESC LIMIT 1",
+        )
+        .bind(&input.party_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .map(|r| r.get(0))
+        .unwrap_or(opening_balance);
+
+        let payment_id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        let (dir_str, debit_minor, credit_minor, new_balance, ref_type) = match input.direction {
+            PaymentDirection::In => {
+                let nb = prev_balance
+                    .checked_sub(input.amount_minor)
+                    .ok_or_else(|| AppError::Validation("Ledger balance underflow".to_string()))?;
+                ("in", 0, input.amount_minor, nb, "payment_in")
+            }
+            PaymentDirection::Out => {
+                let nb = prev_balance
+                    .checked_add(input.amount_minor)
+                    .ok_or_else(|| AppError::Validation("Ledger balance overflow".to_string()))?;
+                ("out", input.amount_minor, 0, nb, "payment_out")
+            }
+        };
+
+        sqlx::query(
+            "INSERT INTO payments \
+             (id, party_id, amount_minor, direction, method, linked_invoice_id, created_by, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, 'local', ?)",
+        )
+        .bind(&payment_id)
+        .bind(&input.party_id)
+        .bind(input.amount_minor)
+        .bind(dir_str)
+        .bind(&input.method)
+        .bind(&input.linked_invoice_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO ledger_entries \
+             (id, party_id, debit_minor, credit_minor, running_balance_minor, ref_type, ref_id, created_by, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'local', ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(&input.party_id)
+        .bind(debit_minor)
+        .bind(credit_minor)
+        .bind(new_balance)
+        .bind(ref_type)
+        .bind(&payment_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(Payment {
+            id: payment_id,
+            party_id: input.party_id.clone(),
+            party_name,
+            amount_minor: input.amount_minor,
+            direction: input.direction,
+            method: input.method.clone(),
+            linked_invoice_id: input.linked_invoice_id.clone(),
+            created_at: now,
+        })
+    }
+
+    /// Atomically records a credit purchase bill owed to a supplier (Creditor),
+    /// crediting the party's ledger so payable balance moves negative.
+    pub(crate) async fn insert_supplier_bill(&self, input: &NewSupplierBill) -> AppResult<LedgerEntry> {
+        let pool = self.sqlite_pool()?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+
+        let party_row = sqlx::query(
+            "SELECT opening_balance_minor FROM parties WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(&input.party_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Validation("Supplier / party not found".to_string()))?;
+        let opening_balance: i64 = party_row.try_get("opening_balance_minor")?;
+
+        let prev_balance: i64 = sqlx::query(
+            "SELECT running_balance_minor FROM ledger_entries \
+             WHERE party_id = ? AND deleted_at IS NULL ORDER BY rowid DESC LIMIT 1",
+        )
+        .bind(&input.party_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .map(|r| r.get(0))
+        .unwrap_or(opening_balance);
+
+        let new_balance = prev_balance
+            .checked_sub(input.amount_minor)
+            .ok_or_else(|| AppError::Validation("Ledger balance underflow".to_string()))?;
+
+        let entry_id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        let ref_id = if input.reference.is_empty() {
+            format!("PBILL-{}", entry_id[..8].to_ascii_uppercase())
+        } else {
+            input.reference.clone()
+        };
+
+        sqlx::query(
+            "INSERT INTO ledger_entries \
+             (id, party_id, debit_minor, credit_minor, running_balance_minor, ref_type, ref_id, created_by, created_at) \
+             VALUES (?, ?, 0, ?, ?, 'purchase_bill', ?, 'local', ?)",
+        )
+        .bind(&entry_id)
+        .bind(&input.party_id)
+        .bind(input.amount_minor)
+        .bind(new_balance)
+        .bind(&ref_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(LedgerEntry {
+            id: entry_id,
+            party_id: input.party_id.clone(),
+            debit_minor: 0,
+            credit_minor: input.amount_minor,
+            running_balance_minor: new_balance,
+            ref_type: "purchase_bill".to_string(),
+            ref_id,
             created_at: now,
         })
     }

@@ -2,9 +2,9 @@ use tauri::State;
 
 use crate::db::DbPool;
 use crate::domain::{
-    AuthSession, AuthStatus, AuthUser, HealthStatus, Invoice, IssuedOtp, NewInvoice, NewParty,
-    NewProduct, NewUser, NotificationSettings, Party, Product, StockAdjustment, StockMovement,
-    TaxSettings,
+    AuthSession, AuthStatus, AuthUser, HealthStatus, Invoice, IssuedOtp, LedgerEntry, NewInvoice,
+    NewParty, NewPayment, NewProduct, NewSupplierBill, NewUser, NotificationSettings, Party,
+    PartyBalance, Payment, Product, StockAdjustment, StockMovement, TaxSettings,
 };
 use crate::error::AppResult;
 use crate::services::{ai, auth, billing, inventory, ocr, printer, settings};
@@ -105,6 +105,39 @@ pub async fn create_party(state: State<'_, AppState>, input: NewParty) -> AppRes
 #[tauri::command]
 pub async fn list_parties(state: State<'_, AppState>) -> AppResult<Vec<Party>> {
     billing::list_parties(&state.db).await
+}
+
+#[tauri::command]
+pub async fn list_party_balances(state: State<'_, AppState>) -> AppResult<Vec<PartyBalance>> {
+    billing::list_party_balances(&state.db).await
+}
+
+#[tauri::command]
+pub async fn list_party_ledger(
+    state: State<'_, AppState>,
+    party_id: String,
+) -> AppResult<Vec<LedgerEntry>> {
+    billing::list_party_ledger(&state.db, &party_id).await
+}
+
+#[tauri::command]
+pub async fn list_all_ledger_entries(state: State<'_, AppState>) -> AppResult<Vec<LedgerEntry>> {
+    billing::list_all_ledger_entries(&state.db).await
+}
+
+#[tauri::command]
+pub async fn record_payment(state: State<'_, AppState>, input: NewPayment) -> AppResult<Payment> {
+    auth::ensure_authenticated(&state.db).await?;
+    billing::record_payment(&state.db, input).await
+}
+
+#[tauri::command]
+pub async fn record_supplier_bill(
+    state: State<'_, AppState>,
+    input: NewSupplierBill,
+) -> AppResult<LedgerEntry> {
+    auth::ensure_authenticated(&state.db).await?;
+    billing::record_supplier_bill(&state.db, input).await
 }
 
 #[tauri::command]

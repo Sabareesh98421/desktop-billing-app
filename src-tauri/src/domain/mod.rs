@@ -203,6 +203,67 @@ pub struct Party {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PaymentDirection {
+    In,
+    Out,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewPayment {
+    pub party_id: String,
+    pub amount_minor: MinorUnits,
+    pub direction: PaymentDirection,
+    pub method: String,
+    pub linked_invoice_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Payment {
+    pub id: String,
+    pub party_id: String,
+    pub party_name: String,
+    pub amount_minor: MinorUnits,
+    pub direction: PaymentDirection,
+    pub method: String,
+    pub linked_invoice_id: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewSupplierBill {
+    pub party_id: String,
+    pub amount_minor: MinorUnits,
+    pub reference: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerEntry {
+    pub id: String,
+    pub party_id: String,
+    pub debit_minor: MinorUnits,
+    pub credit_minor: MinorUnits,
+    pub running_balance_minor: MinorUnits,
+    pub ref_type: String,
+    pub ref_id: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartyBalance {
+    pub party: Party,
+    pub current_balance_minor: MinorUnits,
+    pub total_debit_minor: MinorUnits,
+    pub total_credit_minor: MinorUnits,
+    pub last_activity_at: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewInvoiceLine {
