@@ -3,7 +3,9 @@ use desktop_billing_app_lib::{
     db::DbPool,
     domain::NewProduct,
     error::AppError,
-    services::inventory::{adjust_stock, create_product, list_products},
+    services::inventory::{
+        adjust_stock, create_product, list_all_stock_movements, list_products,
+    },
 };
 use sqlx::Row;
 
@@ -277,4 +279,38 @@ async fn concurrent_stock_deductions_are_serialized_without_lock_errors() {
         "serialized contenders should report insufficient stock, not SQLite lock errors: {errors:?}"
     );
     assert_eq!(final_stock, 0);
+}
+
+#[tokio::test]
+async fn list_all_stock_movements_returns_per_product_balances_newest_first() {
+    let db = database().await;
+    let p1 = create_product(&db, product_input())
+        .await
+        .expect("product 1 created");
+    let mut second = product_input();
+    second.sku = "SKU-002".to_string();
+    second.name = "PVC Elbow 25mm".to_string();
+    let p2 = create_product(&db, second).await.expect("product 2 created");
+
+    adjust_stock(&db, &p1.id, 10, "Purchase receipt")
+        .await
+        .expect("p1 receipt");
+    adjust_stock(&db, &p2.id, 25, "Bill import (supplier.pdf)")
+        .await
+        .expect("p2 receipt");
+    adjust_stock(&db, &p1.id, -3, "Manual issue")
+        .await
+        .expect("p1 issue");
+
+    let all = list_all_stock_movements(&db)
+        .await
+        .expect("all movements should load");
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0].product_id, p1.id);
+    assert_eq!(all[0].quantity_delta, -3);
+    assert_eq!(all[0].balance_after, 7);
+    assert_eq!(all[1].product_id, p2.id);
+    assert_eq!(all[1].balance_after, 25);
+    assert_eq!(all[2].product_id, p1.id);
+    assert_eq!(all[2].balance_after, 10);
 }

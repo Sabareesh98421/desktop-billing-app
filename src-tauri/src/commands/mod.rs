@@ -47,6 +47,11 @@ pub async fn list_stock_movements(
 }
 
 #[tauri::command]
+pub async fn list_all_stock_movements(state: State<'_, AppState>) -> AppResult<Vec<StockMovement>> {
+    inventory::list_all_stock_movements(&state.db).await
+}
+
+#[tauri::command]
 pub async fn adjust_stock(
     state: State<'_, AppState>,
     input: StockAdjustment,

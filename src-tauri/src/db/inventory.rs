@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use sqlx::{Row, SqlitePool};
 
 use super::DbPool;
@@ -147,6 +148,39 @@ impl DbPool {
                 reason: row.try_get("reason")?,
                 ref_id: row.try_get("ref_id")?,
                 balance_after: running,
+                created_at: row.try_get("created_at")?,
+            });
+        }
+        movements.reverse();
+        Ok(movements)
+    }
+
+    pub(crate) async fn select_all_stock_movements(&self) -> AppResult<Vec<StockMovement>> {
+        let pool = self.phase_one_sqlite()?;
+        let rows = sqlx::query(
+            "SELECT sm.id, sm.product_id, sm.quantity_delta, sm.reason, sm.ref_id, sm.created_at \
+             FROM stock_movements sm \
+             JOIN products p ON p.id = sm.product_id \
+             WHERE sm.deleted_at IS NULL AND p.deleted_at IS NULL \
+             ORDER BY sm.rowid ASC",
+        )
+        .fetch_all(pool)
+        .await?;
+
+        let mut running_by_product: HashMap<String, i64> = HashMap::new();
+        let mut movements = Vec::with_capacity(rows.len());
+        for row in rows {
+            let product_id: String = row.try_get("product_id")?;
+            let delta: i64 = row.try_get("quantity_delta")?;
+            let entry = running_by_product.entry(product_id.clone()).or_insert(0);
+            *entry = entry.saturating_add(delta);
+            movements.push(StockMovement {
+                id: row.try_get("id")?,
+                product_id,
+                quantity_delta: delta,
+                reason: row.try_get("reason")?,
+                ref_id: row.try_get("ref_id")?,
+                balance_after: *entry,
                 created_at: row.try_get("created_at")?,
             });
         }
