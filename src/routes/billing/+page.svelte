@@ -4,6 +4,7 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Pause from '@lucide/svelte/icons/pause';
 	import Phone from '@lucide/svelte/icons/phone';
+	import Printer from '@lucide/svelte/icons/printer';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import ScanBarcode from '@lucide/svelte/icons/scan-barcode';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -18,11 +19,13 @@
 	import type { Invoice, InvoiceTaxMode, Party, Product, TaxSettings } from '$lib/domain';
 	import { tr } from '$lib/i18n/state.svelte';
 	import {
+		InvoiceDocumentDialog,
 		clearActiveDraft,
 		createInvoice,
 		createParty,
 		discardHeldBill,
 		filterCustomerSuggestions,
+		formatInvoiceNumber,
 		hasDraftContent,
 		holdBillDraft,
 		listInvoices,
@@ -81,7 +84,16 @@
 	let reversingId = $state<string | null>(null);
 	let errorMessage = $state('');
 	let successMessage = $state('');
+	let activeDocInvoice = $state<Invoice | null>(null);
+	let docDialogOpen = $state(false);
 	let undoRemoved = $state<{ line: CartLine; timer: ReturnType<typeof setTimeout> } | null>(null);
+
+	let partyContactById = $derived(new Map(parties.map((p) => [p.id, p.contact])));
+
+	function openInvoiceDocument(invoice: Invoice) {
+		activeDocInvoice = invoice;
+		docDialogOpen = true;
+	}
 
 	let hasStockError = $derived(cart.some((item) => item.quantity > item.product.stockOnHand));
 
@@ -353,7 +365,9 @@
 		clearActiveDraft();
 		await loadAll();
 		if (!errorMessage) {
-			successMessage = `Invoice saved (₹${formatMinorUnits(res.data.grandTotalMinor)}). Stock & ledger updated.`;
+			activeDocInvoice = res.data;
+			docDialogOpen = true;
+			successMessage = `Invoice ${formatInvoiceNumber(res.data)} saved (₹${formatMinorUnits(res.data.grandTotalMinor)}). Stock & ledger updated.`;
 		}
 	}
 
@@ -525,8 +539,19 @@
 			</div>
 		{/if}
 		{#if successMessage}
-			<div class="rounded-card border border-success bg-success-container p-gutter-md text-body-sm text-on-success-container" role="status">
-				{successMessage}
+			<div class="flex flex-wrap items-center justify-between gap-gutter-sm rounded-card border border-success bg-success-container p-gutter-md text-body-sm text-on-success-container" role="status">
+				<span>{successMessage}</span>
+				{#if activeDocInvoice}
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						class="rounded-sm bg-surface text-on-surface"
+						onclick={() => (docDialogOpen = true)}
+					>
+						<Printer class="size-4" /> Print / PDF / E-Bill
+					</Button>
+				{/if}
 			</div>
 		{/if}
 
@@ -1050,18 +1075,29 @@
 										₹{formatMinorUnits(inv.grandTotalMinor)}
 									</td>
 									<td class="px-gutter-md py-gutter-sm text-right">
-										{#if inv.status === 'posted' && !inv.reversalOfId && !reversedInvoiceIds.has(inv.id)}
+										<div class="inline-flex flex-wrap items-center justify-end gap-1.5">
 											<Button
 												type="button"
 												size="sm"
 												variant="outline"
 												class="rounded-sm"
-												disabled={reversingId === inv.id}
-												onclick={() => handleReverse(inv.id)}
+												onclick={() => openInvoiceDocument(inv)}
 											>
-												<RotateCcw class="size-4" /> {reversingId === inv.id ? tr('billing.reversing') : tr('billing.reverse')}
+												<Printer class="size-4" /> Print / PDF / E-Bill
 											</Button>
-										{/if}
+											{#if inv.status === 'posted' && !inv.reversalOfId && !reversedInvoiceIds.has(inv.id)}
+												<Button
+													type="button"
+													size="sm"
+													variant="outline"
+													class="rounded-sm"
+													disabled={reversingId === inv.id}
+													onclick={() => handleReverse(inv.id)}
+												>
+													<RotateCcw class="size-4" /> {reversingId === inv.id ? tr('billing.reversing') : tr('billing.reverse')}
+												</Button>
+											{/if}
+										</div>
 									</td>
 								</tr>
 							{/each}
@@ -1147,4 +1183,11 @@
 			</button>
 		</div>
 	{/if}
+
+	<InvoiceDocumentDialog
+		bind:open={docDialogOpen}
+		invoice={activeDocInvoice}
+		{taxSettings}
+		customerContact={activeDocInvoice ? (partyContactById.get(activeDocInvoice.partyId) ?? '') : ''}
+	/>
 </AppShell>
