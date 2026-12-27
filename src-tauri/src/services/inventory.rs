@@ -82,6 +82,10 @@ pub async fn list_stock_movements(
     db.select_stock_movements(trimmed).await
 }
 
+pub async fn list_all_stock_movements(db: &DbPool) -> AppResult<Vec<StockMovement>> {
+    db.select_all_stock_movements().await
+}
+
 pub async fn adjust_stock(
     db: &DbPool,
     product_id: &str,

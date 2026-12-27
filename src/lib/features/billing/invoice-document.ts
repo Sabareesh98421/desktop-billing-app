@@ -542,13 +542,9 @@ export function buildInvoicePdfBytes(ctx: InvoiceDocumentContext): Uint8Array {
 	return new TextEncoder().encode(pdf);
 }
 
-/** Print an invoice cleanly via an isolated hidden iframe (no app chrome printed). */
-export function printInvoiceDocument(
-	ctx: InvoiceDocumentContext,
-	format: PrintPaperFormat = 'a4'
-): boolean {
+/** Print raw HTML cleanly via an isolated hidden iframe (no app chrome printed). */
+export function printHtmlDocument(html: string): boolean {
 	if (typeof document === 'undefined') return false;
-	const html = buildInvoiceHtmlDocument(ctx, format);
 	const res = trySync(() => {
 		const iframe = document.createElement('iframe');
 		iframe.setAttribute('aria-hidden', 'true');
@@ -582,6 +578,14 @@ export function printInvoiceDocument(
 		return true;
 	});
 	return res.ok && res.data;
+}
+
+/** Print an invoice cleanly via an isolated hidden iframe (no app chrome printed). */
+export function printInvoiceDocument(
+	ctx: InvoiceDocumentContext,
+	format: PrintPaperFormat = 'a4'
+): boolean {
+	return printHtmlDocument(buildInvoiceHtmlDocument(ctx, format));
 }
 
 /** Trigger a browser/webview file download from raw bytes or string content. */

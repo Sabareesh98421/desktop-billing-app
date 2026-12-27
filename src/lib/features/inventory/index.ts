@@ -24,6 +24,12 @@ export function listStockMovements(
 	return client.call<StockMovement[]>('list_stock_movements', { productId });
 }
 
+export function listAllStockMovements(
+	client: TransportClient = transport
+): Promise<Result<StockMovement[]>> {
+	return client.call<StockMovement[]>('list_all_stock_movements');
+}
+
 export function adjustStock(
 	input: StockAdjustment,
 	client: TransportClient = transport

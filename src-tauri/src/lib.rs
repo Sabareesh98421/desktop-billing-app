@@ -45,6 +45,7 @@ pub fn run() {
             commands::create_product,
             commands::list_products,
             commands::list_stock_movements,
+            commands::list_all_stock_movements,
             commands::adjust_stock,
             commands::get_tax_settings,
             commands::save_tax_settings,

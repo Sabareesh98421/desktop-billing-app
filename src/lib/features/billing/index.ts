@@ -46,6 +46,7 @@ export {
 	escapeHtml,
 	formatInvoiceDate,
 	formatInvoiceNumber,
+	printHtmlDocument,
 	printInvoiceDocument,
 	type BillDocumentKind,
 	type InvoiceDocumentContext,
