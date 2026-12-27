@@ -6,16 +6,17 @@ This guide defines the mandatory workflow for reviewing changes, merging pull re
 
 ## 0. Supported Platform Categories & License
 
-### Platform Matrix
-| Platform | Sub-Category / Package Manager | Supported OS / Version | Release Artifacts |
-| --- | --- | --- | --- |
-| **Windows** | `x64` (Intel/AMD 64-bit) | Windows 10 / 11 (64-bit) | `*_x64-setup.exe` (NSIS), `*_x64_en-US.msi` |
-| **Windows** | `x86` (Intel/AMD 32-bit) | Windows 10 (32-bit) | `*_x86-setup.exe` (NSIS), `*_x86_en-US.msi` |
-| **Windows** | `ARM64` (Snapdragon / ARM) | Windows 11 on ARM | `*_arm64-setup.exe` (NSIS) |
-| **Linux** | **`apt` / `dpkg`** (Debian, Ubuntu 22.04+, Mint, Pop!_OS) | Linux x86_64 | `*_amd64.deb` |
-| **Linux** | **`dnf` / `zypper` / `rpm`** (Fedora 39+, RHEL/Rocky/Alma 9+, openSUSE) | Linux x86_64 | `*.x86_64.rpm` |
-| **Linux** | **Universal Portable** (Arch `pacman`, Manjaro, NixOS, any distro) | Linux x86_64 (FUSE) | `*_amd64.AppImage` |
-| **Mobile (Android)** | **Android APK (`arm64-v8a`)** | **Min: Android 7.0 Nougat (API 24)** · **Target: Android 14 (API 34)** · Tested up to Android 15 (API 35) | `*.apk` |
+### Platform & CPU Architecture Matrix
+> Note: `x86_64` (`x64` / `amd64`) runs on **both Intel and AMD 64-bit CPUs** — not AMD-only. All uploaded assets are explicitly prefixed with `<os>-<cpu_arch>-` so every CPU architecture is cleanly separated.
+
+| Platform | CPU Architecture | Package Manager / Format | Supported OS / Version | Release Artifacts |
+| --- | --- | --- | --- | --- |
+| **Windows** | `x86_64` (64-bit Intel & AMD) | NSIS / MSI | Windows 10 / 11 (64-bit) | `windows-x86_64-*setup.exe`, `windows-x86_64-*.msi` |
+| **Windows** | `x86` / `i686` (32-bit Intel & AMD) | NSIS / MSI | Windows 10 (32-bit) | `windows-x86-*setup.exe`, `windows-x86-*.msi` |
+| **Windows** | `arm64` / `aarch64` (Snapdragon / ARM) | NSIS | Windows 11 on ARM | `windows-arm64-*setup.exe` |
+| **Linux** | `x86_64` (64-bit Intel & AMD) | `apt` (`deb`), `dnf`/`zypper` (`rpm`), Portable (`AppImage`) | Ubuntu 22.04+, Debian 12+, Fedora 39+, Arch | `linux-x86_64-*.deb`, `linux-x86_64-*.rpm`, `linux-x86_64-*.AppImage` |
+| **Linux** | `arm64` / `aarch64` (ARM64) | `apt` (`deb`), `dnf`/`zypper` (`rpm`), Portable (`AppImage`) | Ubuntu/Debian/Fedora ARM64, Raspberry Pi OS 64-bit | `linux-arm64-*.deb`, `linux-arm64-*.rpm`, `linux-arm64-*.AppImage` |
+| **Mobile (Android)** | `arm64-v8a`, `armeabi-v7a`, `x86_64` | Separate per-ABI `.apk` | **Min: Android 7.0 (API 24)** · **Target: Android 14 (API 34)** · Tested to Android 15 (API 35) | `android-arm64-v8a-*.apk`, `android-armeabi-v7a-*.apk`, `android-x86_64-*.apk` |
 
 ### License Terms Included with Every Release
 Every release ships under [`LICENSE`](../LICENSE) (**Proprietary Internal-Use License — Copyright © 2026 Padmanabhan**):

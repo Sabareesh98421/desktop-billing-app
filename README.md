@@ -4,17 +4,19 @@ Offline-first, cross-platform **Inventory, Billing Counter, Creditors, Debtors &
 
 ---
 
-## Supported Platforms & Downloads
+## Supported Platforms & Downloads (Separated by CPU Architecture)
 
-Download installers for every platform from [GitHub Releases](https://github.com/Sabareesh98421/desktop-billing-app/releases/latest).
+Download installers for every platform and CPU architecture from [GitHub Releases](https://github.com/Sabareesh98421/desktop-billing-app/releases/latest).
+
+> **CPU Architecture Note:** `x86_64` (also labeled `x64` on Windows and `amd64` on Debian/Ubuntu) is the standard 64-bit PC architecture for **both Intel AND AMD CPUs** — it is **not** restricted to AMD processors. Separate builds are published for `x86_64` (64-bit Intel/AMD), `x86` / `i686` (32-bit Intel/AMD), `arm64` / `aarch64` (Snapdragon / Apple / Raspberry Pi / ARM64), and `armeabi-v7a` (32-bit ARM Android).
 
 ### 1. Windows (`Windows 10` & `Windows 11`)
 
-| Architecture | Target Triple | Installer Formats | Notes |
-| --- | --- | --- | --- |
-| **64-bit Intel / AMD (x64)** | `x86_64-pc-windows-msvc` | Setup `.exe` (NSIS), `.msi` | Recommended for most Windows 10/11 PCs |
-| **32-bit Intel / AMD (x86)** | `i686-pc-windows-msvc` | Setup `.exe` (NSIS), `.msi` | For legacy 32-bit Windows 10 systems |
-| **ARM64 (Snapdragon / ARM)** | `aarch64-pc-windows-msvc` | Setup `.exe` (NSIS) | For Windows 11 on ARM laptops |
+| CPU Architecture | Target Triple | Release Asset Prefix | Installer Formats | Notes |
+| --- | --- | --- | --- | --- |
+| **64-bit Intel / AMD (`x86_64` / `x64`)** | `x86_64-pc-windows-msvc` | `windows-x86_64-*` | Setup `.exe` (NSIS), `.msi` | Recommended for most Intel & AMD Windows 10/11 PCs |
+| **32-bit Intel / AMD (`x86` / `i686`)** | `i686-pc-windows-msvc` | `windows-x86-*` | Setup `.exe` (NSIS), `.msi` | For legacy 32-bit Windows 10 systems |
+| **ARM64 (`aarch64` / Snapdragon)** | `aarch64-pc-windows-msvc` | `windows-arm64-*` | Setup `.exe` (NSIS) | For Windows 11 on ARM laptops |
 
 - **Unsupported:** Windows 7, 8, and 8.1.
 - **Runtime:** Includes the Microsoft Edge WebView2 bootstrapper (offline PCs need the Evergreen Standalone Installer once).
@@ -22,13 +24,16 @@ Download installers for every platform from [GitHub Releases](https://github.com
 
 ---
 
-### 2. Linux (Categorized by Package Manager)
+### 2. Linux (Categorized by CPU Architecture & Package Manager)
 
-| Distribution Family | Package Manager | Release Package | Install Command |
-| --- | --- | --- | --- |
-| **Ubuntu 22.04+, Debian 12+, Linux Mint, Pop!_OS** | `apt` / `dpkg` | `*_amd64.deb` | `sudo apt install ./Desktop.Billing_*_amd64.deb` |
-| **Fedora 39+, RHEL / Rocky / Alma 9+, openSUSE** | `dnf` / `zypper` / `rpm` | `*.x86_64.rpm` | `sudo dnf install ./Desktop.Billing-*.rpm` (or `sudo zypper install ...`) |
-| **Arch, Manjaro, NixOS, Universal Linux** | Portable (`AppImage`) | `*_amd64.AppImage` | `chmod +x Desktop.Billing_*_amd64.AppImage && ./Desktop.Billing_*_amd64.AppImage` |
+| CPU Architecture | Distribution Family | Package Manager | Release Asset | Install Command |
+| --- | --- | --- | --- | --- |
+| **64-bit Intel / AMD (`x86_64`)** | Ubuntu 22.04+, Debian 12+, Mint, Pop!_OS | `apt` / `dpkg` | `linux-x86_64-*_amd64.deb` | `sudo apt install ./linux-x86_64-*.deb` |
+| **64-bit Intel / AMD (`x86_64`)** | Fedora 39+, RHEL/Rocky/Alma 9+, openSUSE | `dnf` / `zypper` / `rpm` | `linux-x86_64-*.x86_64.rpm` | `sudo dnf install ./linux-x86_64-*.rpm` |
+| **64-bit Intel / AMD (`x86_64`)** | Arch, Manjaro, NixOS, Universal Linux | Portable (`AppImage`) | `linux-x86_64-*.AppImage` | `chmod +x linux-x86_64-*.AppImage && ./linux-x86_64-*.AppImage` |
+| **ARM64 (`aarch64` / `arm64`)** | Ubuntu ARM64, Debian ARM64, Raspberry Pi OS 64-bit | `apt` / `dpkg` | `linux-arm64-*_arm64.deb` | `sudo apt install ./linux-arm64-*.deb` |
+| **ARM64 (`aarch64` / `arm64`)** | Fedora ARM64, RHEL/Alma ARM64, openSUSE ARM64 | `dnf` / `zypper` / `rpm` | `linux-arm64-*.aarch64.rpm` | `sudo dnf install ./linux-arm64-*.rpm` |
+| **ARM64 (`aarch64` / `arm64`)** | Universal ARM64 Linux | Portable (`AppImage`) | `linux-arm64-*.AppImage` | `chmod +x linux-arm64-*.AppImage && ./linux-arm64-*.AppImage` |
 
 **Linux Runtime / Build Libraries by Package Manager:**
 - **Debian / Ubuntu (`apt`):** `sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`
@@ -37,15 +42,17 @@ Download installers for every platform from [GitHub Releases](https://github.com
 
 ---
 
-### 3. Mobile — Android
+### 3. Mobile — Android (Separated by CPU ABI)
 
 | Category | Specification |
 | --- | --- |
 | **Minimum Android Version** | **Android 7.0 Nougat (API Level 24)** |
 | **Recommended / Tested Versions** | **Android 10 (API 29) – Android 15 (API 35)** |
 | **Target / Compile SDK** | **Android 14 (API Level 34)** · Build Tools `34.0.0` · NDK `26.3.11579264` |
-| **Architecture & Package** | `arm64-v8a` (`aarch64`) `.apk` (32-bit `armeabi-v7a` build target supported) |
-| **Installation** | Download `.apk` from GitHub Releases and allow **Install unknown apps** for your browser/file manager |
+| **64-bit ARM (`arm64-v8a`)** | `android-arm64-v8a-*.apk` — Modern Android phones & tablets (recommended) |
+| **32-bit ARM (`armeabi-v7a`)** | `android-armeabi-v7a-*.apk` — Older 32-bit Android phones |
+| **64-bit Intel / AMD (`x86_64`)** | `android-x86_64-*.apk` — Intel/AMD Android tablets & Chromebooks |
+| **Installation** | Download the matching ABI `.apk` from GitHub Releases and allow **Install unknown apps** |
 
 ---
 
