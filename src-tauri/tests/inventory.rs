@@ -129,6 +129,27 @@ async fn create_product_enforces_input_length_limits() {
 }
 
 #[tokio::test]
+async fn create_product_rejects_numeric_and_non_discipline_units() {
+    let db = database().await;
+    for bad_unit in ["20", "30", "10mm", "abc123", "banana"] {
+        let mut input = product_input();
+        input.unit = bad_unit.to_string();
+        let err = create_product(&db, input)
+            .await
+            .expect_err("numeric or invalid unit must be rejected");
+        assert!(matches!(err, AppError::Validation(msg) if msg.contains("Electrical or Plumbing unit")));
+    }
+
+    let mut valid_mm = product_input();
+    valid_mm.sku = "ELC-MM-1".to_string();
+    valid_mm.unit = "MM".to_string();
+    let created = create_product(&db, valid_mm)
+        .await
+        .expect("mm unit should be accepted");
+    assert_eq!(created.unit, "mm");
+}
+
+#[tokio::test]
 async fn create_product_rejects_duplicate_sku() {
     let db = database().await;
     create_product(&db, product_input())

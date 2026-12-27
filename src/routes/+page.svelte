@@ -156,7 +156,7 @@
 	});
 
 	function emptyProductDraft(): ProductDraft {
-		return { sku: '', name: '', unit: '', unitPrice: '', taxRate: '0', reorderLevel: '0' };
+		return { sku: '', name: '', unit: 'pcs', unitPrice: '', taxRate: '0', reorderLevel: '0' };
 	}
 
 	async function loadProducts() {

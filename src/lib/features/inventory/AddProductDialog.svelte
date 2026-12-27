@@ -9,7 +9,13 @@
 	} from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import type { FormErrors, ProductDraft, ProductField } from './presentation';
+	import {
+		PRODUCT_UNIT_GROUPS,
+		QUICK_UNIT_PICKS,
+		type FormErrors,
+		type ProductDraft,
+		type ProductField
+	} from './presentation';
 
 	let {
 		open = $bindable(false),
@@ -64,8 +70,35 @@
 					{#if errors.sku}<p id="product-sku-error" class="text-label-sm text-error">{errors.sku}</p>{/if}
 				</div>
 				<div class="space-y-gutter-xs">
-					<Label for="product-unit">Unit</Label>
-					<Input id="product-unit" class="rounded-sm" placeholder="box, pack, each" bind:value={draft.unit} maxlength={32} aria-invalid={!!errors.unit} aria-describedby={errors.unit ? 'product-unit-error' : undefined} />
+					<Label for="product-unit">Unit (Electrical & Plumbing)</Label>
+					<select
+						id="product-unit"
+						bind:value={draft.unit}
+						aria-invalid={!!errors.unit}
+						aria-describedby={errors.unit ? 'product-unit-error' : undefined}
+						class="flex h-9 w-full rounded-sm border border-outline-variant bg-surface px-2.5 text-body-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+					>
+						{#each PRODUCT_UNIT_GROUPS as group (group.label)}
+							<optgroup label={group.label}>
+								{#each group.units as u (u.value)}
+									<option value={u.value}>{u.label}</option>
+								{/each}
+							</optgroup>
+						{/each}
+					</select>
+					<div class="flex flex-wrap gap-1 pt-gutter-xs">
+						{#each QUICK_UNIT_PICKS as pick (pick)}
+							<Button
+								type="button"
+								size="sm"
+								variant={draft.unit === pick ? 'default' : 'outline'}
+								class="h-6 rounded-sm px-2 text-label-sm uppercase"
+								onclick={() => (draft.unit = pick)}
+							>
+								{pick}
+							</Button>
+						{/each}
+					</div>
 					{#if errors.unit}<p id="product-unit-error" class="text-label-sm text-error">{errors.unit}</p>{/if}
 				</div>
 				<div class="space-y-gutter-xs">
