@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use sqlx::{Row, SqlitePool};
 
 use super::DbPool;
-use crate::domain::{Product, StockMovement};
+use crate::domain::{Product, StockMovement, UpdateProduct};
 use crate::error::{AppError, AppResult};
 
 const PRODUCT_SELECT: &str = "
@@ -48,6 +48,48 @@ impl DbPool {
         }
         result?;
         Ok(())
+    }
+
+    pub(crate) async fn update_product(&self, input: &UpdateProduct) -> AppResult<Product> {
+        let pool = self.phase_one_sqlite()?;
+        let duplicate_sku = sqlx::query(
+            "SELECT 1 FROM products WHERE sku = ? COLLATE NOCASE AND id != ?",
+        )
+        .bind(&input.sku)
+        .bind(&input.id)
+        .fetch_optional(pool)
+        .await?
+        .is_some();
+        if duplicate_sku {
+            return Err(AppError::Validation("SKU already exists".to_string()));
+        }
+
+        let res = sqlx::query(
+            "UPDATE products \
+             SET sku = ?, name = ?, unit = ?, unit_price_minor = ?, tax_rate_bps = ?, reorder_level = ? \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(&input.sku)
+        .bind(&input.name)
+        .bind(&input.unit)
+        .bind(input.unit_price_minor)
+        .bind(input.tax_rate_bps)
+        .bind(input.reorder_level)
+        .bind(&input.id)
+        .execute(pool)
+        .await?;
+
+        if res.rows_affected() == 0 {
+            return Err(AppError::Validation("Product not found".to_string()));
+        }
+
+        let query = format!("{PRODUCT_SELECT} WHERE p.id = ? AND p.deleted_at IS NULL GROUP BY p.id");
+        let row = sqlx::query(&query)
+            .bind(&input.id)
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| AppError::Validation("Product not found".to_string()))?;
+        product_from_row(&row)
     }
 
     pub(crate) async fn select_products(&self) -> AppResult<Vec<Product>> {

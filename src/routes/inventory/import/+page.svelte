@@ -23,6 +23,7 @@
 	import { clearPageState, loadPageState, savePageState } from '$lib/state/persist';
 	import { tryAsync } from '$lib/errors';
 	import {
+		PRODUCT_UNIT_GROUPS,
 		adjustStock,
 		createProduct,
 		formatMinorUnits,
@@ -586,11 +587,14 @@
 
 	function updateRowField(
 		id: string,
-		field: 'name' | 'qty' | 'unitCost' | 'sellPrice',
+		field: 'name' | 'qty' | 'unitCost' | 'sellPrice' | 'unit',
 		raw: string
 	) {
 		rows = rows.map((r) => {
 			if (r.id !== id) return r;
+			if (field === 'unit') {
+				return { ...r, unit: raw };
+			}
 			if (field === 'name') {
 				const name = raw.trim();
 				const warning = !name
@@ -1226,7 +1230,24 @@
 												· Current stock: <span class="tabular-mono font-semibold">{row.existingStock}</span> →
 												New stock: <span class="tabular-mono font-semibold text-success">{row.existingStock + row.qty}</span>
 											{:else}
-												· New catalog item (unit: {row.unit}, reorder: {row.reorderLevel})
+												<span class="ml-2 inline-flex items-center gap-1.5">
+													· New item unit:
+													<select
+														aria-label={`Unit for ${row.sku}`}
+														value={row.unit}
+														onchange={(e) => updateRowField(row.id, 'unit', e.currentTarget.value)}
+														class="h-7 rounded-sm border border-outline-variant bg-surface px-1.5 text-label-sm text-on-surface"
+													>
+														{#each PRODUCT_UNIT_GROUPS as grp (grp.label)}
+															<optgroup label={grp.label}>
+																{#each grp.units as u (u.value)}
+																	<option value={u.value}>{u.label}</option>
+																{/each}
+															</optgroup>
+														{/each}
+													</select>
+													· Reorder: {row.reorderLevel}
+												</span>
 											{/if}
 										</td>
 									</tr>

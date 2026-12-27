@@ -4,7 +4,7 @@ use crate::db::DbPool;
 use crate::domain::{
     AuthSession, AuthStatus, AuthUser, HealthStatus, Invoice, IssuedOtp, LedgerEntry, NewInvoice,
     NewParty, NewPayment, NewProduct, NewSupplierBill, NewUser, NotificationSettings, Party,
-    PartyBalance, Payment, Product, StockAdjustment, StockMovement, TaxSettings,
+    PartyBalance, Payment, Product, StockAdjustment, StockMovement, TaxSettings, UpdateProduct,
 };
 use crate::error::AppResult;
 use crate::services::{ai, auth, backup, billing, inventory, ocr, printer, settings};
@@ -32,6 +32,15 @@ pub async fn create_product(
 ) -> AppResult<Product> {
     auth::ensure_authenticated(&state.db).await?;
     inventory::create_product(&state.db, input).await
+}
+
+#[tauri::command]
+pub async fn update_product(
+    state: State<'_, AppState>,
+    input: UpdateProduct,
+) -> AppResult<Product> {
+    auth::ensure_authenticated(&state.db).await?;
+    inventory::update_product(&state.db, input).await
 }
 
 #[tauri::command]

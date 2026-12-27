@@ -18,6 +18,10 @@ pub struct SqliteHealthReport {
     pub integrity_ok: bool,
     pub integrity_detail: String,
     pub journal_mode: String,
+    pub app_version: String,
+    pub db_app_version: String,
+    pub schema_migration_count: i64,
+    pub last_upgraded_at: Option<String>,
     pub db_path: String,
     pub db_size_bytes: u64,
     pub product_count: i64,
@@ -120,6 +124,12 @@ pub async fn get_sqlite_health_report(db: &DbPool, db_path: &str) -> AppResult<S
     let backup_dir = resolve_data_dir(db_path).join("backups");
     let backups = list_sorted_backups(&backup_dir);
     let last_backup_path = backups.last().map(|p| p.to_string_lossy().into_owned());
+    let version_meta = crate::db::sqlite::read_db_version_meta(pool).await;
+    let schema_migration_count: i64 = sqlx::query("SELECT COUNT(*) FROM _sqlx_migrations")
+        .fetch_one(pool)
+        .await
+        .map(|r| r.get(0))
+        .unwrap_or(0);
 
     Ok(SqliteHealthReport {
         status: if integrity_ok {
@@ -130,6 +140,13 @@ pub async fn get_sqlite_health_report(db: &DbPool, db_path: &str) -> AppResult<S
         integrity_ok,
         integrity_detail: quick_check,
         journal_mode,
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        db_app_version: version_meta
+            .as_ref()
+            .map(|m| m.app_version.clone())
+            .unwrap_or_else(|| "legacy".to_string()),
+        schema_migration_count,
+        last_upgraded_at: version_meta.map(|m| m.last_upgraded_at),
         db_path: db_path.to_string(),
         db_size_bytes,
         product_count,

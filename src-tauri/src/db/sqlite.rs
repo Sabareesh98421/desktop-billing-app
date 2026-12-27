@@ -2,11 +2,25 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
-use sqlx::SqlitePool;
+use sqlx::{Row, SqlitePool};
 
 use crate::config::DatabaseConfig;
 use crate::error::{AppError, AppResult};
+
+pub const DB_VERSION_META_KEY: &str = "db_version_meta";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbVersionMeta {
+    pub app_version: String,
+    pub previous_app_version: Option<String>,
+    pub schema_migrations: i64,
+    pub last_upgraded_at: String,
+    pub legacy_units_sanitized: u64,
+}
 
 fn extract_sqlite_file_path(url: &str) -> Option<&str> {
     let stripped = url
@@ -71,7 +85,77 @@ pub async fn connect_sqlite(cfg: &DatabaseConfig) -> AppResult<SqlitePool> {
         .await?;
 
     sqlx::migrate!("./migrations").run(&pool).await?;
+    sync_db_app_version_and_hygiene(&pool).await?;
     Ok(pool)
+}
+
+pub async fn read_db_version_meta(pool: &SqlitePool) -> Option<DbVersionMeta> {
+    let row = sqlx::query("SELECT value_json FROM app_settings WHERE key = ?")
+        .bind(DB_VERSION_META_KEY)
+        .fetch_optional(pool)
+        .await
+        .ok()??;
+    let raw: String = row.try_get("value_json").ok()?;
+    serde_json::from_str::<DbVersionMeta>(&raw).ok()
+}
+
+/// Ensures the SQLite database tracks the application version that last migrated it
+/// and runs idempotent legacy data hygiene whenever an older database is opened by
+/// a newer application version.
+async fn sync_db_app_version_and_hygiene(pool: &SqlitePool) -> AppResult<()> {
+    let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let schema_migrations: i64 = sqlx::query("SELECT COUNT(*) FROM _sqlx_migrations")
+        .fetch_one(pool)
+        .await?
+        .get(0);
+
+    let existing = read_db_version_meta(pool).await;
+    let needs_upgrade = match &existing {
+        None => true,
+        Some(meta) => {
+            meta.app_version != current_version || meta.schema_migrations != schema_migrations
+        }
+    };
+    if !needs_upgrade {
+        return Ok(());
+    }
+
+    // Re-sanitize any non-allowlisted or legacy numeric product units on version upgrade.
+    let res = sqlx::query(
+        "UPDATE products \
+         SET unit = 'pcs' \
+         WHERE LOWER(TRIM(unit)) NOT IN ( \
+             'pcs', 'nos', 'box', 'pack', 'set', 'pair', 'bundle', 'carton', 'bag', 'doz', 'each', 'reams', \
+             'm', 'ft', 'mm', 'cm', 'coil', 'roll', 'sqmm', 'sqft', \
+             'in', 'length', 'ltr', 'ml', 'kg', 'gm', 'tin', 'btl' \
+         )",
+    )
+    .execute(pool)
+    .await?;
+
+    let now = Utc::now().to_rfc3339();
+    let meta = DbVersionMeta {
+        app_version: current_version,
+        previous_app_version: existing.map(|m| m.app_version),
+        schema_migrations,
+        last_upgraded_at: now.clone(),
+        legacy_units_sanitized: res.rows_affected(),
+    };
+    let meta_json = serde_json::to_string(&meta)
+        .map_err(|err| AppError::Config(format!("failed to serialize db version metadata: {err}")))?;
+
+    sqlx::query(
+        "INSERT INTO app_settings (key, value_json, updated_at) \
+         VALUES (?, ?, ?) \
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+    )
+    .bind(DB_VERSION_META_KEY)
+    .bind(meta_json)
+    .bind(now)
+    .execute(pool)
+    .await?;
+
+    Ok(())
 }
 
 fn ensure_parent_dir(file_path: &Path) -> AppResult<()> {
@@ -134,8 +218,48 @@ mod tests {
             .await
             .expect("explicit sqlite URL with query params should open");
         assert!(url_db.is_file());
+        let meta = read_db_version_meta(&pool)
+            .await
+            .expect("db version metadata should be recorded on connect");
+        assert_eq!(meta.app_version, env!("CARGO_PKG_VERSION"));
+        assert!(meta.schema_migrations >= 6);
         pool.close().await;
 
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn version_upgrade_hygiene_sanitizes_legacy_numeric_units() {
+        let pool = connect_sqlite(&sqlite_cfg(":memory:".to_string()))
+            .await
+            .expect("in-memory sqlite should open");
+
+        // Simulate a legacy pre-0.3.1 product row with numeric unit '20' and stale db version
+        sqlx::query(
+            "INSERT INTO products (id, sku, name, unit, unit_price_minor, tax_rate_bps, reorder_level, created_at) \
+             VALUES ('p-legacy', 'LEG-20', 'Legacy Wire', '20', 15000, 1800, 5, '2025-01-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE app_settings SET value_json = '{\"appVersion\":\"0.1.0\",\"previousAppVersion\":null,\"schemaMigrations\":1,\"lastUpgradedAt\":\"2025-01-01T00:00:00Z\",\"legacyUnitsSanitized\":0}' WHERE key = ?")
+            .bind(DB_VERSION_META_KEY)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        sync_db_app_version_and_hygiene(&pool).await.unwrap();
+
+        let unit: String = sqlx::query("SELECT unit FROM products WHERE id = 'p-legacy'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(unit, "pcs");
+
+        let meta = read_db_version_meta(&pool).await.unwrap();
+        assert_eq!(meta.previous_app_version.as_deref(), Some("0.1.0"));
+        assert_eq!(meta.app_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(meta.legacy_units_sanitized, 1);
     }
 }

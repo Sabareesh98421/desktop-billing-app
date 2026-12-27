@@ -2,7 +2,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::db::DbPool;
-use crate::domain::{NewProduct, Product, StockMovement};
+use crate::domain::{NewProduct, Product, StockMovement, UpdateProduct};
 use crate::error::{AppError, AppResult};
 
 const MAX_SKU_CHARS: usize = 64;
@@ -65,6 +65,38 @@ pub async fn create_product(db: &DbPool, input: NewProduct) -> AppResult<Product
     };
     db.insert_product(&product).await?;
     Ok(product)
+}
+
+pub async fn update_product(db: &DbPool, input: UpdateProduct) -> AppResult<Product> {
+    let id = input.id.trim().to_string();
+    if id.is_empty() {
+        return Err(AppError::Validation("Product ID is required".to_string()));
+    }
+    let raw_unit = input.unit.trim().to_string();
+    let normalized = NewProduct {
+        sku: input.sku.trim().to_ascii_uppercase(),
+        name: input.name.trim().to_string(),
+        unit: if raw_unit.chars().count() > MAX_UNIT_CHARS {
+            raw_unit
+        } else {
+            normalize_unit(&raw_unit)
+        },
+        unit_price_minor: input.unit_price_minor,
+        tax_rate_bps: input.tax_rate_bps,
+        reorder_level: input.reorder_level,
+    };
+    validate_new_product(&normalized)?;
+
+    db.update_product(&UpdateProduct {
+        id,
+        sku: normalized.sku,
+        name: normalized.name,
+        unit: normalized.unit,
+        unit_price_minor: normalized.unit_price_minor,
+        tax_rate_bps: normalized.tax_rate_bps,
+        reorder_level: normalized.reorder_level,
+    })
+    .await
 }
 
 pub async fn list_products(db: &DbPool) -> AppResult<Vec<Product>> {

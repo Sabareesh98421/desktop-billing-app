@@ -3,6 +3,23 @@ import type { NotificationSettings, TaxSettings } from '../../domain';
 import type { Result } from '../../errors';
 
 export {
+	ALLOWED_BRAND_ASPECT_RATIOS,
+	MAX_BRAND_EDGE_PX,
+	MAX_RAW_BRAND_IMAGE_BYTES,
+	MIN_BRAND_EDGE_PX,
+	inspectRawBrandImageBytes,
+	isSafeBrandLogoDataUrl,
+	matchAllowedBrandAspect,
+	sanitizeBrandImageFile,
+	scrubPixelsForSteganography,
+	type BrandAspectPreset,
+	type BrandImageInspection,
+	type BrandImageResult,
+	type BrandLogoMeta,
+	type SanitizedBrandLogo
+} from './brand-image';
+
+export {
 	applyGeneralPreferences,
 	defaultGeneralPreferences,
 	loadGeneralPreferences,
