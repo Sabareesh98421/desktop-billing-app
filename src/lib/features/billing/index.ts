@@ -25,6 +25,22 @@ export {
 	type HeldBillItem
 } from './hold-bills';
 
+export {
+	buildEbillText,
+	buildInvoiceHtmlDocument,
+	buildInvoicePdfBytes,
+	buildWhatsAppEbillUrl,
+	downloadBlobFile,
+	escapeHtml,
+	formatInvoiceDate,
+	formatInvoiceNumber,
+	printInvoiceDocument,
+	type InvoiceDocumentContext,
+	type PrintPaperFormat
+} from './invoice-document';
+
+export { default as InvoiceDocumentDialog } from './InvoiceDocumentDialog.svelte';
+
 export function createParty(
 	input: NewParty,
 	client: TransportClient = transport
