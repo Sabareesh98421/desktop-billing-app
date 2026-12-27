@@ -65,6 +65,52 @@ export interface Party {
 	deletedAt?: string | null;
 }
 
+export type PaymentDirection = 'in' | 'out';
+
+export interface NewPayment {
+	partyId: string;
+	amountMinor: MinorUnits;
+	direction: PaymentDirection;
+	method: string;
+	linkedInvoiceId?: string | null;
+}
+
+export interface Payment {
+	id: string;
+	partyId: string;
+	partyName: string;
+	amountMinor: MinorUnits;
+	direction: PaymentDirection;
+	method: string;
+	linkedInvoiceId: string | null;
+	createdAt: string;
+}
+
+export interface NewSupplierBill {
+	partyId: string;
+	amountMinor: MinorUnits;
+	reference: string;
+}
+
+export interface LedgerEntry {
+	id: string;
+	partyId: string;
+	debitMinor: MinorUnits;
+	creditMinor: MinorUnits;
+	runningBalanceMinor: MinorUnits;
+	refType: string;
+	refId: string;
+	createdAt: string;
+}
+
+export interface PartyBalance {
+	party: Party;
+	currentBalanceMinor: MinorUnits;
+	totalDebitMinor: MinorUnits;
+	totalCreditMinor: MinorUnits;
+	lastActivityAt: string | null;
+}
+
 export interface NewProduct {
 	sku: string;
 	name: string;

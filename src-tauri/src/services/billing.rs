@@ -2,7 +2,10 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::db::DbPool;
-use crate::domain::{Invoice, NewInvoice, NewParty, Party};
+use crate::domain::{
+    Invoice, LedgerEntry, NewInvoice, NewParty, NewPayment, NewSupplierBill, Party, PartyBalance,
+    Payment,
+};
 use crate::error::{AppError, AppResult};
 use crate::services::settings::get_tax_settings;
 
@@ -83,4 +86,68 @@ pub async fn soft_delete_party(db: &DbPool, party_id: &str) -> AppResult<()> {
         return Err(AppError::Validation("Party ID is required".to_string()));
     }
     db.soft_delete_party(id).await
+}
+
+pub async fn list_party_balances(db: &DbPool) -> AppResult<Vec<PartyBalance>> {
+    db.select_party_balances().await
+}
+
+pub async fn list_party_ledger(db: &DbPool, party_id: &str) -> AppResult<Vec<LedgerEntry>> {
+    let id = party_id.trim();
+    if id.is_empty() {
+        return Err(AppError::Validation("Party ID is required".to_string()));
+    }
+    db.select_party_ledger(id).await
+}
+
+pub async fn list_all_ledger_entries(db: &DbPool) -> AppResult<Vec<LedgerEntry>> {
+    db.select_all_ledger_entries().await
+}
+
+pub async fn record_payment(db: &DbPool, input: NewPayment) -> AppResult<Payment> {
+    let party_id = input.party_id.trim().to_string();
+    let method = input.method.trim().to_string();
+    if party_id.is_empty() {
+        return Err(AppError::Validation("Party is required".to_string()));
+    }
+    if input.amount_minor <= 0 {
+        return Err(AppError::Validation(
+            "Payment amount must be greater than zero".to_string(),
+        ));
+    }
+    if method.is_empty() || method.chars().count() > 64 {
+        return Err(AppError::Validation(
+            "Payment method must be between 1 and 64 characters".to_string(),
+        ));
+    }
+    db.insert_payment(&NewPayment {
+        party_id,
+        method,
+        ..input
+    })
+    .await
+}
+
+pub async fn record_supplier_bill(db: &DbPool, input: NewSupplierBill) -> AppResult<LedgerEntry> {
+    let party_id = input.party_id.trim().to_string();
+    let reference = input.reference.trim().to_string();
+    if party_id.is_empty() {
+        return Err(AppError::Validation("Supplier is required".to_string()));
+    }
+    if input.amount_minor <= 0 {
+        return Err(AppError::Validation(
+            "Bill amount must be greater than zero".to_string(),
+        ));
+    }
+    if reference.chars().count() > 120 {
+        return Err(AppError::Validation(
+            "Reference cannot exceed 120 characters".to_string(),
+        ));
+    }
+    db.insert_supplier_bill(&NewSupplierBill {
+        party_id,
+        amount_minor: input.amount_minor,
+        reference,
+    })
+    .await
 }
