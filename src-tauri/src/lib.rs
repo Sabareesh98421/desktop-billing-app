@@ -39,7 +39,10 @@ pub fn run() {
             }
             Ok(())
         })
-        .manage(AppState { db: pool })
+        .manage(AppState {
+            db: pool,
+            db_path: cfg.database.sqlite_path.clone(),
+        })
         .invoke_handler(tauri::generate_handler![
             commands::health_check,
             commands::create_product,
@@ -74,7 +77,11 @@ pub fn run() {
             commands::soft_delete_product,
             commands::soft_delete_party,
             commands::list_system_printers,
-            commands::print_raw_receipt
+            commands::print_raw_receipt,
+            commands::sqlite_health_report,
+            commands::create_sqlite_backup,
+            commands::optimize_sqlite_db,
+            commands::write_excel_fallback_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

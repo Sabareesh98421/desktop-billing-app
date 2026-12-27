@@ -7,10 +7,11 @@ use crate::domain::{
     PartyBalance, Payment, Product, StockAdjustment, StockMovement, TaxSettings,
 };
 use crate::error::AppResult;
-use crate::services::{ai, auth, billing, inventory, ocr, printer, settings};
+use crate::services::{ai, auth, backup, billing, inventory, ocr, printer, settings};
 
 pub struct AppState {
     pub db: DbPool,
+    pub db_path: String,
 }
 
 #[tauri::command]
@@ -259,4 +260,37 @@ pub async fn print_raw_receipt(
     })
     .await
     .map_err(|_| crate::error::AppError::Config("printer job task failed".to_string()))?
+}
+
+#[tauri::command]
+pub async fn sqlite_health_report(
+    state: State<'_, AppState>,
+) -> AppResult<backup::SqliteHealthReport> {
+    backup::get_sqlite_health_report(&state.db, &state.db_path).await
+}
+
+#[tauri::command]
+pub async fn create_sqlite_backup(
+    state: State<'_, AppState>,
+) -> AppResult<backup::BackupResult> {
+    backup::create_sqlite_backup(&state.db, &state.db_path).await
+}
+
+#[tauri::command]
+pub async fn optimize_sqlite_db(state: State<'_, AppState>) -> AppResult<String> {
+    backup::optimize_sqlite_db(&state.db).await
+}
+
+#[tauri::command]
+pub async fn write_excel_fallback_file(
+    state: State<'_, AppState>,
+    filename: String,
+    xlsx_base64: String,
+) -> AppResult<String> {
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::write_excel_fallback_file(&db_path, &filename, &xlsx_base64)
+    })
+    .await
+    .map_err(|_| crate::error::AppError::Config("excel fallback write task failed".to_string()))?
 }
