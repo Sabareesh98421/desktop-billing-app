@@ -294,7 +294,8 @@ mod tests {
 
         if let DbPool::Sqlite(pool) = db {
             pool.close().await;
+            drop(pool);
         }
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(root);
     }
 }
