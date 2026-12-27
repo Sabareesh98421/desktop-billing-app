@@ -8,6 +8,8 @@
 	import FileUp from '@lucide/svelte/icons/file-up';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import X from '@lucide/svelte/icons/x';
 	import AppShell from '$lib/components/app-shell.svelte';
@@ -18,7 +20,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import type { Product } from '$lib/domain';
 	import { tr } from '$lib/i18n/state.svelte';
-	import { loadPageState, savePageState } from '$lib/state/persist';
+	import { clearPageState, loadPageState, savePageState } from '$lib/state/persist';
 	import { tryAsync } from '$lib/errors';
 	import {
 		adjustStock,
@@ -27,15 +29,22 @@
 		listProducts
 	} from '$lib/features/inventory';
 	import {
+		clearImportBatch,
+		detectValidatedImportKind,
+		formatFileSize,
+		removeFileFromBatch,
+		type UploadedImportFile
+	} from '$lib/features/inventory/import-batch';
+	import {
 		analyzeImportMatrix,
+		cleanupImportRows,
 		parseMoneyToMinor,
 		parseSpreadsheetWorkbook,
 		type CanonicalColumn,
 		type ExtractedImportRow,
-		type ImportAnalysis,
-		type WorkbookSheet
+		type ImportAnalysis
 	} from '$lib/features/inventory/import-engine';
-	import { detectImageFormat, extractImageText } from '$lib/features/inventory/ocr-client';
+	import { extractImageText } from '$lib/features/inventory/ocr-client';
 	import { parsePdfDocument } from '$lib/features/inventory/pdf-parser';
 	import { parseTextToImportMatrix, type BillMetadata } from '$lib/features/inventory/text-parser';
 
@@ -47,6 +56,7 @@
 		{ value: 'qty', label: 'Qty / Stock' },
 		{ value: 'unitCost', label: 'Unit Cost' },
 		{ value: 'sellPrice', label: 'Sell Price' },
+		{ value: 'discountRate', label: 'Discount %' },
 		{ value: 'taxRate', label: 'GST %' },
 		{ value: 'reorderLevel', label: 'Reorder Level' },
 		{ value: 'lineTotal', label: 'Line Total' },
@@ -56,27 +66,23 @@
 	const PAGE_SIZE = 8;
 
 	let existingProducts = $state<Product[]>([]);
-	let workbookSheets = $state<WorkbookSheet[]>([]);
-	let activeSheetIndex = $state(0);
-	let rawMatrix = $state<string[][]>([]);
-	let columnOverrides = $state<Record<number, CanonicalColumn>>({});
-	let analysis = $state<ImportAnalysis | null>(null);
+	let uploadedFiles = $state<UploadedImportFile[]>([]);
+	let activeFileId = $state<string | null>(null);
+	let rawMatrices = new Map<string, string[][]>();
+	let columnOverridesByFile = new Map<string, Record<number, CanonicalColumn>>();
 	let rows = $state<ExtractedImportRow[]>([]);
 	let expandedRowId = $state<string | null>(null);
 	let showSchemaMapper = $state(false);
 	let showRawTextEditor = $state(false);
 	let rawExtractedText = $state('');
-	let sourceKind = $state<'spreadsheet' | 'pdf' | 'image'>('spreadsheet');
-	let sourceBadge = $state('');
 	let previewDataUrl = $state<string | null>(null);
 	let previewZoomed = $state(false);
 	let isDragging = $state(false);
 	let pageIndex = $state(0);
 	let stateHydrated = $state(false);
 
-	let fileName = $state('');
-	let fileSizeLabel = $state('');
 	let fileError = $state('');
+	let cleanupNotice = $state('');
 	let parsing = $state(false);
 	let importing = $state(false);
 	let importResult = $state('');
@@ -89,6 +95,15 @@
 		)
 	);
 
+	// Values auto-filled from uploaded files; user-typed values are never overwritten.
+	let autoSupplier = '';
+	let autoBillRef = '';
+
+	let activeFile = $derived(
+		uploadedFiles.find((f) => f.id === activeFileId) ?? uploadedFiles[uploadedFiles.length - 1] ?? null
+	);
+	let analysis = $derived<ImportAnalysis | null>(activeFile?.analysis ?? null);
+
 	let activeRows = $derived(rows.filter((r) => !r.skipped));
 	let matchedCount = $derived(activeRows.filter((r) => r.dbMatch === 'matched').length);
 	let newCount = $derived(activeRows.filter((r) => r.dbMatch === 'new').length);
@@ -100,17 +115,44 @@
 		activeRows.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE)
 	);
 
+	interface PersistedFileSummary {
+		id: string;
+		name: string;
+		sizeLabel: string;
+		sourceKind: UploadedImportFile['sourceKind'];
+		sourceBadge: string;
+		status: UploadedImportFile['status'];
+		error: string;
+		rowCount: number;
+		analysis: ImportAnalysis | null;
+	}
+
 	$effect(() => {
 		if (!stateHydrated) return;
+		if (uploadedFiles.length === 0 && rows.length === 0) {
+			clearPageState('import');
+			return;
+		}
 		savePageState('import', {
 			supplierName,
 			billRef,
 			billDate,
 			showSchemaMapper,
-			fileName,
-			fileSizeLabel,
+			activeFileId,
+			files: uploadedFiles.map(
+				(f): PersistedFileSummary => ({
+					id: f.id,
+					name: f.name,
+					sizeLabel: f.sizeLabel,
+					sourceKind: f.sourceKind,
+					sourceBadge: f.sourceBadge,
+					status: f.status,
+					error: f.error,
+					rowCount: f.rowCount,
+					analysis: f.analysis
+				})
+			),
 			rows,
-			analysis,
 			pageIndex
 		});
 	});
@@ -121,30 +163,35 @@
 			billRef: string;
 			billDate: string;
 			showSchemaMapper: boolean;
-			fileName: string;
-			fileSizeLabel: string;
+			activeFileId: string | null;
+			files: PersistedFileSummary[];
 			rows: ExtractedImportRow[];
-			analysis: ImportAnalysis | null;
 			pageIndex: number;
 		}>('import', {
 			supplierName: '',
 			billRef: '',
 			billDate,
 			showSchemaMapper: false,
-			fileName: '',
-			fileSizeLabel: '',
+			activeFileId: null,
+			files: [],
 			rows: [],
-			analysis: null,
 			pageIndex: 0
 		});
 		supplierName = saved.supplierName;
 		billRef = saved.billRef;
 		if (saved.billDate) billDate = saved.billDate;
 		showSchemaMapper = saved.showSchemaMapper;
-		fileName = saved.fileName;
-		fileSizeLabel = saved.fileSizeLabel;
+		uploadedFiles = Array.isArray(saved.files)
+			? saved.files.map((f) => ({
+					...f,
+					sheets: [],
+					activeSheetIndex: 0,
+					rawExtractedText: '',
+					previewDataUrl: null
+				}))
+			: [];
+		activeFileId = saved.activeFileId ?? uploadedFiles[uploadedFiles.length - 1]?.id ?? null;
 		rows = Array.isArray(saved.rows) ? saved.rows : [];
-		analysis = saved.analysis;
 		pageIndex = saved.pageIndex;
 		stateHydrated = true;
 		void loadExistingProducts();
@@ -155,40 +202,81 @@
 		if (res.ok) existingProducts = res.data;
 	}
 
+	function clearAutoMetadata() {
+		if (supplierName === autoSupplier) supplierName = '';
+		if (billRef === autoBillRef) billRef = '';
+		autoSupplier = '';
+		autoBillRef = '';
+	}
+
 	function applyMetadataDefaults(meta: BillMetadata) {
-		if (!supplierName.trim() && meta.supplierName) supplierName = meta.supplierName;
-		if (!billRef.trim() && meta.billRef) billRef = meta.billRef;
+		if (meta.supplierName && (!supplierName.trim() || supplierName === autoSupplier)) {
+			supplierName = meta.supplierName;
+			autoSupplier = meta.supplierName;
+		}
+		if (meta.billRef && (!billRef.trim() || billRef === autoBillRef)) {
+			billRef = meta.billRef;
+			autoBillRef = meta.billRef;
+		}
 		if (meta.billDate) billDate = meta.billDate;
 	}
 
-	function rebuildAnalysis() {
-		if (rawMatrix.length === 0) return;
-		const next = analyzeImportMatrix(rawMatrix, existingProducts, columnOverrides);
-		analysis = next;
-		rows = next.rows;
+	function rebuildAnalysisForFile(fileId: string) {
+		const matrix = rawMatrices.get(fileId);
+		if (!matrix || matrix.length === 0) return;
+		const overrides = columnOverridesByFile.get(fileId);
+		const next = analyzeImportMatrix(matrix, existingProducts, overrides);
+		const taggedRows = next.rows.map((r) => ({
+			...r,
+			id: `${fileId}-${r.id}`,
+			sourceFile: fileId
+		}));
+		rows = [...rows.filter((r) => r.sourceFile !== fileId), ...taggedRows];
+		uploadedFiles = uploadedFiles.map((f) =>
+			f.id === fileId
+				? { ...f, analysis: next, rowCount: taggedRows.length, status: 'parsed', error: '' }
+				: f
+		);
 		pageIndex = 0;
 		applyMetadataDefaults(next.metadata);
 	}
 
-	function selectSheet(index: number) {
-		if (index < 0 || index >= workbookSheets.length) return;
-		activeSheetIndex = index;
-		columnOverrides = {};
-		rawMatrix = workbookSheets[index].matrix;
-		rebuildAnalysis();
+	function selectActiveFile(fileId: string) {
+		activeFileId = fileId;
+		const found = uploadedFiles.find((f) => f.id === fileId);
+		if (!found) return;
+		rawExtractedText = found.rawExtractedText;
+		previewDataUrl = found.previewDataUrl;
+		previewZoomed = false;
+	}
+
+	function selectSheet(fileId: string, index: number) {
+		const fileEntry = uploadedFiles.find((f) => f.id === fileId);
+		if (!fileEntry || index < 0 || index >= fileEntry.sheets.length) return;
+		uploadedFiles = uploadedFiles.map((f) =>
+			f.id === fileId ? { ...f, activeSheetIndex: index } : f
+		);
+		columnOverridesByFile.delete(fileId);
+		rawMatrices.set(fileId, fileEntry.sheets[index].matrix);
+		rebuildAnalysisForFile(fileId);
 	}
 
 	function reparseExtractedText() {
+		if (!activeFile) return;
 		fileError = '';
 		const parsed = parseTextToImportMatrix(rawExtractedText);
 		if (parsed.matrix.length < 2) {
-			fileError = 'Could not detect product line items from the edited text. Include at least a product name, quantity, and rate.';
+			fileError =
+				'Could not detect product line items from the edited text. Include at least a product name, quantity, and rate.';
 			return;
 		}
-		columnOverrides = {};
-		rawMatrix = parsed.matrix;
+		columnOverridesByFile.delete(activeFile.id);
+		rawMatrices.set(activeFile.id, parsed.matrix);
+		uploadedFiles = uploadedFiles.map((f) =>
+			f.id === activeFile.id ? { ...f, rawExtractedText } : f
+		);
 		applyMetadataDefaults(parsed.metadata);
-		rebuildAnalysis();
+		rebuildAnalysisForFile(activeFile.id);
 	}
 
 	function readFileAsDataUrl(file: File): Promise<string> {
@@ -201,78 +289,162 @@
 	}
 
 	function updateColumnMapping(colIdx: number, mapped: CanonicalColumn) {
-		columnOverrides = { ...columnOverrides, [colIdx]: mapped };
-		rebuildAnalysis();
+		if (!activeFile) return;
+		const prev = columnOverridesByFile.get(activeFile.id) ?? {};
+		columnOverridesByFile.set(activeFile.id, { ...prev, [colIdx]: mapped });
+		rebuildAnalysisForFile(activeFile.id);
 	}
 
-	async function processFile(file: File) {
+	function removeUploadedFile(fileId: string) {
+		const next = removeFileFromBatch(uploadedFiles, rows, fileId);
+		uploadedFiles = next.files;
+		rows = next.rows;
+		rawMatrices.delete(fileId);
+		columnOverridesByFile.delete(fileId);
 		fileError = '';
-		importResult = '';
-		rows = [];
-		analysis = null;
-		rawMatrix = [];
-		workbookSheets = [];
-		activeSheetIndex = 0;
-		columnOverrides = {};
+		cleanupNotice = '';
+
+		if (uploadedFiles.length === 0) {
+			activeFileId = null;
+			rawExtractedText = '';
+			previewDataUrl = null;
+			previewZoomed = false;
+			showSchemaMapper = false;
+			showRawTextEditor = false;
+			clearAutoMetadata();
+			clearPageState('import');
+		} else if (activeFileId === fileId) {
+			const last = uploadedFiles[uploadedFiles.length - 1];
+			selectActiveFile(last.id);
+		}
+		const maxPage = Math.max(0, Math.ceil(activeRows.length / PAGE_SIZE) - 1);
+		if (pageIndex > maxPage) pageIndex = maxPage;
+	}
+
+	function clearAllFiles() {
+		const cleared = clearImportBatch();
+		uploadedFiles = cleared.files;
+		rows = cleared.rows;
+		rawMatrices.clear();
+		columnOverridesByFile.clear();
+		activeFileId = null;
 		rawExtractedText = '';
 		previewDataUrl = null;
 		previewZoomed = false;
+		showSchemaMapper = false;
 		showRawTextEditor = false;
-		sourceBadge = '';
+		fileError = '';
+		cleanupNotice = '';
+		pageIndex = 0;
+		clearAutoMetadata();
+		clearPageState('import');
+	}
 
-		if (file.size > appConfig.storage.maxImportFileBytes) {
-			fileError = 'File exceeds the 10 MB security size limit.';
-			return;
-		}
-		fileName = file.name;
-		fileSizeLabel =
-			file.size >= 1024 * 1024
-				? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-				: `${Math.max(1, Math.round(file.size / 1024))} KB`;
+	function runDataCleanup() {
+		if (activeRows.length === 0) return;
+		const res = cleanupImportRows(rows);
+		rows = res.rows;
+		pageIndex = 0;
+		const parts: string[] = [];
+		if (res.mergedDuplicates > 0) parts.push(`${res.mergedDuplicates} duplicate SKU(s) merged`);
+		if (res.normalizedFields > 0) parts.push(`${res.normalizedFields} row(s) normalized`);
+		if (res.removedJunk > 0) parts.push(`${res.removedJunk} empty/junk row(s) removed`);
+		cleanupNotice =
+			parts.length > 0
+				? `Data cleanup complete: ${parts.join(', ')}.`
+				: 'All rows are already clean, normalized, and unique.';
+	}
 
-		const lower = file.name.toLowerCase();
-		parsing = true;
+	async function processSingleFile(file: File) {
+		const fileId = `f-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+		const sizeLabel = formatFileSize(file.size);
 
 		const bufRes = await tryAsync(() => file.arrayBuffer());
 		if (!bufRes.ok) {
-			parsing = false;
-			fileError = 'Could not read selected file.';
+			fileError = `Could not read ${file.name}.`;
 			return;
 		}
 		const bytes = new Uint8Array(bufRes.data);
-		const isSpreadsheet =
-			lower.endsWith('.xlsx') ||
-			lower.endsWith('.xls') ||
-			lower.endsWith('.csv') ||
-			lower.endsWith('.tsv');
-		const isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
-		const imageFormat = detectImageFormat(bytes);
-		const isImage =
-			imageFormat !== null ||
-			/\.(png|jpe?g|webp|bmp)$/i.test(lower) ||
-			file.type.startsWith('image/');
+		const validated = detectValidatedImportKind(
+			bytes,
+			file.name,
+			file.type,
+			appConfig.storage.maxImportFileBytes
+		);
 
-		if (isSpreadsheet) {
-			sourceKind = 'spreadsheet';
-			const res = await tryAsync(() => parseSpreadsheetWorkbook(bytes, file.name));
-			parsing = false;
-			if (!res.ok) {
-				fileError = `Could not parse spreadsheet: ${res.error.message}`;
-				return;
-			}
-			workbookSheets = res.data;
-			if (workbookSheets.length === 0 || workbookSheets[0].matrix.length < 2) {
-				fileError = 'Spreadsheet must include a header row and at least one product row.';
-				return;
-			}
-			sourceBadge = workbookSheets.length > 1 ? `${workbookSheets.length} sheets` : 'Spreadsheet';
-			rawMatrix = workbookSheets[0].matrix;
-			rebuildAnalysis();
+		if (!validated.ok) {
+			fileError = `${file.name}: ${validated.error}`;
+			uploadedFiles = [
+				...uploadedFiles,
+				{
+					id: fileId,
+					name: file.name,
+					sizeLabel,
+					sourceKind: 'spreadsheet',
+					sourceBadge: '',
+					status: 'error',
+					error: validated.error,
+					rowCount: 0,
+					sheets: [],
+					activeSheetIndex: 0,
+					rawExtractedText: '',
+					previewDataUrl: null,
+					analysis: null
+				}
+			];
+			activeFileId = fileId;
 			return;
 		}
 
-		if (isPdf) {
-			sourceKind = 'pdf';
+		const kind = validated.kind;
+		uploadedFiles = [
+			...uploadedFiles,
+			{
+				id: fileId,
+				name: file.name,
+				sizeLabel,
+				sourceKind: kind,
+				sourceBadge: '',
+				status: 'parsing',
+				error: '',
+				rowCount: 0,
+				sheets: [],
+				activeSheetIndex: 0,
+				rawExtractedText: '',
+				previewDataUrl: null,
+				analysis: null
+			}
+		];
+		activeFileId = fileId;
+
+		const markFileError = (msg: string, extra?: Partial<UploadedImportFile>) => {
+			fileError = `${file.name}: ${msg}`;
+			uploadedFiles = uploadedFiles.map((f) =>
+				f.id === fileId ? { ...f, ...extra, status: 'error', error: msg } : f
+			);
+		};
+
+		if (kind === 'spreadsheet') {
+			const res = await tryAsync(() => parseSpreadsheetWorkbook(bytes, file.name));
+			if (!res.ok) {
+				markFileError(`Could not parse spreadsheet: ${res.error.message}`);
+				return;
+			}
+			const sheets = res.data;
+			if (sheets.length === 0 || sheets[0].matrix.length < 2) {
+				markFileError('Spreadsheet must include a header row and at least one product row.');
+				return;
+			}
+			const badge = sheets.length > 1 ? `${sheets.length} sheets` : 'Spreadsheet';
+			uploadedFiles = uploadedFiles.map((f) =>
+				f.id === fileId ? { ...f, sheets, activeSheetIndex: 0, sourceBadge: badge } : f
+			);
+			rawMatrices.set(fileId, sheets[0].matrix);
+			rebuildAnalysisForFile(fileId);
+			return;
+		}
+
+		if (kind === 'pdf') {
 			const res = await tryAsync(() =>
 				parsePdfDocument(bytes, {
 					ocrImage: async (pngBytes, pageLabel) => {
@@ -282,82 +454,116 @@
 					}
 				})
 			);
-			parsing = false;
 			if (!res.ok) {
-				fileError = `Could not parse PDF: ${res.error.message}`;
+				markFileError(`Could not parse PDF: ${res.error.message}`);
 				return;
 			}
 			rawExtractedText = res.data.rawText;
 			previewDataUrl = res.data.previewDataUrl;
-			sourceBadge = res.data.engineNote;
 			applyMetadataDefaults(res.data.metadata);
+
 			if (res.data.matrix.length < 2) {
 				showRawTextEditor = true;
-				fileError =
+				markFileError(
 					res.data.rawText.trim().length > 0
-						? 'PDF text was extracted below, but no line-item table was detected automatically. Edit the text below and click Re-parse.'
-						: 'No selectable text or OCR text found in this PDF. Ensure OCR is available or paste/type lines below.';
+						? 'PDF text extracted below, but no line-item table was detected automatically. Edit text and click Re-parse.'
+						: 'No selectable text or OCR text found in this PDF.',
+					{
+						rawExtractedText: res.data.rawText,
+						previewDataUrl: res.data.previewDataUrl,
+						sourceBadge: res.data.engineNote
+					}
+				);
 				return;
 			}
-			rawMatrix = res.data.matrix;
-			rebuildAnalysis();
+
+			uploadedFiles = uploadedFiles.map((f) =>
+				f.id === fileId
+					? {
+							...f,
+							rawExtractedText: res.data.rawText,
+							previewDataUrl: res.data.previewDataUrl,
+							sourceBadge: res.data.engineNote
+						}
+					: f
+			);
+			rawMatrices.set(fileId, res.data.matrix);
+			rebuildAnalysisForFile(fileId);
 			return;
 		}
 
-		if (isImage) {
-			sourceKind = 'image';
-			const previewRes = await tryAsync(() => readFileAsDataUrl(file));
-			if (previewRes.ok) previewDataUrl = previewRes.data;
+		// Image OCR
+		const previewRes = await tryAsync(() => readFileAsDataUrl(file));
+		const imgPreview = previewRes.ok ? previewRes.data : null;
+		if (imgPreview) previewDataUrl = imgPreview;
 
-			if (!imageFormat) {
-				parsing = false;
-				fileError = 'Unsupported image format. Upload a PNG, JPG, WebP, or BMP bill photo.';
-				return;
-			}
-
-			const ocrRes = await extractImageText(bytes, file.name);
-			parsing = false;
-			if (!ocrRes.ok) {
-				showRawTextEditor = true;
-				fileError = `${ocrRes.error.message} You can also paste or type the bill lines below and click Re-parse.`;
-				return;
-			}
-
-			rawExtractedText = ocrRes.data.text;
-			sourceBadge = ocrRes.data.engine;
-			const parsed = parseTextToImportMatrix(ocrRes.data.text);
-			applyMetadataDefaults(parsed.metadata);
-
-			if (parsed.matrix.length < 2) {
-				showRawTextEditor = true;
-				fileError =
-					ocrRes.data.warnings[0] ??
-					'OCR text was extracted below, but line items could not be structured automatically. Clean up the lines below and click Re-parse.';
-				return;
-			}
-			rawMatrix = parsed.matrix;
-			rebuildAnalysis();
+		const ocrRes = await extractImageText(bytes, file.name);
+		if (!ocrRes.ok) {
+			showRawTextEditor = true;
+			markFileError(
+				`${ocrRes.error.message} You can also paste or type the bill lines below and click Re-parse.`,
+				{ previewDataUrl: imgPreview }
+			);
 			return;
 		}
 
+		rawExtractedText = ocrRes.data.text;
+		const parsed = parseTextToImportMatrix(ocrRes.data.text);
+		applyMetadataDefaults(parsed.metadata);
+
+		if (parsed.matrix.length < 2) {
+			showRawTextEditor = true;
+			markFileError(
+				ocrRes.data.warnings[0] ??
+					'OCR text extracted below, but line items could not be structured automatically. Clean up lines and click Re-parse.',
+				{
+					rawExtractedText: ocrRes.data.text,
+					previewDataUrl: imgPreview,
+					sourceBadge: ocrRes.data.engine
+				}
+			);
+			return;
+		}
+
+		uploadedFiles = uploadedFiles.map((f) =>
+			f.id === fileId
+				? {
+						...f,
+						rawExtractedText: ocrRes.data.text,
+						previewDataUrl: imgPreview,
+						sourceBadge: ocrRes.data.engine
+					}
+				: f
+		);
+		rawMatrices.set(fileId, parsed.matrix);
+		rebuildAnalysisForFile(fileId);
+	}
+
+	async function processFiles(files: File[]) {
+		if (files.length === 0) return;
+		fileError = '';
+		importResult = '';
+		cleanupNotice = '';
+		parsing = true;
+		for (const file of files) {
+			await processSingleFile(file);
+		}
 		parsing = false;
-		fileError =
-			'Unsupported file type. Upload Excel (.xlsx, .xls, .csv, .tsv), PDF (.pdf), or a bill image (.png, .jpg, .webp, .bmp).';
 	}
 
 	async function handleFileSelect(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
-		const file = input.files?.[0];
-		if (!file) return;
-		await processFile(file);
+		const files = input.files ? Array.from(input.files) : [];
+		if (files.length === 0) return;
+		await processFiles(files);
 		input.value = '';
 	}
 
 	function handleDrop(event: DragEvent) {
 		event.preventDefault();
 		isDragging = false;
-		const file = event.dataTransfer?.files?.[0];
-		if (file) void processFile(file);
+		const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
+		if (files.length > 0) void processFiles(files);
 	}
 
 	function handlePaste(event: ClipboardEvent) {
@@ -365,15 +571,16 @@
 		if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 		const items = event.clipboardData?.items;
 		if (!items) return;
+		const pastedFiles: File[] = [];
 		for (const item of items) {
 			if (item.kind === 'file') {
 				const file = item.getAsFile();
-				if (file) {
-					event.preventDefault();
-					void processFile(file);
-					return;
-				}
+				if (file) pastedFiles.push(file);
 			}
+		}
+		if (pastedFiles.length > 0) {
+			event.preventDefault();
+			void processFiles(pastedFiles);
 		}
 	}
 
@@ -386,7 +593,11 @@
 			if (r.id !== id) return r;
 			if (field === 'name') {
 				const name = raw.trim();
-				const warning = !name ? 'Missing product name' : r.sellPriceMinor <= 0 ? 'Confirm selling price before commit' : null;
+				const warning = !name
+					? 'Missing product name'
+					: r.sellPriceMinor <= 0
+						? 'Confirm selling price before commit'
+						: null;
 				return {
 					...r,
 					name: raw,
@@ -404,7 +615,11 @@
 			if (field === 'unitCost') {
 				return { ...r, unitCostMinor: minor, lineTotalMinor: minor * Math.max(r.qty, 1) };
 			}
-			const warning = !r.name.trim() ? 'Missing product name' : minor <= 0 ? 'Confirm selling price before commit' : null;
+			const warning = !r.name.trim()
+				? 'Missing product name'
+				: minor <= 0
+					? 'Confirm selling price before commit'
+					: null;
 			return {
 				...r,
 				sellPriceMinor: minor,
@@ -426,14 +641,19 @@
 		importing = true;
 		fileError = '';
 		importResult = '';
+		cleanupNotice = '';
 
 		let created = 0;
 		let restocked = 0;
 		let failed = 0;
 		const createdSkuIds = new Map<string, string>();
+		const sourceLabel =
+			uploadedFiles.length > 1
+				? `${uploadedFiles.length} files`
+				: uploadedFiles[0]?.name || 'spreadsheet';
 		const reason = billRef.trim()
 			? `Bill import (${billRef.trim()}${supplierName.trim() ? ` · ${supplierName.trim()}` : ''})`
-			: `File import (${fileName || 'spreadsheet'})`;
+			: `File import (${sourceLabel})`;
 
 		for (const row of activeRows) {
 			if (row.dbMatch === 'review') {
@@ -480,9 +700,8 @@
 		}
 
 		importing = false;
-		rows = [];
-		analysis = null;
-		rawMatrix = [];
+		// Always clear uploaded files, preview, raw text, and persisted state after commit (Issue #11)
+		clearAllFiles();
 		await loadExistingProducts();
 		importResult = `Committed: ${created} new SKU(s), ${restocked} stock receipt(s)${failed > 0 ? `, ${failed} skipped/needs review` : ''}.`;
 	}
@@ -523,8 +742,20 @@
 					</p>
 				</div>
 			</div>
-			<div class="flex items-center gap-gutter-sm">
-				{#if rawExtractedText || sourceKind !== 'spreadsheet'}
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				{#if activeRows.length > 0}
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						class="rounded-sm bg-surface"
+						onclick={runDataCleanup}
+					>
+						<Sparkles class="size-4" />
+						Clean & Dedupe Data
+					</Button>
+				{/if}
+				{#if rawExtractedText || (activeFile && activeFile.sourceKind !== 'spreadsheet')}
 					<Button
 						type="button"
 						variant="outline"
@@ -548,12 +779,30 @@
 						{showSchemaMapper ? tr('import.hideMapper') : tr('import.mapColumns')}
 					</Button>
 				{/if}
+				{#if uploadedFiles.length > 0}
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						class="rounded-sm bg-surface text-error hover:bg-error-container"
+						onclick={clearAllFiles}
+					>
+						<Trash2 class="size-4" />
+						Clear All
+					</Button>
+				{/if}
 			</div>
 		</div>
 
 		{#if fileError}
 			<div class="rounded-card border border-error bg-error-container p-gutter-md text-body-sm text-on-error-container" role="alert">
 				{fileError}
+			</div>
+		{/if}
+		{#if cleanupNotice}
+			<div class="flex items-center gap-gutter-sm rounded-card border border-primary/30 bg-primary-tint/50 p-gutter-md text-body-sm text-on-primary-tint" role="status">
+				<Sparkles class="size-4 shrink-0" />
+				<span>{cleanupNotice}</span>
 			</div>
 		{/if}
 		{#if importResult}
@@ -584,57 +833,89 @@
 						{tr('import.dropTitle')}
 					</span>
 					<span class="text-body-sm text-on-surface-variant">
-						Excel (<span class="tabular-mono">.xlsx, .xls, .csv</span>), PDF (<span class="tabular-mono">.pdf</span>), or bill image (<span class="tabular-mono">.png, .jpg, .webp</span>) · Drag, browse, or paste (<kbd class="tabular-mono">Ctrl+V</kbd>)
+						Upload one or multiple Excel (<span class="tabular-mono">.xlsx, .xls, .csv</span>), PDF (<span class="tabular-mono">.pdf</span>), or bill images (<span class="tabular-mono">.png, .jpg, .webp</span>) · Drag, browse, or paste (<kbd class="tabular-mono">Ctrl+V</kbd>)
 					</span>
 					<input
 						id="bill-file-input"
 						type="file"
+						multiple
 						accept=".xlsx,.xls,.csv,.tsv,.pdf,.png,.jpg,.jpeg,.webp,.bmp"
 						class="sr-only"
 						onchange={handleFileSelect}
 					/>
 				</label>
 
-				{#if fileName}
-					<div class="flex flex-wrap items-center justify-between gap-gutter-sm rounded-sm border border-primary/20 bg-primary-tint/50 px-gutter-md py-gutter-sm">
-						<div class="flex min-w-0 items-center gap-gutter-sm">
-							{#if sourceKind === 'image'}
-								<ImageIcon class="size-5 shrink-0 text-primary" aria-hidden="true" />
-							{:else if sourceKind === 'pdf'}
-								<FileText class="size-5 shrink-0 text-primary" aria-hidden="true" />
-							{:else}
-								<FileSpreadsheet class="size-5 shrink-0 text-primary" aria-hidden="true" />
-							{/if}
-							<div class="min-w-0">
-								<div class="truncate text-body-sm font-semibold text-on-surface">{fileName}</div>
-								<div class="tabular-mono text-mono-sm text-on-surface-variant">
-									{fileSizeLabel} · {activeRows.length} line items extracted
-									{#if sourceBadge}
-										· {sourceBadge}
+				{#if uploadedFiles.length > 0}
+					<div class="space-y-2">
+						{#each uploadedFiles as fileEntry (fileEntry.id)}
+							<div
+								class="flex flex-wrap items-center justify-between gap-gutter-sm rounded-sm border px-gutter-md py-gutter-sm {fileEntry.status ===
+								'error'
+									? 'border-error/40 bg-error-container/30'
+									: activeFile?.id === fileEntry.id
+										? 'border-primary/40 bg-primary-tint/55'
+										: 'border-outline-variant bg-surface-container-low'}"
+							>
+								<button
+									type="button"
+									onclick={() => selectActiveFile(fileEntry.id)}
+									class="flex min-w-0 flex-1 cursor-pointer items-center gap-gutter-sm text-left"
+								>
+									{#if fileEntry.sourceKind === 'image'}
+										<ImageIcon class="size-5 shrink-0 text-primary" aria-hidden="true" />
+									{:else if fileEntry.sourceKind === 'pdf'}
+										<FileText class="size-5 shrink-0 text-primary" aria-hidden="true" />
+									{:else}
+										<FileSpreadsheet class="size-5 shrink-0 text-primary" aria-hidden="true" />
 									{/if}
-									{#if analysis && analysis.skippedBlankRows > 0}
-										· {analysis.skippedBlankRows} blank rows cleaned
+									<div class="min-w-0">
+										<div class="truncate text-body-sm font-semibold text-on-surface">{fileEntry.name}</div>
+										<div class="tabular-mono text-mono-sm text-on-surface-variant">
+											{fileEntry.sizeLabel} · {fileEntry.rowCount} line items
+											{#if fileEntry.sourceBadge}
+												· {fileEntry.sourceBadge}
+											{/if}
+											{#if fileEntry.analysis && fileEntry.analysis.cleanupStats.preambleRowsSkipped > 0}
+												· {fileEntry.analysis.cleanupStats.preambleRowsSkipped} header rows cleaned
+											{/if}
+											{#if fileEntry.analysis && fileEntry.analysis.skippedBlankRows > 0}
+												· {fileEntry.analysis.skippedBlankRows} blank rows cleaned
+											{/if}
+										</div>
+									</div>
+								</button>
+								<div class="flex items-center gap-2">
+									{#if fileEntry.sheets.length > 1}
+										<select
+											aria-label={`Select worksheet for ${fileEntry.name}`}
+											value={fileEntry.activeSheetIndex}
+											onchange={(e) => selectSheet(fileEntry.id, Number(e.currentTarget.value))}
+											class="h-7 rounded-sm border border-outline-variant bg-surface px-2 text-label-sm text-on-surface"
+										>
+											{#each fileEntry.sheets as sheet, idx (sheet.name + idx)}
+												<option value={idx}>{sheet.name}</option>
+											{/each}
+										</select>
 									{/if}
+									{#if fileEntry.status === 'error'}
+										<Badge class="bg-error-container text-on-error-container">Error</Badge>
+									{:else if fileEntry.status === 'parsing' || parsing}
+										<Badge class="bg-warning-container text-on-warning-container">Parsing…</Badge>
+									{:else}
+										<Badge class="bg-success-container text-on-success-container">Parsed</Badge>
+									{/if}
+									<button
+										type="button"
+										aria-label={`Remove ${fileEntry.name}`}
+										title={`Remove ${fileEntry.name}`}
+										onclick={() => removeUploadedFile(fileEntry.id)}
+										class="inline-flex size-7 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-error-container hover:text-error"
+									>
+										<X class="size-4" aria-hidden="true" />
+									</button>
 								</div>
 							</div>
-						</div>
-						<div class="flex items-center gap-2">
-							{#if workbookSheets.length > 1}
-								<select
-									aria-label="Select worksheet"
-									value={activeSheetIndex}
-									onchange={(e) => selectSheet(Number(e.currentTarget.value))}
-									class="h-7 rounded-sm border border-outline-variant bg-surface px-2 text-label-sm text-on-surface"
-								>
-									{#each workbookSheets as sheet, idx (sheet.name + idx)}
-										<option value={idx}>{sheet.name}</option>
-									{/each}
-								</select>
-							{/if}
-							<Badge class="bg-success-container text-on-success-container">
-								{parsing ? 'Parsing…' : 'Parsed'}
-							</Badge>
-						</div>
+						{/each}
 					</div>
 				{/if}
 
@@ -647,7 +928,7 @@
 						>
 							<img
 								src={previewDataUrl}
-								alt={`Uploaded bill preview: ${fileName}`}
+								alt={`Uploaded bill preview: ${activeFile?.name ?? 'document'}`}
 								class={previewZoomed ? 'max-h-[480px] w-auto object-contain' : 'h-24 w-auto object-contain'}
 							/>
 						</button>
@@ -697,7 +978,7 @@
 			</div>
 		</section>
 
-		<!-- Total-Row Self-Verification Banner (utilizing Total rows for calculation check!) -->
+		<!-- Total-Row Self-Verification Banner -->
 		{#if analysis && analysis.totalCheck.status !== 'not-found'}
 			{@const tc = analysis.totalCheck}
 			<section
@@ -763,7 +1044,7 @@
 			</section>
 		{/if}
 
-		<!-- Interactive Excel Schema Mapper (User's Format -> DB Schema) -->
+		<!-- Interactive Excel Schema Mapper -->
 		{#if analysis && showSchemaMapper}
 			<section class="space-y-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg">
 				<div>
