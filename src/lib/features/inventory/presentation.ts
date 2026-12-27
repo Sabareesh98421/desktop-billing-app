@@ -67,9 +67,13 @@ export function filterProducts(
 	});
 }
 
+export function toAsciiUpperCase(value: string): string {
+	return value.replace(/[a-z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 32));
+}
+
 export function parseProductDraft(draft: ProductDraft): ParseResult<NewProduct, ProductField> {
 	const errors: FormErrors<ProductField> = {};
-	const sku = draft.sku.trim().toLocaleUpperCase();
+	const sku = toAsciiUpperCase(draft.sku.trim());
 	const name = draft.name.trim();
 	const unit = draft.unit.trim();
 	const unitPriceMinor = parseDecimalToScaledInteger(draft.unitPrice);

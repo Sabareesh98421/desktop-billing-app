@@ -55,6 +55,10 @@ pub async fn adjust_stock(
     quantity_delta: i64,
     reason: &str,
 ) -> AppResult<Product> {
+    let product_id = product_id.trim();
+    if product_id.is_empty() {
+        return Err(AppError::Validation("Product ID is required".to_string()));
+    }
     if quantity_delta == 0 {
         return Err(AppError::Validation(
             "Stock adjustment cannot be zero".to_string(),

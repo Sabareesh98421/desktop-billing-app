@@ -53,7 +53,7 @@ describe('Inventory transport contract', () => {
 		expect(calls).toEqual([{ command: 'list_products', payload: undefined }]);
 	});
 
-	it('sends camelCase stock adjustment arguments to adjust_stock', async () => {
+	it('sends camelCase StockAdjustment input object to adjust_stock (Issue #3)', async () => {
 		const { calls, client } = recordingTransport();
 
 		await adjustStock({ productId: 'product-1', quantityDelta: -2, reason: 'Damage' }, client);
@@ -61,7 +61,9 @@ describe('Inventory transport contract', () => {
 		expect(calls).toEqual([
 			{
 				command: 'adjust_stock',
-				payload: { productId: 'product-1', quantityDelta: -2, reason: 'Damage' }
+				payload: {
+					input: { productId: 'product-1', quantityDelta: -2, reason: 'Damage' }
+				}
 			}
 		]);
 	});

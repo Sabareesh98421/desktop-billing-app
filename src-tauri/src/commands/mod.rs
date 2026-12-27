@@ -3,7 +3,8 @@ use tauri::State;
 use crate::db::DbPool;
 use crate::domain::{
     AuthSession, AuthStatus, AuthUser, HealthStatus, Invoice, IssuedOtp, NewInvoice, NewParty,
-    NewProduct, NewUser, NotificationSettings, Party, Product, StockMovement, TaxSettings,
+    NewProduct, NewUser, NotificationSettings, Party, Product, StockAdjustment, StockMovement,
+    TaxSettings,
 };
 use crate::error::AppResult;
 use crate::services::{ai, auth, billing, inventory, ocr, settings};
@@ -48,12 +49,16 @@ pub async fn list_stock_movements(
 #[tauri::command]
 pub async fn adjust_stock(
     state: State<'_, AppState>,
-    product_id: String,
-    quantity_delta: i64,
-    reason: String,
+    input: StockAdjustment,
 ) -> AppResult<Product> {
     auth::ensure_authenticated(&state.db).await?;
-    inventory::adjust_stock(&state.db, &product_id, quantity_delta, &reason).await
+    inventory::adjust_stock(
+        &state.db,
+        &input.product_id,
+        input.quantity_delta,
+        &input.reason,
+    )
+    .await
 }
 
 #[tauri::command]

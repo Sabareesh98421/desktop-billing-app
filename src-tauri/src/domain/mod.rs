@@ -102,6 +102,14 @@ pub struct Product {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct StockAdjustment {
+    pub product_id: String,
+    pub quantity_delta: i64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StockMovement {
     pub id: String,
     pub product_id: String,

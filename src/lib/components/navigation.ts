@@ -47,3 +47,36 @@ export const navigationItems: NavigationItem[] = [
 		]
 	}
 ];
+
+export interface RouteMeta {
+	id: NavigationId;
+	title: string;
+	subtitle: string;
+}
+
+const ROUTE_META: Record<string, RouteMeta> = {
+	'/dashboard': { id: 'dashboard', title: 'Dashboard', subtitle: 'Daily business overview' },
+	'/billing': { id: 'billing', title: 'Billing Counter', subtitle: 'Fast GST & non-GST invoicing' },
+	'/': { id: 'inventory', title: 'Inventory', subtitle: 'Catalog and stock control' },
+	'/inventory/import': {
+		id: 'inventory',
+		title: 'Import Inventory',
+		subtitle: 'Import supplier bills, Excel, and PDF'
+	},
+	'/creditors': { id: 'creditors', title: 'Creditors', subtitle: 'Suppliers & payables' },
+	'/debtors': { id: 'debtors', title: 'Debtors', subtitle: 'Customers & receivables' },
+	'/reports': { id: 'reports', title: 'Reports', subtitle: 'Sales, GST & stock analytics' },
+	'/agent': { id: 'agent', title: 'Agent', subtitle: 'Numbers query assistant' },
+	'/settings': { id: 'settings', title: 'Settings', subtitle: 'General, Tax & GST, and Alerts' }
+};
+
+export function resolveRouteMeta(pathname: string): RouteMeta {
+	const clean = pathname.split('#')[0] || '/';
+	return ROUTE_META[clean] ?? ROUTE_META['/'];
+}
+
+export function isNavItemActive(item: NavigationItem, pathname: string): boolean {
+	const clean = pathname.split('#')[0] || '/';
+	if (item.href === clean) return true;
+	return item.children?.some((child) => child.href.split('#')[0] === clean) ?? false;
+}

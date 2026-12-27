@@ -69,15 +69,14 @@ impl DbPool {
         let pool = self.phase_one_sqlite()?;
         let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
 
-        let product_exists =
-            sqlx::query("SELECT 1 FROM products WHERE id = ? AND deleted_at IS NULL")
-                .bind(product_id)
-                .fetch_optional(&mut *transaction)
-                .await?
-                .is_some();
-        if !product_exists {
-            return Err(AppError::Validation("Product not found".to_string()));
-        }
+        let product_row = sqlx::query(
+            "SELECT id, sku, name, unit, unit_price_minor, tax_rate_bps, reorder_level \
+             FROM products WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(product_id)
+        .fetch_optional(&mut *transaction)
+        .await?
+        .ok_or_else(|| AppError::Validation("Product not found".to_string()))?;
 
         let current_stock: i64 = sqlx::query(
             "SELECT COALESCE(SUM(quantity_delta), 0) FROM stock_movements WHERE product_id = ? AND deleted_at IS NULL",
@@ -105,11 +104,19 @@ impl DbPool {
         .bind(created_at)
         .execute(&mut *transaction)
         .await?;
-        transaction.commit().await?;
 
-        self.select_product(product_id)
-            .await?
-            .ok_or_else(|| AppError::Validation("Product not found".to_string()))
+        let updated = Product {
+            id: product_row.try_get("id")?,
+            sku: product_row.try_get("sku")?,
+            name: product_row.try_get("name")?,
+            unit: product_row.try_get("unit")?,
+            unit_price_minor: product_row.try_get("unit_price_minor")?,
+            tax_rate_bps: product_row.try_get("tax_rate_bps")?,
+            reorder_level: product_row.try_get("reorder_level")?,
+            stock_on_hand: new_stock,
+        };
+        transaction.commit().await?;
+        Ok(updated)
     }
 
     pub(crate) async fn select_stock_movements(
@@ -163,20 +170,10 @@ impl DbPool {
         Ok(())
     }
 
-    async fn select_product(&self, product_id: &str) -> AppResult<Option<Product>> {
-        let pool = self.phase_one_sqlite()?;
-        let query = format!("{PRODUCT_SELECT} WHERE p.id = ? AND p.deleted_at IS NULL GROUP BY p.id");
-        let row = sqlx::query(&query)
-            .bind(product_id)
-            .fetch_optional(pool)
-            .await?;
-        row.as_ref().map(product_from_row).transpose()
-    }
-
     fn phase_one_sqlite(&self) -> AppResult<&SqlitePool> {
         match self {
             Self::Sqlite(pool) => Ok(pool),
-            Self::Postgres(_) => Err(AppError::Validation(
+            Self::Postgres(_) => Err(AppError::Config(
                 "Inventory requires SQLite during Phase 1".to_string(),
             )),
         }

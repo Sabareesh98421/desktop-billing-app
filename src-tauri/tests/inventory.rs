@@ -28,7 +28,7 @@ async fn file_database() -> (DbPool, std::path::PathBuf) {
     let db = DbPool::connect(&DatabaseConfig {
         driver: DbDriver::Sqlite,
         sqlite_path: directory.join("inventory.db").to_string_lossy().into_owned(),
-        postgres_url_env: "DATABASE_URL".to_string(),
+        postgres_url_env: "BILLING_TEST_UNUSED_POSTGRES_URL".to_string(),
         max_connections: 5,
         read_only_query_timeout_ms: 3_000,
         read_only_max_rows: 200,
@@ -200,6 +200,11 @@ async fn stock_adjustment_validates_product_delta_and_reason() {
         .await
         .expect_err("overlong reason should be rejected");
     assert!(matches!(long_reason_error, AppError::Validation(message) if message == "Adjustment reason cannot exceed 500 characters"));
+
+    let blank_product_error = adjust_stock(&db, "   ", 1, "Receipt")
+        .await
+        .expect_err("blank product id should be rejected early");
+    assert!(matches!(blank_product_error, AppError::Validation(message) if message == "Product ID is required"));
 
     let product_error = adjust_stock(&db, "missing-product", 1, "Receipt")
         .await
