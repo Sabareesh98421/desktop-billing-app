@@ -2,7 +2,7 @@ import type { Invoice, TaxSettings } from '../../domain';
 import { trySync } from '../../errors';
 import { formatMinorUnits, formatTaxRate } from '../inventory/presentation';
 
-export type PrintPaperFormat = 'a4' | 'thermal80';
+export type PrintPaperFormat = 'a4' | 'a5' | 'thermal80' | 'thermal58';
 export type BillDocumentKind = 'invoice' | 'estimation';
 
 export interface InvoiceDocumentContext {
@@ -11,6 +11,7 @@ export interface InvoiceDocumentContext {
 	customerContact?: string;
 	documentKind?: BillDocumentKind;
 	validDays?: number;
+	footerNote?: string;
 }
 
 export function formatInvoiceNumber(
@@ -118,12 +119,19 @@ export function buildWhatsAppEbillUrl(text: string, phone?: string): string {
 	return normalized ? `https://wa.me/${normalized}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
 }
 
-/** Build a self-contained printable/shareable HTML document for A4 or 80mm thermal printers. */
+/** Build a self-contained printable/shareable HTML document for A4, A5, 80mm, or 58mm printers. */
 export function buildInvoiceHtmlDocument(
 	ctx: InvoiceDocumentContext,
 	format: PrintPaperFormat = 'a4'
 ): string {
-	const { invoice, taxSettings, customerContact, documentKind = 'invoice', validDays = 7 } = ctx;
+	const {
+		invoice,
+		taxSettings,
+		customerContact,
+		documentKind = 'invoice',
+		validDays = 7,
+		footerNote
+	} = ctx;
 	const isEstimation = documentKind === 'estimation';
 	const invNo = formatInvoiceNumber(invoice, documentKind);
 	const store = taxSettings.companyName.trim() || 'Desktop Billing Store';
@@ -135,7 +143,21 @@ export function buildInvoiceHtmlDocument(
 				? 'TAX INVOICE'
 				: 'BILL OF SUPPLY';
 	const { sgstMinor, cgstMinor } = splitTaxMinor(invoice.taxTotalMinor, taxSettings);
-	const isThermal = format === 'thermal80';
+	const isThermal = format === 'thermal80' || format === 'thermal58';
+	const isThermal58 = format === 'thermal58';
+	const isA5 = format === 'a5';
+	const pageSizeCss =
+		format === 'thermal58'
+			? '58mm auto'
+			: format === 'thermal80'
+				? '80mm auto'
+				: format === 'a5'
+					? 'A5 portrait'
+					: 'A4 portrait';
+	const pageMarginCss = isThermal58 ? '2mm' : isThermal ? '4mm' : isA5 ? '8mm' : '14mm';
+	const sheetWidthCss = isThermal58 ? '48mm' : isThermal ? '72mm' : '100%';
+	const sheetMaxWidthCss = isThermal58 ? '48mm' : isThermal ? '72mm' : isA5 ? '520px' : '780px';
+	const baseFontCss = isThermal58 ? '9.5px' : isThermal ? '11px' : isA5 ? '11.5px' : '13px';
 
 	const rowsHtml = invoice.lines
 		.map(
@@ -166,22 +188,22 @@ export function buildInvoiceHtmlDocument(
 <title>${escapeHtml(docTitle)} ${escapeHtml(invNo)}</title>
 <style>
 	@page {
-		size: ${isThermal ? '80mm auto' : 'A4 portrait'};
-		margin: ${isThermal ? '4mm' : '14mm'};
+		size: ${pageSizeCss};
+		margin: ${pageMarginCss};
 	}
 	* { box-sizing: border-box; }
 	body {
 		margin: 0;
-		padding: ${isThermal ? '4mm' : '16px'};
+		padding: ${isThermal ? pageMarginCss : isA5 ? '10px' : '16px'};
 		font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 		color: #111827;
 		background: #ffffff;
-		font-size: ${isThermal ? '11px' : '13px'};
+		font-size: ${baseFontCss};
 		line-height: 1.4;
 	}
 	.sheet {
-		width: ${isThermal ? '72mm' : '100%'};
-		max-width: ${isThermal ? '72mm' : '780px'};
+		width: ${sheetWidthCss};
+		max-width: ${sheetMaxWidthCss};
 		margin: 0 auto;
 	}
 	.header {
@@ -322,6 +344,7 @@ export function buildInvoiceHtmlDocument(
 				? `<div>Estimate only — not a Tax Invoice. Valid for ${validDays} days; prices &amp; stock subject to confirmation.</div>`
 				: `<div>Computer-generated ${invoice.reversalOfId ? 'credit note' : 'invoice'} · No signature required.</div>`
 		}
+		${footerNote?.trim() ? `<div>${escapeHtml(footerNote.trim())}</div>` : ''}
 		<div>Thank you for your business!</div>
 	</div>
 </div>

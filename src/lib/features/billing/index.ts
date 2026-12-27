@@ -53,6 +53,20 @@ export {
 	type PrintPaperFormat
 } from './invoice-document';
 
+export {
+	PAPER_FORMAT_OPTIONS,
+	buildEscPosReceiptBytes,
+	buildTestPrintInvoice,
+	bytesToBase64,
+	defaultPrinterPreferences,
+	listSystemPrinters,
+	loadPrinterPreferences,
+	printRawReceipt,
+	savePrinterPreferences,
+	type PrinterPreferences,
+	type SystemPrinter
+} from './printer';
+
 export { default as InvoiceDocumentDialog } from './InvoiceDocumentDialog.svelte';
 
 export function createParty(

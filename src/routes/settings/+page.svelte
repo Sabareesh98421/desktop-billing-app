@@ -7,6 +7,8 @@
 	import Mail from '@lucide/svelte/icons/mail';
 	import Percent from '@lucide/svelte/icons/percent';
 	import Plus from '@lucide/svelte/icons/plus';
+	import Printer from '@lucide/svelte/icons/printer';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Save from '@lucide/svelte/icons/save';
 	import Send from '@lucide/svelte/icons/send';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
@@ -21,6 +23,20 @@
 	import type { AuthStatus, AuthUser, IssuedOtp, NotificationSettings, TaxSettings, UserRole } from '$lib/domain';
 	import { tryAsync } from '$lib/errors';
 	import { createUser, getAuthStatus, issueOtpForUser, listUsers } from '$lib/features/auth';
+	import {
+		PAPER_FORMAT_OPTIONS,
+		buildEscPosReceiptBytes,
+		buildTestPrintInvoice,
+		defaultPrinterPreferences,
+		listSystemPrinters,
+		loadPrinterPreferences,
+		printInvoiceDocument,
+		printRawReceipt,
+		savePrinterPreferences,
+		type PrintPaperFormat,
+		type PrinterPreferences,
+		type SystemPrinter
+	} from '$lib/features/billing';
 	import { formatMinorUnits, formatTaxRate } from '$lib/features/inventory';
 	import { t } from '$lib/i18n';
 	import { loadPageState, savePageState } from '$lib/state/persist';
@@ -56,10 +72,14 @@
 		type LocalAiEnvironment
 	} from '$lib/features/settings';
 
-	type SettingsTab = 'general' | 'tax' | 'alerts';
+	type SettingsTab = 'general' | 'tax' | 'printer' | 'alerts';
 
 	let activeTab = $state<SettingsTab>('general');
 	let general = $state<GeneralPreferences>(defaultGeneralPreferences());
+	let printerPrefs = $state<PrinterPreferences>(defaultPrinterPreferences());
+	let systemPrinters = $state<SystemPrinter[]>([]);
+	let detectingPrinters = $state(false);
+	let printerTestStatus = $state('');
 	let settings = $state<TaxSettings>(defaultTaxSettings());
 	let notifications = $state<NotificationSettings>(defaultNotificationSettings());
 	let webPushPermission = $state<'granted' | 'denied' | 'default' | 'unsupported'>('unsupported');
@@ -142,7 +162,7 @@
 
 	onMount(() => {
 		const savedUi = loadPageState<{
-			activeTab: 'general' | 'tax' | 'alerts';
+			activeTab: 'general' | 'tax' | 'printer' | 'alerts';
 			showAdvanced: boolean;
 			samplePriceStr: string;
 			previewSlabId: string;
@@ -160,13 +180,14 @@
 		previewInterstate = savedUi.previewInterstate;
 
 		general = loadGeneralPreferences();
+		printerPrefs = loadPrinterPreferences();
 		applyGeneralPreferences(general);
 		if (typeof window !== 'undefined' && 'Notification' in window) {
 			webPushPermission = Notification.permission;
 		}
 		const syncTabFromHash = () => {
 			const h = window.location.hash.replace('#', '');
-			if (h === 'tax' || h === 'alerts' || h === 'general') {
+			if (h === 'tax' || h === 'alerts' || h === 'general' || h === 'printer') {
 				activeTab = h;
 			} else {
 				activeTab = savedUi.activeTab;
@@ -233,6 +254,61 @@
 		saveGeneralPreferences(general);
 		saveMessage = 'Display preferences applied.';
 		saveError = '';
+	}
+
+	function updatePrinter<K extends keyof PrinterPreferences>(key: K, value: PrinterPreferences[K]) {
+		printerPrefs = { ...printerPrefs, [key]: value };
+		savePrinterPreferences(printerPrefs);
+		saveMessage = 'Printer settings saved.';
+		saveError = '';
+	}
+
+	async function detectPrinters() {
+		if (detectingPrinters) return;
+		detectingPrinters = true;
+		printerTestStatus = '';
+		const res = await listSystemPrinters();
+		detectingPrinters = false;
+		if (!res.ok) {
+			printerTestStatus = 'Printer discovery requires the desktop application (Windows or Linux CUPS).';
+			return;
+		}
+		systemPrinters = res.data;
+		if (res.data.length === 0) {
+			printerTestStatus = 'No OS printers detected. Connect a USB/Wi-Fi printer or use the system print dialog.';
+		} else {
+			printerTestStatus = `Detected ${res.data.length} printer(s) on this system.`;
+			if (!printerPrefs.printerName) {
+				const def = res.data.find((p) => p.isDefault);
+				if (def) updatePrinter('printerName', def.name);
+			}
+		}
+	}
+
+	async function runPrinterTestPrint() {
+		printerTestStatus = '';
+		const sample = buildTestPrintInvoice();
+		const ctx = {
+			invoice: sample,
+			taxSettings: settings,
+			customerContact: '9876543210',
+			documentKind: 'invoice' as const,
+			footerNote: printerPrefs.footerNote
+		};
+		if (
+			printerPrefs.directThermalPrint &&
+			printerPrefs.printerName &&
+			(printerPrefs.paperFormat === 'thermal80' || printerPrefs.paperFormat === 'thermal58')
+		) {
+			const escPos = buildEscPosReceiptBytes(ctx, printerPrefs.paperFormat, printerPrefs.cutPaper);
+			const res = await printRawReceipt(printerPrefs.printerName, escPos, 1);
+			printerTestStatus = res.ok ? `Direct test print sent: ${res.data}` : res.error.message;
+			return;
+		}
+		const ok = printInvoiceDocument(ctx, printerPrefs.paperFormat);
+		printerTestStatus = ok
+			? `Opened test print dialog (${printerPrefs.paperFormat.toUpperCase()}).`
+			: 'Print dialog unavailable in this environment.';
 	}
 
 	function toggleLocalAi(nextEnabled: boolean) {
@@ -420,10 +496,17 @@
 	}
 
 	async function handleSave() {
-		if (saving || loading || offlineNotice) return;
+		if (saving || loading) return;
 		saveError = '';
 		saveMessage = '';
 		saveGeneralPreferences(general);
+		savePrinterPreferences(printerPrefs);
+
+		if (activeTab === 'printer') {
+			saveMessage = 'Printer settings saved.';
+			return;
+		}
+		if (offlineNotice) return;
 
 		if (activeTab === 'alerts') {
 			const normalizedPort = Number(notifications.smtpPort);
@@ -547,6 +630,25 @@
 				>
 					<Percent class="size-4" />
 					{t(general.language, 'nav.taxGst')}
+				</button>
+				<button
+					type="button"
+					role="tab"
+					aria-selected={activeTab === 'printer'}
+					onclick={() => {
+						activeTab = 'printer';
+						if (typeof window !== 'undefined') window.location.hash = 'printer';
+						saveMessage = '';
+						saveError = '';
+						if (systemPrinters.length === 0) void detectPrinters();
+					}}
+					class="inline-flex min-h-11 cursor-pointer items-center gap-gutter-xs border-b-2 px-gutter-xs text-label-lg whitespace-nowrap transition-colors {activeTab ===
+					'printer'
+						? 'border-primary font-semibold text-primary'
+						: 'border-transparent text-on-surface-variant hover:text-on-surface'}"
+				>
+					<Printer class="size-4" />
+					Printer
 				</button>
 				<button
 					type="button"
@@ -1441,6 +1543,150 @@
 							Store your bot token securely in local <span class="tabular-mono">.env</span> (<span class="tabular-mono">TELEGRAM_BOT_TOKEN</span>) — never saved in plain database files.
 						</p>
 					{/if}
+				</section>
+			</div>
+		{/if}
+
+		<!-- TAB: PRINTER SUPPORT (A4 / A5 / 80mm / 58mm Thermal + Direct ESC/POS) -->
+		{#if activeTab === 'printer'}
+			<div class="max-w-4xl space-y-gutter-lg">
+				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+						<div>
+							<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+								Billing Printer Setup
+							</h2>
+							<p class="text-body-sm text-on-surface-variant">
+								Configure A4/A5 laser printers or 80mm/58mm thermal POS receipt printers (Windows & Linux CUPS).
+							</p>
+						</div>
+						<div class="flex flex-wrap items-center gap-gutter-sm">
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class="rounded-sm bg-surface"
+								disabled={detectingPrinters}
+								onclick={detectPrinters}
+							>
+								<RefreshCw class="size-4 {detectingPrinters ? 'animate-spin' : ''}" />
+								Detect Printers
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								class="rounded-sm"
+								onclick={runPrinterTestPrint}
+							>
+								<Printer class="size-4" />
+								Print Test Bill
+							</Button>
+						</div>
+					</div>
+
+					{#if printerTestStatus}
+						<div class="rounded-sm border border-primary/30 bg-primary-tint/40 px-gutter-md py-gutter-sm text-body-sm text-on-primary-tint" role="status">
+							{printerTestStatus}
+						</div>
+					{/if}
+
+					<div class="grid gap-gutter-md sm:grid-cols-2">
+						<div class="space-y-gutter-xs">
+							<Label for="settings-printer-name">Default Printer</Label>
+							<select
+								id="settings-printer-name"
+								value={printerPrefs.printerName}
+								onchange={(e) => updatePrinter('printerName', e.currentTarget.value)}
+								class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md text-on-surface focus:border-primary focus:outline-none"
+							>
+								<option value="">System Default Printer</option>
+								{#each systemPrinters as p (p.name)}
+									<option value={p.name}>
+										{p.name}{p.isDefault ? ' (Default)' : ''} · {p.status}
+									</option>
+								{/each}
+							</select>
+							<p class="text-label-sm text-on-surface-variant">
+								Supports USB, Ethernet, Wi-Fi, and Bluetooth printers installed in OS settings.
+							</p>
+						</div>
+
+						<div class="space-y-gutter-xs">
+							<Label for="settings-paper-format">Default Paper Size</Label>
+							<select
+								id="settings-paper-format"
+								value={printerPrefs.paperFormat}
+								onchange={(e) => updatePrinter('paperFormat', e.currentTarget.value as PrintPaperFormat)}
+								class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md text-on-surface focus:border-primary focus:outline-none"
+							>
+								{#each PAPER_FORMAT_OPTIONS as opt (opt.id)}
+									<option value={opt.id}>{opt.label}</option>
+								{/each}
+							</select>
+							<p class="text-label-sm text-on-surface-variant">
+								{PAPER_FORMAT_OPTIONS.find((o) => o.id === printerPrefs.paperFormat)?.description}
+							</p>
+						</div>
+
+						<div class="space-y-gutter-xs">
+							<Label for="settings-printer-copies">Copies per Print</Label>
+							<select
+								id="settings-printer-copies"
+								value={printerPrefs.copies}
+								onchange={(e) => updatePrinter('copies', Number(e.currentTarget.value))}
+								class="tabular-mono flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-mono-md text-on-surface focus:border-primary focus:outline-none"
+							>
+								{#each [1, 2, 3, 4, 5] as n (n)}
+									<option value={n}>{n} {n === 1 ? 'copy' : 'copies'}</option>
+								{/each}
+							</select>
+						</div>
+
+						<div class="space-y-gutter-xs">
+							<Label for="settings-printer-footer">Custom Receipt / Bill Footer Note</Label>
+							<Input
+								id="settings-printer-footer"
+								class="rounded-sm"
+								maxlength={200}
+								placeholder="e.g., Goods once sold will not be taken back."
+								value={printerPrefs.footerNote}
+								onchange={(e) => updatePrinter('footerNote', e.currentTarget.value)}
+							/>
+						</div>
+					</div>
+
+					<div class="flex flex-wrap items-center gap-gutter-sm pt-gutter-xs">
+						<Button
+							type="button"
+							size="sm"
+							variant={printerPrefs.autoPrintOnSave ? 'default' : 'outline'}
+							aria-pressed={printerPrefs.autoPrintOnSave}
+							class="rounded-sm"
+							onclick={() => updatePrinter('autoPrintOnSave', !printerPrefs.autoPrintOnSave)}
+						>
+							Auto-print after saving invoice (F9)
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant={printerPrefs.directThermalPrint ? 'default' : 'outline'}
+							aria-pressed={printerPrefs.directThermalPrint}
+							class="rounded-sm"
+							onclick={() => updatePrinter('directThermalPrint', !printerPrefs.directThermalPrint)}
+						>
+							Direct ESC/POS thermal print (skip dialog)
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant={printerPrefs.cutPaper ? 'default' : 'outline'}
+							aria-pressed={printerPrefs.cutPaper}
+							class="rounded-sm"
+							onclick={() => updatePrinter('cutPaper', !printerPrefs.cutPaper)}
+						>
+							Auto-cut thermal roll paper
+						</Button>
+					</div>
 				</section>
 			</div>
 		{/if}

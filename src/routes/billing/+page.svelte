@@ -22,6 +22,7 @@
 	import { tr } from '$lib/i18n/state.svelte';
 	import {
 		InvoiceDocumentDialog,
+		buildEscPosReceiptBytes,
 		buildEstimationBill,
 		clearActiveDraft,
 		createInvoice,
@@ -40,6 +41,9 @@
 		loadActiveDraft,
 		loadEstimations,
 		loadHeldBills,
+		loadPrinterPreferences,
+		printInvoiceDocument,
+		printRawReceipt,
 		resolveCustomerMatch,
 		resumeHeldBill,
 		reverseInvoice,
@@ -473,6 +477,34 @@
 		await loadAll();
 		if (!errorMessage) {
 			openInvoiceDocument(res.data);
+			const printerPrefs = loadPrinterPreferences();
+			if (printerPrefs.autoPrintOnSave) {
+				const contact = partyContactById.get(res.data.partyId) ?? '';
+				const ctx = {
+					invoice: res.data,
+					taxSettings,
+					customerContact: contact,
+					documentKind: 'invoice' as const,
+					footerNote: printerPrefs.footerNote
+				};
+				if (
+					printerPrefs.directThermalPrint &&
+					printerPrefs.printerName &&
+					(printerPrefs.paperFormat === 'thermal80' || printerPrefs.paperFormat === 'thermal58')
+				) {
+					const bytes = buildEscPosReceiptBytes(ctx, printerPrefs.paperFormat, printerPrefs.cutPaper);
+					const printRes = await printRawReceipt(
+						printerPrefs.printerName,
+						bytes,
+						printerPrefs.copies
+					);
+					successMessage = printRes.ok
+						? `Invoice ${formatInvoiceNumber(res.data)} saved & printed (${printRes.data})`
+						: `Invoice ${formatInvoiceNumber(res.data)} saved (auto-print failed: ${printRes.error.message}).`;
+					return;
+				}
+				printInvoiceDocument(ctx, printerPrefs.paperFormat);
+			}
 			successMessage = `Invoice ${formatInvoiceNumber(res.data)} saved (₹${formatMinorUnits(res.data.grandTotalMinor)}). Stock & ledger updated.`;
 		}
 	}
