@@ -1062,22 +1062,27 @@
 						class="pointer-events-none absolute top-1/2 left-gutter-sm size-4 -translate-y-1/2 text-on-surface-variant"
 						aria-hidden="true"
 					/>
-					<Input
-						bind:ref={searchInput}
+					<input
+						bind:this={searchInput}
 						id="counter-search"
 						type="search"
 						role="combobox"
-						aria-expanded={searchFocused}
+						aria-expanded={searchFocused || productQuery.trim().length > 0}
 						aria-controls="counter-search-results"
 						aria-autocomplete="list"
+						autocomplete="off"
 						placeholder={tr('billing.scanPlaceholder')}
-						class="rounded-sm bg-surface pl-9"
-						bind:value={productQuery}
+						class="h-10 w-full min-w-0 rounded-sm border border-outline-variant bg-surface pr-3 pl-9 text-base text-on-surface outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary md:text-sm"
+						value={productQuery}
+						onclick={() => {
+							searchFocused = true;
+						}}
 						onfocus={() => {
 							searchFocused = true;
 							activeResultIndex = 0;
 						}}
-						oninput={() => {
+						oninput={(e) => {
+							productQuery = e.currentTarget.value;
 							searchFocused = true;
 							activeResultIndex = 0;
 						}}
@@ -1099,7 +1104,7 @@
 						}}
 					/>
 
-					{#if searchFocused}
+					{#if searchFocused || productQuery.trim().length > 0}
 						<div
 							id="counter-search-results"
 							role="listbox"
@@ -1124,6 +1129,7 @@
 											type="button"
 											role="option"
 											aria-selected={idx === activeResultIndex}
+											onmousedown={(e) => e.preventDefault()}
 											onclick={() => addToCart(p)}
 											class="flex w-full cursor-pointer items-center justify-between gap-gutter-md px-gutter-md py-2 text-left text-body-sm transition-colors hover:bg-surface-container-low {idx ===
 											activeResultIndex

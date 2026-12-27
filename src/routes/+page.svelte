@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import FileUp from '@lucide/svelte/icons/file-up';
@@ -131,6 +132,14 @@
 		});
 	});
 
+	$effect(() => {
+		const urlQuery = $page.url.searchParams.get('q');
+		if (urlQuery !== null && urlQuery.trim()) {
+			searchQuery = urlQuery.trim();
+			statusFilter = 'All';
+		}
+	});
+
 	onMount(() => {
 		const saved = loadPageState<{
 			searchQuery: string;
@@ -145,9 +154,14 @@
 			activeProductId: null,
 			expandedRowId: null
 		});
-		searchQuery = saved.searchQuery;
-		statusFilter =
-			saved.statusFilter === 'Low' || saved.statusFilter === 'Out' ? saved.statusFilter : 'All';
+		const initialUrlQuery =
+			typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('q') : null;
+		searchQuery = initialUrlQuery?.trim() || saved.searchQuery;
+		statusFilter = initialUrlQuery?.trim()
+			? 'All'
+			: saved.statusFilter === 'Low' || saved.statusFilter === 'Out'
+				? saved.statusFilter
+				: 'All';
 		filterPanelOpen = saved.filterPanelOpen;
 		activeProductId = saved.activeProductId;
 		expandedRowId = saved.expandedRowId;
@@ -328,13 +342,17 @@
 							class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-on-surface-variant"
 							aria-hidden="true"
 						/>
-						<Input
-							bind:ref={searchInput}
+						<input
+							bind:this={searchInput}
 							id="product-search"
 							type="search"
+							autocomplete="off"
 							placeholder={tr('inventory.filterPlaceholder')}
-							class="h-8 rounded-sm bg-surface-container-low pr-2 pl-8 text-body-sm focus:bg-surface"
-							bind:value={searchQuery}
+							class="h-8 w-full min-w-0 rounded-sm border border-outline-variant bg-surface-container-low pr-2 pl-8 text-body-sm text-on-surface outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:bg-surface focus:ring-1 focus:ring-primary"
+							value={searchQuery}
+							oninput={(e) => {
+								searchQuery = e.currentTarget.value;
+							}}
 						/>
 					</div>
 					<button
