@@ -127,7 +127,7 @@ export function parseQtyAndUnit(raw: string): { qty: number | null; unit: string
 
 export function normalizeUnit(raw: string): string {
 	const cleaned = raw.trim().toLowerCase();
-	if (!cleaned) return 'pcs';
+	if (!cleaned || /\d/.test(cleaned)) return 'pcs';
 	const aliases: Record<string, string> = {
 		pc: 'pcs',
 		piece: 'pcs',
@@ -140,10 +140,21 @@ export function normalizeUnit(raw: string): string {
 		pkt: 'pack',
 		pkts: 'pack',
 		boxes: 'box',
+		mtr: 'm',
+		meter: 'm',
+		meters: 'm',
+		metre: 'm',
+		metres: 'm',
+		feet: 'ft',
+		inch: 'in',
+		inches: 'in',
 		kgs: 'kg',
 		gms: 'gm',
+		l: 'ltr',
 		ltrs: 'ltr',
-		units: 'unit'
+		ctn: 'carton',
+		unit: 'pcs',
+		units: 'pcs'
 	};
 	return aliases[cleaned] ?? cleaned;
 }

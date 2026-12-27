@@ -30,6 +30,116 @@ const MAX_UNIT_CHARS = 32;
 const MAX_REASON_CHARS = 500;
 const MAX_TAX_RATE_BPS = 10_000;
 
+export interface ProductUnitOption {
+	value: string;
+	label: string;
+}
+
+export interface ProductUnitGroup {
+	label: string;
+	units: ProductUnitOption[];
+}
+
+/** Curated Electrical & Plumbing discipline unit catalog (prevents numeric/arbitrary units like "20", "30"). */
+export const PRODUCT_UNIT_GROUPS: ProductUnitGroup[] = [
+	{
+		label: 'Count & Packaging',
+		units: [
+			{ value: 'pcs', label: 'PCS (Pieces)' },
+			{ value: 'nos', label: 'NOS (Numbers)' },
+			{ value: 'box', label: 'BOX (Box)' },
+			{ value: 'pack', label: 'PACK (Pack)' },
+			{ value: 'set', label: 'SET (Set)' },
+			{ value: 'pair', label: 'PAIR (Pair)' },
+			{ value: 'bundle', label: 'BUNDLE (Bundle)' },
+			{ value: 'carton', label: 'CARTON (Carton)' },
+			{ value: 'bag', label: 'BAG (Bag)' },
+			{ value: 'doz', label: 'DOZ (Dozen)' },
+			{ value: 'each', label: 'EACH (Each)' },
+			{ value: 'reams', label: 'REAMS (Reams)' }
+		]
+	},
+	{
+		label: 'Electrical — Wire, Cable & Conduit',
+		units: [
+			{ value: 'm', label: 'm (Meter)' },
+			{ value: 'ft', label: 'ft (Feet)' },
+			{ value: 'mm', label: 'mm (Millimeter)' },
+			{ value: 'cm', label: 'cm (Centimeter)' },
+			{ value: 'coil', label: 'COIL (Wire Coil)' },
+			{ value: 'roll', label: 'ROLL (Cable / Tape Roll)' },
+			{ value: 'sqmm', label: 'sqmm (Cable Cross-Section)' },
+			{ value: 'sqft', label: 'sqft (Area / Conduit)' }
+		]
+	},
+	{
+		label: 'Plumbing — Pipes, Fittings & Solvents',
+		units: [
+			{ value: 'in', label: 'in (Pipe Diameter Inch)' },
+			{ value: 'length', label: 'LENGTH (Standard Pipe Length)' },
+			{ value: 'ltr', label: 'ltr (Liter)' },
+			{ value: 'ml', label: 'ml (Milliliter)' },
+			{ value: 'kg', label: 'kg (Kilogram)' },
+			{ value: 'gm', label: 'gm (Gram)' },
+			{ value: 'tin', label: 'TIN (Solvent / Adhesive Tin)' },
+			{ value: 'btl', label: 'BTL (Bottle)' }
+		]
+	}
+];
+
+export const QUICK_UNIT_PICKS = ['pcs', 'box', 'mm', 'cm', 'm', 'ft', 'coil', 'roll', 'ltr', 'kg'] as const;
+
+const UNIT_ALIASES: Record<string, string> = {
+	pc: 'pcs',
+	piece: 'pcs',
+	pieces: 'pcs',
+	no: 'nos',
+	number: 'nos',
+	numbers: 'nos',
+	boxes: 'box',
+	packs: 'pack',
+	pkt: 'pack',
+	pkts: 'pack',
+	mtr: 'm',
+	meter: 'm',
+	meters: 'm',
+	metre: 'm',
+	metres: 'm',
+	feet: 'ft',
+	foot: 'ft',
+	inch: 'in',
+	inches: 'in',
+	kgs: 'kg',
+	gms: 'gm',
+	gram: 'gm',
+	grams: 'gm',
+	l: 'ltr',
+	liter: 'ltr',
+	liters: 'ltr',
+	litre: 'ltr',
+	litres: 'ltr',
+	ltrs: 'ltr',
+	ream: 'reams',
+	ctn: 'carton',
+	unit: 'pcs',
+	units: 'pcs'
+};
+
+export const ALLOWED_PRODUCT_UNITS = new Set(
+	PRODUCT_UNIT_GROUPS.flatMap((group) => group.units.map((u) => u.value))
+);
+
+export function normalizeProductUnit(raw: string): string {
+	const cleaned = raw.trim().toLowerCase();
+	return UNIT_ALIASES[cleaned] ?? cleaned;
+}
+
+export function isValidProductUnit(raw: string): boolean {
+	const normalized = normalizeProductUnit(raw);
+	if (!normalized || /\d/.test(normalized)) return false;
+	return ALLOWED_PRODUCT_UNITS.has(normalized);
+}
+
 export function formatMinorUnits(minorUnits: number): string {
 	const sign = minorUnits < 0 ? '-' : '';
 	const absolute = Math.abs(minorUnits);
@@ -75,7 +185,8 @@ export function parseProductDraft(draft: ProductDraft): ParseResult<NewProduct, 
 	const errors: FormErrors<ProductField> = {};
 	const sku = toAsciiUpperCase(draft.sku.trim());
 	const name = draft.name.trim();
-	const unit = draft.unit.trim();
+	const rawUnit = draft.unit.trim();
+	const unit = normalizeProductUnit(rawUnit);
 	const unitPriceMinor = parseDecimalToScaledInteger(draft.unitPrice);
 	const taxRateBps = parseDecimalToScaledInteger(draft.taxRate);
 	const reorderLevel = parseNonNegativeInteger(draft.reorderLevel);
@@ -85,8 +196,12 @@ export function parseProductDraft(draft: ProductDraft): ParseResult<NewProduct, 
 	if (!name) errors.name = 'Product name is required';
 	else if (characterCount(name) > MAX_NAME_CHARS)
 		errors.name = 'Product name cannot exceed 200 characters';
-	if (!unit) errors.unit = 'Unit is required';
-	else if (characterCount(unit) > MAX_UNIT_CHARS) errors.unit = 'Unit cannot exceed 32 characters';
+	if (!rawUnit) errors.unit = 'Unit is required';
+	else if (characterCount(rawUnit) > MAX_UNIT_CHARS)
+		errors.unit = 'Unit cannot exceed 32 characters';
+	else if (!isValidProductUnit(rawUnit))
+		errors.unit =
+			'Select a valid Electrical or Plumbing unit (e.g., pcs, box, mm, cm, m, ft, roll, coil, ltr, kg)';
 	if (unitPriceMinor === null)
 		errors.unitPrice = 'Enter a valid price with up to 2 decimal places';
 	if (taxRateBps === null || taxRateBps > MAX_TAX_RATE_BPS)

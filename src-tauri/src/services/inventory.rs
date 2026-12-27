@@ -11,11 +11,44 @@ const MAX_UNIT_CHARS: usize = 32;
 const MAX_REASON_CHARS: usize = 500;
 const MAX_TAX_RATE_BPS: i64 = 10_000;
 
+const ALLOWED_UNITS: &[&str] = &[
+    // Count & Packaging
+    "pcs", "nos", "box", "pack", "set", "pair", "bundle", "carton", "bag", "doz", "each", "reams",
+    // Electrical — Wire, Cable & Conduit
+    "m", "ft", "mm", "cm", "coil", "roll", "sqmm", "sqft",
+    // Plumbing — Pipes, Fittings & Solvents
+    "in", "length", "ltr", "ml", "kg", "gm", "tin", "btl",
+];
+
+fn normalize_unit(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "pc" | "piece" | "pieces" | "unit" | "units" => "pcs".to_string(),
+        "no" | "number" | "numbers" => "nos".to_string(),
+        "boxes" => "box".to_string(),
+        "packs" | "pkt" | "pkts" => "pack".to_string(),
+        "mtr" | "meter" | "meters" | "metre" | "metres" => "m".to_string(),
+        "feet" | "foot" => "ft".to_string(),
+        "inch" | "inches" => "in".to_string(),
+        "kgs" => "kg".to_string(),
+        "gms" | "gram" | "grams" => "gm".to_string(),
+        "l" | "liter" | "liters" | "litre" | "litres" | "ltrs" => "ltr".to_string(),
+        "ream" => "reams".to_string(),
+        "ctn" => "carton".to_string(),
+        _ => lower,
+    }
+}
+
 pub async fn create_product(db: &DbPool, input: NewProduct) -> AppResult<Product> {
+    let raw_unit = input.unit.trim().to_string();
     let input = NewProduct {
         sku: input.sku.trim().to_ascii_uppercase(),
         name: input.name.trim().to_string(),
-        unit: input.unit.trim().to_string(),
+        unit: if raw_unit.chars().count() > MAX_UNIT_CHARS {
+            raw_unit
+        } else {
+            normalize_unit(&raw_unit)
+        },
         ..input
     };
     validate_new_product(&input)?;
@@ -122,6 +155,13 @@ fn validate_new_product(input: &NewProduct) -> AppResult<()> {
     if input.unit.chars().count() > MAX_UNIT_CHARS {
         return Err(AppError::Validation(
             "Unit cannot exceed 32 characters".to_string(),
+        ));
+    }
+    if input.unit.chars().any(|c| c.is_ascii_digit()) || !ALLOWED_UNITS.contains(&input.unit.as_str())
+    {
+        return Err(AppError::Validation(
+            "Select a valid Electrical or Plumbing unit (e.g., pcs, box, mm, cm, m, ft, roll, coil, ltr, kg)"
+                .to_string(),
         ));
     }
     if input.unit_price_minor < 0 {

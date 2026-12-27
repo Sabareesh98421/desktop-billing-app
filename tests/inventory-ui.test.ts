@@ -122,6 +122,47 @@ describe('Inventory form parsing', () => {
 		}
 	});
 
+	it('rejects numeric and arbitrary units and accepts Electrical & Plumbing units (Issue #25)', () => {
+		for (const badUnit of ['20', '30', '10mm', '99.5', 'randomunit']) {
+			const res = parseProductDraft({
+				sku: 'ELC-10',
+				name: 'Copper Wire',
+				unit: badUnit,
+				unitPrice: '100',
+				taxRate: '18',
+				reorderLevel: '5'
+			});
+			expect(res.ok, `unit "${badUnit}" should be rejected`).toBe(false);
+			if (!res.ok) {
+				expect(res.errors.unit).toContain('Electrical or Plumbing unit');
+			}
+		}
+
+		for (const [input, expected] of [
+			['BOX', 'box'],
+			['MM', 'mm'],
+			['cm', 'cm'],
+			['coil', 'coil'],
+			['mtr', 'm'],
+			['ft', 'ft'],
+			['ltr', 'ltr'],
+			['in', 'in']
+		]) {
+			const res = parseProductDraft({
+				sku: 'PLM-10',
+				name: 'UPVC Pipe',
+				unit: input,
+				unitPrice: '100',
+				taxRate: '18',
+				reorderLevel: '5'
+			});
+			expect(res.ok, `unit "${input}" should be accepted`).toBe(true);
+			if (res.ok) {
+				expect(res.value.unit).toBe(expected);
+			}
+		}
+	});
+
 	it('builds signed stock adjustments from receipt and issue drafts', () => {
 		expect(
 			parseStockAdjustmentDraft('product-1', {
