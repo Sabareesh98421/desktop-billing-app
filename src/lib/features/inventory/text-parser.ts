@@ -10,9 +10,50 @@ const DATE_PATTERN =
 	/\b(\d{1,2}[\/\-.](?:\d{1,2}|[A-Za-z]{3,9})[\/\-.]\d{2,4}|\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})\b/;
 const BILL_REF_PATTERN =
 	/(?:invoice|inv|bill|voucher|receipt|doc)\s*(?:no\.?|number|#|ref\.?)?\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\/\-_]{1,30})/i;
+const SUPPLIER_LABEL_PATTERN =
+	/(?:^|\s)(?:supplier|vendor|seller|party|from|billed\s+by)\s*(?:name)?\s*[:\-]\s*(.+?)(?=\s+(?:invoice|inv|bill|gstin|gst\s*no|date|payment|terms|currency|warehouse|phone|mob|address)\b|$)/i;
 const TOTAL_LINE_PATTERN = /^(?:grand\s+total|net\s+total|bill\s+total|sub\s*total|total)\b/i;
 const NOISE_LINE_PATTERN =
-	/^(?:gstin|gst\s*no|phone|ph|mob|mobile|tel|email|address|state|code|pan|bank|ifsc|a\/c|account|page\s+\d|tax\s+invoice|invoice|bill\s+of\s+supply|cash\s+memo|e\.?\s*&?\s*o\.?\s*e|terms|thank\s+you|authorized|signatory|cgst|sgst|igst|round\s*off)/i;
+	/^(?:gstin|gst\s*no|supplier\s+gstin|supplier\s+details|invoice\s+metadata|purchase\s+bill|inventory\s+purchase\s+bill|sample\s+inventory|payment\s+terms|warehouse|currency|phone|ph|mob|mobile|tel|email|address|state|code|pan|bank|ifsc|a\/c|account|page\s+\d|tax\s+invoice|invoice|bill\s+of\s+supply|cash\s+memo|e\.?\s*&?\s*o\.?\s*e|terms|thank\s+you|authorized|signatory|cgst|sgst|igst|round\s*off|note\s*:)/i;
+
+/** Extract supplier name, bill number, and date from structured spreadsheet preamble rows. */
+export function extractBillMetadataFromMatrix(rows: string[][]): BillMetadata {
+	let supplierName = '';
+	let billRef = '';
+	let billDate = '';
+
+	for (const row of rows.slice(0, 12)) {
+		for (let i = 0; i < row.length; i++) {
+			const cell = cleanCellText(row[i] ?? '');
+			if (!cell) continue;
+			const nextVal = (() => {
+				for (let j = i + 1; j < Math.min(row.length, i + 4); j++) {
+					const v = cleanCellText(row[j] ?? '');
+					if (v) return v;
+				}
+				return '';
+			})();
+
+			if (!supplierName && /^(?:supplier|vendor|seller|party)(?:\s+name)?\s*:?$/i.test(cell) && nextVal) {
+				supplierName = nextVal;
+			} else if (!billRef && /^(?:invoice|inv|bill|voucher|doc)\s*(?:no\.?|number|#|ref\.?)\s*:?$/i.test(cell) && nextVal) {
+				billRef = nextVal;
+			} else if (!billDate && /^(?:invoice|bill)?\s*date\s*:?$/i.test(cell) && nextVal) {
+				const dm = nextVal.match(DATE_PATTERN);
+				billDate = dm ? dm[1].trim() : nextVal;
+			}
+		}
+	}
+
+	const fallback = extractBillMetadataFromLines(
+		rows.map((r) => r.map(cleanCellText).filter(Boolean).join(' '))
+	);
+	return {
+		supplierName: supplierName || fallback.supplierName,
+		billRef: billRef || fallback.billRef,
+		billDate: billDate || fallback.billDate
+	};
+}
 
 /** Extract supplier name, bill number, and date from top/preamble lines of a bill or sheet. */
 export function extractBillMetadataFromLines(lines: string[]): BillMetadata {
@@ -20,13 +61,20 @@ export function extractBillMetadataFromLines(lines: string[]): BillMetadata {
 	let billRef = '';
 	let billDate = '';
 
-	for (const rawLine of lines.slice(0, 15)) {
+	for (const rawLine of lines.slice(0, 18)) {
 		const line = rawLine.replace(/\s+/g, ' ').trim();
 		if (!line) continue;
 
+		if (!supplierName) {
+			const sm = line.match(SUPPLIER_LABEL_PATTERN);
+			if (sm && sm[1].trim().length >= 2) {
+				supplierName = cleanCellText(sm[1]);
+			}
+		}
+
 		if (!billRef) {
 			const m = line.match(BILL_REF_PATTERN);
-			if (m && !/^(?:date|amount|total|qty|rate|no)$/i.test(m[1])) {
+			if (m && !/^(?:date|amount|total|qty|rate|no|metadata|details)$/i.test(m[1])) {
 				billRef = m[1].trim();
 			}
 		}
@@ -43,6 +91,7 @@ export function extractBillMetadataFromLines(lines: string[]): BillMetadata {
 			!NOISE_LINE_PATTERN.test(line) &&
 			!BILL_REF_PATTERN.test(line) &&
 			!DATE_PATTERN.test(line) &&
+			!/^\d+[,.\s]/.test(line) &&
 			/[A-Za-z]{3,}/.test(line) &&
 			countRecognizedHeaders(splitVisualColumns(line)) < 2
 		) {

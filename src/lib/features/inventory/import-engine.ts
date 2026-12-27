@@ -1,5 +1,5 @@
 import type { Product } from '../../domain';
-import { extractBillMetadataFromLines, type BillMetadata } from './text-parser';
+import { extractBillMetadataFromMatrix, type BillMetadata } from './text-parser';
 import { parseLegacyXlsWorkbook } from './xls-parser';
 
 export interface WorkbookSheet {
@@ -15,10 +15,20 @@ export type CanonicalColumn =
 	| 'qty'
 	| 'unitCost'
 	| 'sellPrice'
+	| 'discountRate'
 	| 'taxRate'
 	| 'reorderLevel'
 	| 'lineTotal'
 	| 'ignore';
+
+export interface CleanupStats {
+	preambleRowsSkipped: number;
+	blankRowsRemoved: number;
+	formulasSanitized: number;
+	unitsNormalized: number;
+	duplicateSkusMerged: number;
+	junkRowsRemoved: number;
+}
 
 export interface DetectedColumn {
 	index: number;
@@ -50,9 +60,11 @@ export interface ExtractedImportRow {
 	qty: number;
 	unitCostMinor: number;
 	sellPriceMinor: number;
+	discountBps: number;
 	taxRateBps: number;
 	reorderLevel: number;
 	lineTotalMinor: number;
+	sourceFile?: string;
 	dbMatch: 'matched' | 'new' | 'review';
 	matchedProductId: string | null;
 	existingStock: number | null;
@@ -69,6 +81,7 @@ export interface ImportAnalysis {
 	skippedBlankRows: number;
 	headerRowIndex: number;
 	metadata: BillMetadata;
+	cleanupStats: CleanupStats;
 }
 
 /** Strip spreadsheet formula-injection prefixes and clean whitespace. */
@@ -100,6 +113,49 @@ export function parseIntClean(raw: string): number | null {
 	return Number.isSafeInteger(n) ? n : null;
 }
 
+/** Parse combined quantity + unit values like "50 PCS", "40 REAMS", or plain "12". */
+export function parseQtyAndUnit(raw: string): { qty: number | null; unit: string | null } {
+	const trimmed = raw.replace(/\u00a0/g, ' ').trim();
+	if (!trimmed) return { qty: null, unit: null };
+	const plain = parseIntClean(trimmed);
+	if (plain !== null) return { qty: plain, unit: null };
+	const m = trimmed.match(/^([\d,]+(?:\.0+)?)\s+([A-Za-z][A-Za-z0-9./-]{0,15})$/);
+	if (!m) return { qty: null, unit: null };
+	const qty = parseIntClean(m[1]);
+	return { qty, unit: qty !== null ? normalizeUnit(m[2]) : null };
+}
+
+export function normalizeUnit(raw: string): string {
+	const cleaned = raw.trim().toLowerCase();
+	if (!cleaned) return 'pcs';
+	const aliases: Record<string, string> = {
+		pc: 'pcs',
+		piece: 'pcs',
+		pieces: 'pcs',
+		no: 'nos',
+		number: 'nos',
+		numbers: 'nos',
+		ream: 'reams',
+		packs: 'pack',
+		pkt: 'pack',
+		pkts: 'pack',
+		boxes: 'box',
+		kgs: 'kg',
+		gms: 'gm',
+		ltrs: 'ltr',
+		units: 'unit'
+	};
+	return aliases[cleaned] ?? cleaned;
+}
+
+export function parseDiscountToBps(raw: string): number {
+	const cleaned = raw.replace(/[%\s]/g, '').trim();
+	if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) return 0;
+	const num = Number(cleaned);
+	if (!Number.isFinite(num) || num < 0 || num > 100) return 0;
+	return Math.round(num * 100);
+}
+
 export function parseTaxRateToBps(raw: string): number {
 	const cleaned = raw.replace(/[%\s]/g, '').trim();
 	if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) return 1800;
@@ -110,11 +166,27 @@ export function parseTaxRateToBps(raw: string): number {
 
 /** Infer canonical inventory column from arbitrary user Excel/CSV header names. */
 export function inferColumnRole(header: string): CanonicalColumn {
-	const h = header.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-	if (/^(sku|code|item code|part code|part no|barcode|hsn|product code)$/.test(h) || h.includes('sku')) {
+	const rawLower = header.toLowerCase();
+	const h = rawLower.replace(/[^a-z0-9]+/g, ' ').trim();
+	if (!h) return 'ignore';
+
+	// Explicitly ignore non-inventory metadata & intermediate tax/discount amount columns
+	if (/^(hsn|hsn code|sac|batch|batch no|expiry|expiry date|exp|sl|sl no|s no|sr|sr no|#)$/.test(h)) {
+		return 'ignore';
+	}
+	if (/^(gross amount|gross amt|gross|discount amt|discount amount|disc amt|taxable value|taxable amt|taxable amount|tax amt|tax amount|gst amt|gst amount)$/.test(h)) {
+		return 'ignore';
+	}
+
+	if (/^(sku|code|item code|part code|part no|barcode|product code)$/.test(h) || h.includes('sku')) {
 		return 'sku';
 	}
-	if (/^(name|product|product name|item|item name|description|particulars)$/.test(h) || h.includes('product') || h.includes('particular')) {
+	if (
+		/^(name|product|product name|product description|item|item name|description|particulars)$/.test(h) ||
+		h.includes('product') ||
+		h.includes('particular') ||
+		h.includes('description')
+	) {
 		return 'name';
 	}
 	if (h.includes('category') || h.includes('group') || h.includes('brand') || h.includes('dept')) {
@@ -138,7 +210,19 @@ export function inferColumnRole(header: string): CanonicalColumn {
 	if (h.includes('cost') || h.includes('purchase') || h.includes('buy') || h.includes('landing')) {
 		return 'unitCost';
 	}
-	if (h.includes('total') || h.includes('amount') || h.includes('value') || h.includes('net')) {
+	if (
+		/^(disc|discount|disc pct|discount pct|disc rate|discount rate)$/.test(h) ||
+		((h.includes('disc') || h.includes('discount')) && rawLower.includes('%'))
+	) {
+		return 'discountRate';
+	}
+	if (
+		/^(line total|line total inr|total|grand total|net total|net amount|amount|value|line amount)$/.test(h) ||
+		h.includes('line total') ||
+		h.includes('net total') ||
+		h.includes('net amount') ||
+		(h.includes('total') && !h.includes('tax') && !h.includes('discount'))
+	) {
 		return 'lineTotal';
 	}
 	if (h.includes('price') || h.includes('rate') || h.includes('mrp') || h.includes('sell')) {
@@ -564,7 +648,15 @@ export function analyzeImportMatrix(
 			cleanedRowCount: 0,
 			skippedBlankRows: matrix.length,
 			headerRowIndex: 0,
-			metadata: { supplierName: '', billRef: '', billDate: '' }
+			metadata: { supplierName: '', billRef: '', billDate: '' },
+			cleanupStats: {
+				preambleRowsSkipped: 0,
+				blankRowsRemoved: matrix.length,
+				formulasSanitized: 0,
+				unitsNormalized: 0,
+				duplicateSkusMerged: 0,
+				junkRowsRemoved: 0
+			}
 		};
 	}
 
@@ -586,10 +678,7 @@ export function analyzeImportMatrix(
 		}
 	}
 
-	const preambleLines = nonEmpty
-		.slice(0, headerRowIndex)
-		.map((r) => r.map(cleanCellText).filter(Boolean).join(' '));
-	const metadata = extractBillMetadataFromLines(preambleLines);
+	const metadata = extractBillMetadataFromMatrix(nonEmpty.slice(0, headerRowIndex));
 
 	const headers = nonEmpty[headerRowIndex].map((h) => cleanCellText(h));
 	const dataRows = nonEmpty.slice(headerRowIndex + 1);
@@ -608,6 +697,7 @@ export function analyzeImportMatrix(
 	const qtyCol = colIndex('qty');
 	const costCol = colIndex('unitCost');
 	const sellCol = colIndex('sellPrice');
+	const discountCol = colIndex('discountRate');
 	const taxCol = colIndex('taxRate');
 	const reorderCol = colIndex('reorderLevel');
 	const totalCol = colIndex('lineTotal');
@@ -621,13 +711,19 @@ export function analyzeImportMatrix(
 	let totalRowMeta: { rowNumber: number; label: string; qty: number | null; amountMinor: number | null } | null =
 		null;
 	let cleanedRowCount = 0;
+	let formulasSanitized = 0;
+	let unitsNormalized = 0;
+	let junkRowsRemoved = 0;
 
 	for (let i = 0; i < dataRows.length && extracted.length < 500; i++) {
 		const rawRow = dataRows[i];
+		for (const rawCell of rawRow) {
+			if (/^\s*[=+\-@]/.test(rawCell)) formulasSanitized++;
+		}
 		const cleanedCells = rawRow.map(cleanCellText);
 		const totalLabel = isTotalRowLabel(cleanedCells);
 		if (totalLabel) {
-			const sheetQty = qtyCol >= 0 ? parseIntClean(cleanedCells[qtyCol] ?? '') : null;
+			const sheetQty = qtyCol >= 0 ? parseQtyAndUnit(cleanedCells[qtyCol] ?? '').qty : null;
 			const amountSource =
 				totalCol >= 0
 					? cleanedCells[totalCol]
@@ -638,7 +734,7 @@ export function analyzeImportMatrix(
 							: '';
 			const sheetAmountMinor = parseMoneyToMinor(amountSource ?? '');
 			totalRowMeta = {
-				rowNumber: i + 2,
+				rowNumber: headerRowIndex + i + 2,
 				label: totalLabel,
 				qty: sheetQty,
 				amountMinor: sheetAmountMinor
@@ -646,24 +742,40 @@ export function analyzeImportMatrix(
 			continue;
 		}
 
-		const name = nameCol >= 0 ? (cleanedCells[nameCol] ?? '') : '';
+		const name = nameCol >= 0 ? (cleanedCells[nameCol] ?? '').replace(/\s+/g, ' ').trim() : '';
 		const rawSku = skuCol >= 0 ? (cleanedCells[skuCol] ?? '') : '';
-		if (!name && !rawSku) continue;
+		if (!name && !rawSku) {
+			junkRowsRemoved++;
+			continue;
+		}
 
 		cleanedRowCount++;
-		const sku = (rawSku || `SKU-${String(i + 1).padStart(4, '0')}`).toUpperCase();
-		const category = catCol >= 0 ? cleanedCells[catCol] || 'General' : 'General';
-		const unit = unitCol >= 0 ? cleanedCells[unitCol] || 'pcs' : 'pcs';
-		const qty = qtyCol >= 0 ? (parseIntClean(cleanedCells[qtyCol] ?? '') ?? 0) : 0;
+		const sku = (rawSku || `SKU-${String(i + 1).padStart(4, '0')}`)
+			.replace(/\s+/g, '-')
+			.toUpperCase();
+		const category = catCol >= 0 ? (cleanedCells[catCol] || 'General').replace(/\s+/g, ' ').trim() : 'General';
+		const qtyParsed = qtyCol >= 0 ? parseQtyAndUnit(cleanedCells[qtyCol] ?? '') : { qty: null, unit: null };
+		const rawUnit = unitCol >= 0 ? cleanedCells[unitCol] ?? '' : qtyParsed.unit ?? '';
+		const unit = normalizeUnit(rawUnit);
+		if (rawUnit && rawUnit !== unit) unitsNormalized++;
+		const qty = qtyParsed.qty ?? 0;
 		const parsedCost = costCol >= 0 ? parseMoneyToMinor(cleanedCells[costCol] ?? '') : null;
 		const parsedSell = sellCol >= 0 ? parseMoneyToMinor(cleanedCells[sellCol] ?? '') : null;
 		const unitCostMinor = parsedCost ?? parsedSell ?? 0;
 		const sellPriceMinor = parsedSell ?? parsedCost ?? 0;
+		const discountBps = discountCol >= 0 ? parseDiscountToBps(cleanedCells[discountCol] ?? '') : 0;
 		const taxRateBps = taxCol >= 0 ? parseTaxRateToBps(cleanedCells[taxCol] ?? '') : 1800;
 		const reorderLevel = reorderCol >= 0 ? (parseIntClean(cleanedCells[reorderCol] ?? '') ?? 0) : 0;
 		const parsedLineTotal = totalCol >= 0 ? parseMoneyToMinor(cleanedCells[totalCol] ?? '') : null;
 		const basePriceForTotal = unitCostMinor > 0 ? unitCostMinor : sellPriceMinor;
-		const lineTotalMinor = parsedLineTotal ?? basePriceForTotal * qty;
+		const lineTotalMinor =
+			parsedLineTotal ??
+			computeLineTotalMinor(
+				basePriceForTotal,
+				qty,
+				discountBps,
+				totalCol >= 0 && taxCol >= 0 ? taxRateBps : 0
+			);
 
 		const existing = skuMap.get(sku);
 		let warning: string | null = null;
@@ -678,7 +790,7 @@ export function analyzeImportMatrix(
 
 		extracted.push({
 			id: `imp-${i + 1}`,
-			rowNumber: i + 2,
+			rowNumber: headerRowIndex + i + 2,
 			rawLine: cleanedCells.filter(Boolean).join(' · '),
 			sku,
 			name,
@@ -687,6 +799,7 @@ export function analyzeImportMatrix(
 			qty,
 			unitCostMinor,
 			sellPriceMinor,
+			discountBps,
 			taxRateBps,
 			reorderLevel,
 			lineTotalMinor,
@@ -743,6 +856,104 @@ export function analyzeImportMatrix(
 		cleanedRowCount,
 		skippedBlankRows: matrix.length - nonEmpty.length,
 		headerRowIndex,
-		metadata
+		metadata,
+		cleanupStats: {
+			preambleRowsSkipped: headerRowIndex,
+			blankRowsRemoved: matrix.length - nonEmpty.length,
+			formulasSanitized,
+			unitsNormalized,
+			duplicateSkusMerged: 0,
+			junkRowsRemoved
+		}
+	};
+}
+
+/** Deterministic integer minor-unit line total calculation (gross - discount + tax). */
+export function computeLineTotalMinor(
+	unitPriceMinor: number,
+	qty: number,
+	discountBps = 0,
+	taxRateBps = 0
+): number {
+	const gross = unitPriceMinor * qty;
+	const discount = discountBps > 0 ? Math.round((gross * discountBps) / 10_000) : 0;
+	const taxable = gross - discount;
+	const tax = taxRateBps > 0 ? Math.round((taxable * taxRateBps) / 10_000) : 0;
+	return taxable + tax;
+}
+
+/**
+ * Clean & deduplicate extracted import rows in one pass:
+ * - Normalizes SKUs (ASCII uppercase), product names, categories, and units
+ * - Drops skipped/empty rows
+ * - Merges duplicate SKUs by summing quantities and line totals
+ */
+export function cleanupImportRows(rows: ExtractedImportRow[]): {
+	rows: ExtractedImportRow[];
+	mergedDuplicates: number;
+	removedJunk: number;
+	normalizedFields: number;
+} {
+	const bySku = new Map<string, ExtractedImportRow>();
+	let mergedDuplicates = 0;
+	let removedJunk = 0;
+	let normalizedFields = 0;
+
+	for (const row of rows) {
+		if (row.skipped) continue;
+		const sku = cleanCellText(row.sku).replace(/\s+/g, '-').toUpperCase();
+		const name = cleanCellText(row.name).replace(/\s+/g, ' ').trim();
+		const category = (cleanCellText(row.category).replace(/\s+/g, ' ').trim() || 'General');
+		const unit = normalizeUnit(row.unit);
+
+		if (!name && !sku) {
+			removedJunk++;
+			continue;
+		}
+		if (sku !== row.sku || name !== row.name || category !== row.category || unit !== row.unit) {
+			normalizedFields++;
+		}
+
+		const existing = bySku.get(sku);
+		if (existing) {
+			mergedDuplicates++;
+			const nextQty = existing.qty + row.qty;
+			const nextTotal = existing.lineTotalMinor + row.lineTotalMinor;
+			const sellPriceMinor = existing.sellPriceMinor > 0 ? existing.sellPriceMinor : row.sellPriceMinor;
+			const unitCostMinor = existing.unitCostMinor > 0 ? existing.unitCostMinor : row.unitCostMinor;
+			const warning = !existing.name ? 'Missing product name' : !existing.matchedProductId && sellPriceMinor <= 0 ? 'Confirm selling price before commit' : null;
+			bySku.set(sku, {
+				...existing,
+				name: existing.name || name,
+				qty: nextQty,
+				unitCostMinor,
+				sellPriceMinor,
+				lineTotalMinor: nextTotal,
+				warning,
+				dbMatch: warning ? 'review' : existing.matchedProductId ? 'matched' : 'new'
+			});
+		} else {
+			const warning = !name
+				? 'Missing product name'
+				: !row.matchedProductId && row.sellPriceMinor <= 0
+					? 'Confirm selling price before commit'
+					: null;
+			bySku.set(sku, {
+				...row,
+				sku,
+				name,
+				category,
+				unit,
+				warning,
+				dbMatch: warning ? 'review' : row.matchedProductId ? 'matched' : 'new'
+			});
+		}
+	}
+
+	return {
+		rows: [...bySku.values()],
+		mergedDuplicates,
+		removedJunk,
+		normalizedFields
 	};
 }
