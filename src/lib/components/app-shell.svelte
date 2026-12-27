@@ -29,7 +29,7 @@
 	import { getAuthStatus, loginWithOtp, logout } from '$lib/features/auth';
 	import { listInvoices } from '$lib/features/billing';
 	import { formatMinorUnits, listProducts } from '$lib/features/inventory';
-	import { loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
+	import { getTaxSettings, loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
 	import { navLabel, t } from '$lib/i18n';
 	import { loadPageState, savePageState } from '$lib/state/persist';
 	import { UpdateBanner } from '$lib/features/updater';
@@ -67,6 +67,7 @@
 	let agentOpen = $state(false);
 	let aiEnabled = $state(false);
 	let lang = $state<AppLanguage>('en');
+	let businessName = $state('SVP');
 	let agentQuery = $state('');
 	let agentRunning = $state(false);
 	let agentPendingPrompt = $state('');
@@ -252,9 +253,19 @@
 		const prefs = loadGeneralPreferences();
 		aiEnabled = prefs.aiEnabled;
 		lang = prefs.language;
+		if (prefs.businessName.trim()) {
+			businessName = prefs.businessName.trim();
+		}
 		if (!aiEnabled) {
 			agentOpen = false;
 			agentPos = null;
+		}
+	}
+
+	async function syncBusinessNameFromDb() {
+		const taxRes = await getTaxSettings();
+		if (taxRes.ok && taxRes.data.companyName.trim()) {
+			businessName = taxRes.data.companyName.trim();
 		}
 	}
 
@@ -310,15 +321,21 @@
 		if (aiEnabled) agentOpen = savedShell.agentOpen;
 		shellHydrated = true;
 		void refreshAuthStatus();
+		void syncBusinessNameFromDb();
 		currentHash = window.location.hash;
 		const syncHash = () => {
 			currentHash = window.location.hash;
 		};
+		const onTaxChanged = () => {
+			void syncBusinessNameFromDb();
+		};
 		window.addEventListener('desktop-billing:prefs-changed', syncAiPreference);
+		window.addEventListener('desktop-billing:tax-changed', onTaxChanged);
 		window.addEventListener('storage', syncAiPreference);
 		window.addEventListener('hashchange', syncHash);
 		return () => {
 			window.removeEventListener('desktop-billing:prefs-changed', syncAiPreference);
+			window.removeEventListener('desktop-billing:tax-changed', onTaxChanged);
 			window.removeEventListener('storage', syncAiPreference);
 			window.removeEventListener('hashchange', syncHash);
 		};
@@ -350,12 +367,15 @@
 			>
 				<Menu />
 			</Button>
-			<a href="/dashboard" aria-label="SVP" class="flex items-center">
+			<a href="/dashboard" aria-label={businessName} class="flex items-center gap-2">
 				<img
 					src="/company-logo.svg"
 					alt="SVP"
 					class="h-9 w-auto shrink-0 object-contain"
 				/>
+				<span class="hidden max-w-48 truncate font-heading text-body-md font-bold text-on-surface sm:inline">
+					{businessName}
+				</span>
 			</a>
 		</div>
 
@@ -568,8 +588,9 @@
 		aria-label="Primary navigation"
 	>
 		<div class="flex items-center justify-between border-b border-outline-variant p-gutter-sm lg:hidden">
-			<div class="flex items-center px-gutter-xs">
+			<div class="flex items-center gap-2 px-gutter-xs">
 				<img src="/company-logo.svg" alt="SVP" class="h-7 w-auto shrink-0 object-contain" />
+				<span class="max-w-36 truncate font-heading text-body-sm font-bold text-on-surface">{businessName}</span>
 			</div>
 			<Button
 				variant="ghost"

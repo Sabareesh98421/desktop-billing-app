@@ -7,6 +7,7 @@ export type AppDensity = 'comfortable' | 'compact';
 export type AiInstallChoice = 'unset' | 'enabled' | 'disabled';
 
 export interface GeneralPreferences {
+	businessName: string;
 	language: AppLanguage;
 	fontPreset: AppFontPreset;
 	fontScale: AppFontScale;
@@ -33,6 +34,7 @@ const FONT_MAP: Record<AppFontPreset, string> = {
 
 export function defaultGeneralPreferences(): GeneralPreferences {
 	return {
+		businessName: 'SVP',
 		language: 'en',
 		fontPreset: 'stitch',
 		fontScale: 'normal',
@@ -51,6 +53,10 @@ export function loadGeneralPreferences(): GeneralPreferences {
 		const parsed = JSON.parse(raw) as Partial<GeneralPreferences>;
 		const defaults = defaultGeneralPreferences();
 		return {
+			businessName:
+				typeof parsed.businessName === 'string' && parsed.businessName.trim()
+					? parsed.businessName.trim().slice(0, 160)
+					: defaults.businessName,
 			language: parsed.language === 'ta' || parsed.language === 'en-ta' ? parsed.language : defaults.language,
 			fontPreset: parsed.fontPreset === 'system' || parsed.fontPreset === 'mono' ? parsed.fontPreset : defaults.fontPreset,
 			fontScale:

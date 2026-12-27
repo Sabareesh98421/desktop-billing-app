@@ -244,6 +244,10 @@
 			return;
 		}
 		settings = taxRes.data;
+		if (taxRes.data.companyName.trim()) {
+			general = { ...general, businessName: taxRes.data.companyName.trim() };
+			saveGeneralPreferences(general);
+		}
 		notifications = notifRes.data;
 		const def = settings.slabs.find((s) => s.isDefault) ?? settings.slabs[0];
 		if (def) previewSlabId = def.id;
@@ -499,6 +503,9 @@
 		if (saving || loading) return;
 		saveError = '';
 		saveMessage = '';
+		const cleanBusinessName = settings.companyName.trim() || 'SVP';
+		settings.companyName = cleanBusinessName;
+		general = { ...general, businessName: cleanBusinessName };
 		saveGeneralPreferences(general);
 		savePrinterPreferences(printerPrefs);
 
@@ -506,7 +513,10 @@
 			saveMessage = 'Printer settings saved.';
 			return;
 		}
-		if (offlineNotice) return;
+		if (offlineNotice) {
+			saveMessage = 'Business name & display preferences saved locally.';
+			return;
+		}
 
 		if (activeTab === 'alerts') {
 			const normalizedPort = Number(notifications.smtpPort);
@@ -688,9 +698,66 @@
 			</div>
 		{/if}
 
-		<!-- TAB 1: GENERAL (Display, Font, Font Size, Language, Store Profile) -->
+		<!-- TAB 1: GENERAL (Business Profile + SVP Brand Logo, Display, Updates) -->
 		{#if activeTab === 'general'}
 			<div class="max-w-4xl space-y-gutter-lg">
+				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+						<div>
+							<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+								{t(general.language, 'settings.storeProfile')}
+							</h2>
+							<p class="text-body-sm text-on-surface-variant">
+								Configure your business name — displayed across the app and printed beside the official SVP brand logo on all bills, estimations, and reports.
+							</p>
+						</div>
+						<div class="flex items-center gap-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low px-gutter-md py-gutter-xs">
+							<img src="/company-logo.svg" alt="SVP" class="h-8 w-auto shrink-0 object-contain" />
+							<div class="min-w-0">
+								<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Print Header Preview</span>
+								<span class="block max-w-44 truncate font-heading text-body-md font-bold text-primary">
+									{settings.companyName.trim() || 'SVP'}
+								</span>
+							</div>
+						</div>
+					</div>
+					<div class="grid gap-gutter-md sm:grid-cols-2">
+						<div class="space-y-gutter-xs">
+							<Label for="company-name">{t(general.language, 'settings.shopName')}</Label>
+							<Input
+								id="company-name"
+								class="rounded-sm"
+								placeholder="e.g., SVP Electrical & Plumbing"
+								bind:value={settings.companyName}
+								oninput={() => updateGeneral('businessName', settings.companyName.trim() || 'SVP')}
+								maxlength={160}
+							/>
+						</div>
+						<div class="space-y-gutter-xs">
+							<Label for="home-state">{t(general.language, 'settings.homeState')}</Label>
+							<select
+								id="home-state"
+								bind:value={settings.homeState}
+								class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md text-on-surface focus:border-primary focus:outline-none"
+							>
+								{#each INDIAN_STATES as st (st)}
+									<option value={st}>{st}</option>
+								{/each}
+							</select>
+						</div>
+						<div class="space-y-gutter-xs sm:col-span-2 sm:max-w-md">
+							<Label for="gstin">GSTIN (optional)</Label>
+							<Input
+								id="gstin"
+								class="tabular-mono rounded-sm uppercase"
+								placeholder="33AABCU9603R1ZM"
+								maxlength={15}
+								bind:value={settings.gstin}
+							/>
+						</div>
+					</div>
+				</section>
+
 				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
 					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
 						{t(general.language, 'settings.appearanceTitle')}
@@ -771,38 +838,6 @@
 									Compact Counter
 								</Button>
 							</div>
-						</div>
-					</div>
-				</section>
-
-				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
-					<h2 class="font-heading text-headline-md font-semibold text-on-surface">{t(general.language, 'settings.storeProfile')}</h2>
-					<div class="grid gap-gutter-md sm:grid-cols-2">
-						<div class="space-y-gutter-xs">
-							<Label for="company-name">{t(general.language, 'settings.shopName')}</Label>
-							<Input id="company-name" class="rounded-sm" bind:value={settings.companyName} maxlength={160} />
-						</div>
-						<div class="space-y-gutter-xs">
-							<Label for="home-state">{t(general.language, 'settings.homeState')}</Label>
-							<select
-								id="home-state"
-								bind:value={settings.homeState}
-								class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md text-on-surface focus:border-primary focus:outline-none"
-							>
-								{#each INDIAN_STATES as st (st)}
-									<option value={st}>{st}</option>
-								{/each}
-							</select>
-						</div>
-						<div class="space-y-gutter-xs sm:col-span-2 sm:max-w-md">
-							<Label for="gstin">GSTIN (optional)</Label>
-							<Input
-								id="gstin"
-								class="tabular-mono rounded-sm uppercase"
-								placeholder="33AABCU9603R1ZM"
-								maxlength={15}
-								bind:value={settings.gstin}
-							/>
 						</div>
 					</div>
 				</section>

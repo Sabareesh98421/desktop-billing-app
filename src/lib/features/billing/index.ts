@@ -25,6 +25,8 @@ export {
 	type HeldBillItem
 } from './hold-bills';
 
+export { buildSvpPdfBadgeOps, renderSvpLogoSvg } from './brand-logo';
+
 export {
 	buildEstimationBill,
 	deleteEstimation,

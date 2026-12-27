@@ -335,16 +335,19 @@
 							: ''}"
 			>
 				<div class="flex flex-wrap items-start justify-between gap-gutter-sm border-b-2 border-primary pb-gutter-sm">
-					<div>
-						<h3 class="font-heading text-headline-md font-bold text-primary">
-							{taxSettings.companyName.trim() || 'Desktop Billing Store'}
-						</h3>
-						{#if taxSettings.gstin}
-							<p class="tabular-mono text-mono-sm text-on-surface-variant">GSTIN: {taxSettings.gstin}</p>
-						{/if}
-						{#if taxSettings.homeState}
-							<p class="text-body-sm text-on-surface-variant">{taxSettings.homeState}</p>
-						{/if}
+					<div class="flex items-center gap-gutter-sm">
+						<img src="/company-logo.svg" alt="SVP" class="h-10 w-auto shrink-0 object-contain" />
+						<div>
+							<h3 class="font-heading text-headline-md font-bold text-primary">
+								{taxSettings.companyName.trim() || 'SVP'}
+							</h3>
+							{#if taxSettings.gstin}
+								<p class="tabular-mono text-mono-sm text-on-surface-variant">GSTIN: {taxSettings.gstin}</p>
+							{/if}
+							{#if taxSettings.homeState}
+								<p class="text-body-sm text-on-surface-variant">{taxSettings.homeState}</p>
+							{/if}
+						</div>
 					</div>
 					<div class="text-right">
 						<Badge class={isEstimation ? 'bg-warning-container text-on-warning-container' : 'bg-primary-tint text-on-primary-tint'}>

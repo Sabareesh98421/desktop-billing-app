@@ -1,6 +1,7 @@
 import type { Invoice, TaxSettings } from '../../domain';
 import { trySync } from '../../errors';
 import { formatMinorUnits, formatTaxRate } from '../inventory/presentation';
+import { buildSvpPdfBadgeOps, renderSvpLogoSvg } from './brand-logo';
 
 export type PrintPaperFormat = 'a4' | 'a5' | 'thermal80' | 'thermal58';
 export type BillDocumentKind = 'invoice' | 'estimation';
@@ -65,7 +66,7 @@ export function buildEbillText(ctx: InvoiceDocumentContext): string {
 	const { invoice, taxSettings, customerContact, documentKind = 'invoice', validDays = 7 } = ctx;
 	const isEstimation = documentKind === 'estimation';
 	const invNo = formatInvoiceNumber(invoice, documentKind);
-	const store = taxSettings.companyName.trim() || 'Desktop Billing Store';
+	const store = taxSettings.companyName.trim() || 'SVP';
 	const docKind = isEstimation
 		? 'ESTIMATION BILL / QUOTATION'
 		: invoice.reversalOfId
@@ -134,7 +135,7 @@ export function buildInvoiceHtmlDocument(
 	} = ctx;
 	const isEstimation = documentKind === 'estimation';
 	const invNo = formatInvoiceNumber(invoice, documentKind);
-	const store = taxSettings.companyName.trim() || 'Desktop Billing Store';
+	const store = taxSettings.companyName.trim() || 'SVP';
 	const docTitle = isEstimation
 		? 'ESTIMATION BILL / QUOTATION'
 		: invoice.reversalOfId
@@ -146,6 +147,7 @@ export function buildInvoiceHtmlDocument(
 	const isThermal = format === 'thermal80' || format === 'thermal58';
 	const isThermal58 = format === 'thermal58';
 	const isA5 = format === 'a5';
+	const logoSvg = renderSvpLogoSvg(isThermal58 ? 24 : isThermal ? 30 : isA5 ? 36 : 42);
 	const pageSizeCss =
 		format === 'thermal58'
 			? '58mm auto'
@@ -216,6 +218,12 @@ export function buildInvoiceHtmlDocument(
 		margin-bottom: 12px;
 		text-align: ${isThermal ? 'center' : 'left'};
 	}
+	.brand-row {
+		display: flex;
+		align-items: center;
+		justify-content: ${isThermal ? 'center' : 'flex-start'};
+		gap: ${isThermal ? '6px' : '10px'};
+	}
 	.store-name { font-size: ${isThermal ? '15px' : '20px'}; font-weight: 700; color: #00288e; margin: 0; }
 	.doc-kind { font-size: ${isThermal ? '11px' : '12px'}; font-weight: 700; letter-spacing: 0.06em; color: #374151; text-transform: uppercase; }
 	.meta { color: #4b5563; font-size: ${isThermal ? '10px' : '12px'}; }
@@ -270,10 +278,13 @@ export function buildInvoiceHtmlDocument(
 <body>
 <div class="sheet" data-paper-format="${format}">
 	<div class="header">
-		<div>
-			<h1 class="store-name">${escapeHtml(store)}</h1>
-			${taxSettings.gstin ? `<div class="meta mono">GSTIN: ${escapeHtml(taxSettings.gstin)}</div>` : ''}
-			${taxSettings.homeState ? `<div class="meta">${escapeHtml(taxSettings.homeState)}</div>` : ''}
+		<div class="brand-row">
+			${logoSvg}
+			<div>
+				<h1 class="store-name">${escapeHtml(store)}</h1>
+				${taxSettings.gstin ? `<div class="meta mono">GSTIN: ${escapeHtml(taxSettings.gstin)}</div>` : ''}
+				${taxSettings.homeState ? `<div class="meta">${escapeHtml(taxSettings.homeState)}</div>` : ''}
+			</div>
 		</div>
 		<div style="text-align:${isThermal ? 'center' : 'right'}">
 			<div class="doc-kind">${escapeHtml(docTitle)}</div>
@@ -374,7 +385,7 @@ export function buildInvoicePdfBytes(ctx: InvoiceDocumentContext): Uint8Array {
 	const { invoice, taxSettings, customerContact, documentKind = 'invoice', validDays = 7 } = ctx;
 	const isEstimation = documentKind === 'estimation';
 	const invNo = formatInvoiceNumber(invoice, documentKind);
-	const store = taxSettings.companyName.trim() || 'Desktop Billing Store';
+	const store = taxSettings.companyName.trim() || 'SVP';
 	const docTitle = isEstimation
 		? 'ESTIMATION BILL / QUOTATION'
 		: invoice.reversalOfId
@@ -419,16 +430,17 @@ export function buildInvoicePdfBytes(ctx: InvoiceDocumentContext): Uint8Array {
 	const startNewPage = (continued: boolean) => {
 		ops = [];
 		y = 800;
-		drawText(truncateText(store, 46), 40, y, 16, 'F2');
+		ops.push(...buildSvpPdfBadgeOps(40, y - 10));
+		drawText(truncateText(store, 38), 94, y, 16, 'F2');
 		drawRightText(continued ? `${docTitle} (Cont.)` : docTitle, 555, y, 11, 'F2');
 		y -= 16;
 		if (taxSettings.gstin) {
-			drawText(`GSTIN: ${taxSettings.gstin}`, 40, y, 9, 'F3');
+			drawText(`GSTIN: ${taxSettings.gstin}`, 94, y, 9, 'F3');
 		}
 		drawRightText(`Bill No: ${invNo}`, 555, y, 9, 'F3');
 		y -= 13;
 		if (taxSettings.homeState) {
-			drawText(taxSettings.homeState, 40, y, 9, 'F1');
+			drawText(taxSettings.homeState, 94, y, 9, 'F1');
 		}
 		drawRightText(`Date: ${formatInvoiceDate(invoice.createdAt)}`, 555, y, 9, 'F3');
 		y -= 10;
