@@ -3,6 +3,7 @@ import { inflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
 	analyzeImportMatrix,
+	cleanupImportRows,
 	inferColumnRole,
 	parseCsvMatrix,
 	parseSpreadsheetWorkbook,
@@ -192,5 +193,81 @@ describe('import-engine (Excel, PDF & image OCR parsing, schema inference & tota
 		expect(analysis.totalCheck.computedAmountMinor).toBe(50_000);
 		expect(analysis.totalCheck.sheetAmountMinor).toBe(65_000);
 		expect(analysis.totalCheck.amountDeltaMinor).toBe(15_000);
+	});
+
+	it('parses and cleans real multi-sheet inventory_purchase_bill_sample.xlsx with empty cached formula cells (Issue #10)', async () => {
+		const bytes = new Uint8Array(readFileSync('tests/fixtures/inventory_purchase_bill_sample.xlsx'));
+		const sheets = await parseSpreadsheetWorkbook(
+			bytes,
+			'inventory_purchase_bill_sample.xlsx',
+			(buf) => new Uint8Array(inflateRawSync(buf))
+		);
+		expect(sheets.length).toBe(2);
+		expect(sheets[0].name).toBe('Purchase Bill Items');
+
+		const analysis = analyzeImportMatrix(sheets[0].matrix, []);
+		expect(analysis.metadata.supplierName).toBe('Apex Tech Distributors Pvt. Ltd.');
+		expect(analysis.metadata.billRef).toBe('INV-PUR-2026-0042');
+		expect(analysis.metadata.billDate).toBe('2026-12-25');
+		expect(analysis.rows).toHaveLength(12);
+		expect(analysis.rows[0].sku).toBe('ELC-1001');
+		expect(analysis.rows[0].name).toBe('Wireless Optical Mouse');
+		expect(analysis.rows[0].category).toBe('Electronics');
+		expect(analysis.rows[0].qty).toBe(50);
+		expect(analysis.rows[0].unit).toBe('pcs');
+		expect(analysis.rows[0].sellPriceMinor).toBe(35_000);
+		expect(analysis.rows[0].discountBps).toBe(500);
+		expect(analysis.rows[0].taxRateBps).toBe(1800);
+		expect(analysis.rows[0].lineTotalMinor).toBe(1_961_750); // 19,617.50 exact integer paise
+
+		const totalQty = analysis.rows.reduce((s, r) => s + r.qty, 0);
+		const grandTotal = analysis.rows.reduce((s, r) => s + r.lineTotalMinor, 0);
+		expect(totalQty).toBe(482);
+		expect(grandTotal).toBe(35_997_595); // ₹359,975.95 exact match with Bill Summary!
+
+		// Verify deduplication & normalization via cleanupImportRows
+		const dupRows = [
+			analysis.rows[0],
+			{ ...analysis.rows[0], id: 'dup-1', sku: ' elc-1001 ', unit: 'PCS', qty: 10, lineTotalMinor: 392_350 }
+		];
+		const cleaned = cleanupImportRows(dupRows);
+		expect(cleaned.rows).toHaveLength(1);
+		expect(cleaned.mergedDuplicates).toBe(1);
+		expect(cleaned.rows[0].qty).toBe(60);
+		expect(cleaned.rows[0].unit).toBe('pcs');
+	});
+
+	it('parses real multi-line wrapped Billing-test.pdf and verifies Grand Total ₹359,975.95 (Issue #12)', async () => {
+		const pdfBytes = new Uint8Array(readFileSync('tests/fixtures/Billing-test.pdf'));
+		const parsed = await parsePdfDocument(pdfBytes);
+
+		expect(parsed.pageCount).toBe(1);
+		expect(parsed.usedOcr).toBe(false);
+		expect(parsed.metadata.supplierName).toBe('Apex Tech Distributors Pvt. Ltd.');
+		expect(parsed.metadata.billRef).toBe('INV-PUR-2026-0042');
+		expect(parsed.metadata.billDate).toBe('25-Dec-2026');
+
+		const analysis = analyzeImportMatrix(parsed.matrix, []);
+		expect(analysis.rows).toHaveLength(12);
+		expect(analysis.rows[0].sku).toBe('ELC-1001');
+		expect(analysis.rows[0].name).toBe('Wireless Optical Mouse');
+		expect(analysis.rows[0].category).toBe('Electronics');
+		expect(analysis.rows[0].qty).toBe(50);
+		expect(analysis.rows[0].unit).toBe('pcs');
+		expect(analysis.rows[0].sellPriceMinor).toBe(35_000);
+		expect(analysis.rows[0].lineTotalMinor).toBe(1_961_750);
+
+		const paperRow = analysis.rows.find((r) => r.sku === 'OFF-2001');
+		expect(paperRow?.name).toBe('A4 Copier Paper 75 GSM (500 Sheets)');
+		expect(paperRow?.category).toBe('Stationery');
+		expect(paperRow?.qty).toBe(40);
+		expect(paperRow?.unit).toBe('reams');
+		expect(paperRow?.taxRateBps).toBe(1200);
+		expect(paperRow?.lineTotalMinor).toBe(1_075_200);
+
+		expect(analysis.totalCheck.status).toBe('verified');
+		expect(analysis.totalCheck.computedAmountMinor).toBe(35_997_595);
+		expect(analysis.totalCheck.sheetAmountMinor).toBe(35_997_595);
+		expect(analysis.totalCheck.amountDeltaMinor).toBe(0);
 	});
 });
