@@ -6,6 +6,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.3.1] - 2026-12-27
+
+### Added
+- **Creditors, Debtors & Party Ledger Workspaces (#32 / PR #39):**
+  - Replaced placeholder `/creditors`, `/debtors`, and `/parties` screens with full SQLite-backed double-entry ledger workspaces.
+  - Added atomic `record_payment` (incoming customer receipts & outgoing supplier payouts), `record_supplier_bill` (supplier credit purchase bills), `list_party_balances`, and `list_party_ledger` with printable SVP-branded account statements.
+- **Estimation Bill / Quotation Mode (#21 / PR #27):**
+  - Added **Tax Invoice | Estimation Bill** toggle on `/billing` generating monotonic `EST-YYYYMM-NNNN` quotations without touching stock or ledger, allowing out-of-stock quoting, offline print/PDF/E-Bill, and one-click **Convert to Invoice**.
+- **Monthly Reports (Sales, Purchase & Combined) + Offline Downloads (#24, #30 / PR #31, #38):**
+  - Added 3 distinct monthly report options (**Sales Report**, **Purchase Report** excluding invoice reversals, and **Combined Report** with Net Flow & 6-month trend) backed by SQLite `list_all_stock_movements`.
+  - Added 100% offline **Download PDF (`.pdf`)**, multi-sheet **Download Excel (`.xlsx`)** (zero-dependency OpenXML writer), and **Download CSV (`.csv`)**.
+- **Print Billing & POS Thermal Printer Support (#28 / PR #35):**
+  - Added OS printer discovery (`list_system_printers` for Windows PowerShell & Linux CUPS), **A4 / A5 / 80mm / 58mm** paper layouts, genuine **ESC/POS** direct thermal printing (`print_raw_receipt`), auto-print on save (F9), and **Settings → Printer** with one-click Test Print.
+- **Configurable Business Name & Official SVP Logo in All Prints (#29 / PR #37):**
+  - Elevated Business Name configuration to the top of **Settings → General** (synced live across the top bar and prints) and embedded the official **SVP** brand logo into HTML prints, offline PDFs, estimations, reports, and party statements.
+- **Offline SQLite Scaling, Rolling Backups & Neat Excel Fallback (#34 / PR #40):**
+  - Tuned SQLite for multi-year offline scaling (`WAL`, `synchronous=NORMAL`, `busy_timeout=5s`, 16 MB page cache, `wal_autocheckpoint=1000`, partial composite indexes in migration `0005`).
+  - Added `PRAGMA quick_check` diagnostics, online `VACUUM INTO` rolling backups (7 kept), `PRAGMA optimize`, and a 6/7-sheet **Neat Excel (`.xlsx`) Fallback** workbook + emergency offline billing queue if SQLite ever fails.
+- **Always-Visible Topbar Update Button (#43):**
+  - Added a persistent **Updates · v0.3.1** check button right in the global top bar alongside silent background mandatory updates, with instant status feedback.
+- **GitHub Actions CI, Security Audit & Dependabot (#43):**
+  - Added `.github/workflows/ci.yml` (frontend typecheck/test/build, Linux + Windows Rust tests & clippy, manifest version check, and workflow YAML lint on every PR).
+  - Added `.github/workflows/security.yml` (Gitleaks secret scanning, npm audit, and RustSec Cargo.lock audit on PRs and weekly schedule) and `.github/dependabot.yml`.
+
+### Fixed
+- **Electrical & Plumbing Unit Metric Validation (#25 / PR #26):** Restricted inventory unit metrics to categorized Electrical & Plumbing discipline units (`pcs`, `box`, `mm`, `cm`, `m`, `ft`, `coil`, `roll`, `ltr`, `kg`, etc.), rejecting arbitrary numbers like `20`/`30` in UI, imports, and Rust validation.
+- **Instant Search Results & Click Selection (#36 / PR #42):** Preloaded global search index, opened dropdowns immediately on `input`/`click`/`focus` (no longer waiting on focus cycles like `PrtSc`), guarded clicks with `mousedown` preventDefault, added keyboard navigation, and wired `/?q=` inventory filtering.
+
+### Changed
+- **CPU-Architecture-Separated Release Assets (#33 / PR #41):** Separated GitHub Release builds and filenames cleanly across **Windows** (`windows-x86_64`, `windows-x86`, `windows-arm64`), **Linux** (`linux-x86_64`, `linux-arm64` on `ubuntu-24.04-arm`), and **Android** (`android-arm64-v8a`, `android-armeabi-v7a`, `android-x86_64`), clarifying that `x86_64`/`amd64`/`x64` supports both Intel and AMD 64-bit CPUs.
+
+---
+
 ## [0.3.0] - 2026-12-27
 
 ### Added

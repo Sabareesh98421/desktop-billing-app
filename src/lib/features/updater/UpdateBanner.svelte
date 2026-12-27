@@ -20,9 +20,11 @@
 	let updateState = $state<UpdateState>(initialUpdateState());
 	let nativeHandle = $state<NativeUpdateHandle | null>(null);
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
+	let manualToastTimer: ReturnType<typeof setTimeout> | null = null;
+	let showManualStatus = $state(false);
 	let checking = false;
 
-	async function runCheck() {
+	async function runCheck(manual = false) {
 		if (
 			checking ||
 			updateState.phase === 'downloading' ||
@@ -32,12 +34,24 @@
 			return;
 		}
 		checking = true;
+		if (manual) {
+			updateState = { ...updateState, phase: 'checking', error: '' };
+			window.dispatchEvent(new CustomEvent('desktop-billing:update-state', { detail: updateState }));
+		}
 		const { state: next, nativeHandle: handle } = await checkForMandatoryUpdate();
 		updateState = next;
 		nativeHandle = handle;
 		checking = false;
 
 		window.dispatchEvent(new CustomEvent('desktop-billing:update-state', { detail: updateState }));
+
+		if (manual && (next.phase === 'up-to-date' || next.phase === 'error')) {
+			showManualStatus = true;
+			if (manualToastTimer) clearTimeout(manualToastTimer);
+			manualToastTimer = setTimeout(() => {
+				showManualStatus = false;
+			}, 5000);
+		}
 
 		// Automatically download signed desktop updates silently while the user keeps working
 		if (next.phase === 'available' && handle) {
@@ -96,19 +110,21 @@
 		}, CHECK_INTERVAL_MS);
 
 		const onManualCheck = () => {
-			void runCheck();
+			void runCheck(true);
 		};
 		window.addEventListener('desktop-billing:check-updates', onManualCheck);
 
 		return () => {
 			clearTimeout(startTimer);
 			if (pollTimer) clearInterval(pollTimer);
+			if (manualToastTimer) clearTimeout(manualToastTimer);
 			window.removeEventListener('desktop-billing:check-updates', onManualCheck);
 		};
 	});
 
 	onDestroy(() => {
 		if (pollTimer) clearInterval(pollTimer);
+		if (manualToastTimer) clearTimeout(manualToastTimer);
 	});
 
 	let showBanner = $derived(
@@ -193,6 +209,31 @@
 					</a>
 				{/if}
 			</div>
+		</div>
+	</div>
+{:else if showManualStatus}
+	<div
+		role="status"
+		aria-live="polite"
+		class="border-b px-gutter-md py-1.5 text-body-sm {updateState.phase === 'error'
+			? 'border-error bg-error-container text-on-error-container'
+			: 'border-success bg-success-container text-on-success-container'}"
+	>
+		<div class="mx-auto flex max-w-[var(--layout-content-max)] items-center justify-between gap-gutter-sm">
+			<span>
+				{#if updateState.phase === 'error'}
+					Could not check for updates: {updateState.error}
+				{:else}
+					You are on the latest version (v{updateState.currentVersion}). Background updates stay active.
+				{/if}
+			</span>
+			<button
+				type="button"
+				onclick={() => (showManualStatus = false)}
+				class="cursor-pointer text-label-sm font-semibold underline"
+			>
+				Dismiss
+			</button>
 		</div>
 	</div>
 {/if}
