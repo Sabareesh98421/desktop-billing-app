@@ -18,6 +18,7 @@
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import GripHorizontal from '@lucide/svelte/icons/grip-horizontal';
 	import LogOut from '@lucide/svelte/icons/log-out';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import { appConfig } from '$lib/config';
@@ -32,7 +33,12 @@
 	import { getTaxSettings, loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
 	import { navLabel, t } from '$lib/i18n';
 	import { loadPageState, savePageState } from '$lib/state/persist';
-	import { UpdateBanner } from '$lib/features/updater';
+	import {
+		APP_VERSION,
+		UpdateBanner,
+		initialUpdateState,
+		type UpdateState
+	} from '$lib/features/updater';
 	import { buildGlobalSearchItems, type GlobalSearchItem } from './global-search';
 	import { navigationItems } from './navigation';
 
@@ -72,6 +78,7 @@
 	let aiEnabled = $state(false);
 	let lang = $state<AppLanguage>('en');
 	let businessName = $state('SVP');
+	let topbarUpdate = $state<UpdateState>(initialUpdateState());
 	let agentQuery = $state('');
 	let agentRunning = $state(false);
 	let agentPendingPrompt = $state('');
@@ -348,13 +355,19 @@
 		const onTaxChanged = () => {
 			void syncBusinessNameFromDb();
 		};
+		const onUpdateState = (e: Event) => {
+			const detail = (e as CustomEvent<UpdateState>).detail;
+			if (detail) topbarUpdate = detail;
+		};
 		window.addEventListener('desktop-billing:prefs-changed', syncAiPreference);
 		window.addEventListener('desktop-billing:tax-changed', onTaxChanged);
+		window.addEventListener('desktop-billing:update-state', onUpdateState);
 		window.addEventListener('storage', syncAiPreference);
 		window.addEventListener('hashchange', syncHash);
 		return () => {
 			window.removeEventListener('desktop-billing:prefs-changed', syncAiPreference);
 			window.removeEventListener('desktop-billing:tax-changed', onTaxChanged);
+			window.removeEventListener('desktop-billing:update-state', onUpdateState);
 			window.removeEventListener('storage', syncAiPreference);
 			window.removeEventListener('hashchange', syncHash);
 		};
@@ -496,6 +509,34 @@
 					>
 				</a>
 			{/if}
+
+			<button
+				type="button"
+				onclick={() => window.dispatchEvent(new Event('desktop-billing:check-updates'))}
+				disabled={topbarUpdate.phase === 'checking' || topbarUpdate.phase === 'downloading' || topbarUpdate.phase === 'installing'}
+				title={`Current version v${APP_VERSION} — click to check for updates`}
+				class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-sm border px-gutter-sm text-label-sm font-semibold transition-colors {topbarUpdate.phase === 'available' || topbarUpdate.phase === 'ready'
+					? 'border-warning bg-warning-container text-on-warning-container'
+					: 'border-outline-variant bg-surface-container-low text-on-surface-variant hover:bg-surface hover:text-on-surface'}"
+			>
+				<RefreshCw
+					class="size-3.5 {topbarUpdate.phase === 'checking' || topbarUpdate.phase === 'downloading' || topbarUpdate.phase === 'installing'
+						? 'animate-spin'
+						: ''}"
+					aria-hidden="true"
+				/>
+				<span class="hidden md:inline">
+					{#if topbarUpdate.phase === 'checking'}
+						Checking…
+					{:else if topbarUpdate.phase === 'downloading'}
+						Updating{topbarUpdate.progressPercent !== null ? ` ${topbarUpdate.progressPercent}%` : '…'}
+					{:else if topbarUpdate.phase === 'ready' || topbarUpdate.phase === 'available'}
+						Update v{topbarUpdate.latestVersion}
+					{:else}
+						Updates · v{APP_VERSION}
+					{/if}
+				</span>
+			</button>
 
 			{#if authStatus?.session?.safeMode}
 				<div
