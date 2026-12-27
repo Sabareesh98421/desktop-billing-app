@@ -116,4 +116,21 @@ describe('Invoice printing, offline PDF generation, and E-Bill sharing (Issue #1
 		const noPhoneUrl = buildWhatsAppEbillUrl(text, '');
 		expect(noPhoneUrl.startsWith('https://wa.me/?text=')).toBe(true);
 	});
+
+	it('embeds the official SVP brand logo alongside configurable business name in HTML and PDF prints (Issue #29)', () => {
+		const customTax: TaxSettings = {
+			...sampleSettings,
+			companyName: 'Prasath Electrical & Plumbing Depot'
+		};
+		const html = buildInvoiceHtmlDocument({ invoice: sampleInvoice, taxSettings: customTax }, 'a4');
+		expect(html).toContain('SVP Enterprise Symbol');
+		expect(html).toContain('aria-label="SVP Logo"');
+		expect(html).toContain('Prasath Electrical &amp; Plumbing Depot');
+
+		const pdfText = new TextDecoder().decode(
+			buildInvoicePdfBytes({ invoice: sampleInvoice, taxSettings: customTax })
+		);
+		expect(pdfText).toContain('(SVP) Tj');
+		expect(pdfText).toContain('Prasath Electrical & Plumbing Depot');
+	});
 });

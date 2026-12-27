@@ -1,5 +1,11 @@
 import type { Invoice, MinorUnits, Product, StockMovement } from '../../domain';
-import { escapeHtml, formatInvoiceDate, formatInvoiceNumber, printHtmlDocument } from '../billing';
+import {
+	escapeHtml,
+	formatInvoiceDate,
+	formatInvoiceNumber,
+	printHtmlDocument,
+	renderSvpLogoSvg
+} from '../billing';
 import { formatMinorUnits } from '../inventory/presentation';
 
 export type MonthlyReportOption = 'sales' | 'purchase' | 'combined';
@@ -406,7 +412,8 @@ export function buildMonthlyReportHtml(
 	option: MonthlyReportOption,
 	companyName: string
 ): string {
-	const store = companyName.trim() || 'Desktop Billing Store';
+	const store = companyName.trim() || 'SVP';
+	const logoSvg = renderSvpLogoSvg(36);
 	const reportTitle =
 		option === 'sales'
 			? 'MONTHLY SALES REPORT'
@@ -503,9 +510,12 @@ export function buildMonthlyReportHtml(
 </head>
 <body>
 	<div class="header">
-		<div>
-			<h1>${escapeHtml(store)}</h1>
-			<div class="subtitle">${escapeHtml(reportTitle)}</div>
+		<div style="display:flex;align-items:center;gap:10px">
+			${logoSvg}
+			<div>
+				<h1>${escapeHtml(store)}</h1>
+				<div class="subtitle">${escapeHtml(reportTitle)}</div>
+			</div>
 		</div>
 		<div style="text-align:right">
 			<div class="strong">${escapeHtml(report.monthLabel)}</div>

@@ -40,7 +40,7 @@ const ALLOWED_VAR_SET = new Set<string>(FORMULA_VARIABLES);
 
 export function defaultTaxSettings(): TaxSettings {
 	return {
-		companyName: 'My Business',
+		companyName: 'SVP',
 		homeState: 'Tamil Nadu (33)',
 		gstin: '',
 		pricingMode: 'exclusive',
