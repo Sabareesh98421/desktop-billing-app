@@ -165,7 +165,7 @@ A task is complete only when:
 3. **Config-Swappable External Boundaries (Mandatory Wrappers):**
    - Every external system boundary — **Database** (`Repository` traits: SQLite / Postgres / future DB), **Backend Transport** (`TauriIpcClient` vs `HttpApiClient`), **Auth Provider**, and **File/Storage** — must sit behind a thin adapter/trait selected via a config file so swapping providers requires config + adapter changes without touching business logic.
 4. **Clear Folder Structure with Barrel Exports:**
-   - **Frontend (SvelteKit/TS):** Organize by cohesive feature/layer folders with `index.ts` barrel exports (barrels only re-export downward/public module APIs; never create circular barrel imports).
+   - **Frontend (SvelteKit/TS):** Organize by cohesive feature/layer folders with `index.ts` barrel exports (barrels only re-export it's ownshildren; never create circular barrel imports.Never re-export other barrel ).
    - **Backend (Rust):** Organize into clean domain/adapter modules with explicit `pub use` facade re-exports.
 
 ---
@@ -189,3 +189,32 @@ All project configs, dependencies, CSS tokens, DB pool/migrations, and barrel ex
   - `src-tauri/src/db/{mod.rs,sqlite.rs,postgres.rs}` — Config-swappable `DbPool` (`sqlx` SQLite + Postgres) + `connect_sqlite_readonly` (`PRAGMA query_only = ON`).
   - `src-tauri/src/error/mod.rs`, `domain/mod.rs`, `services/mod.rs`, `commands/mod.rs` — Ready for Phase 1+ logic.
 - **Verification Commands:** `npm test`, `npm run check`, `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`.
+
+---
+
+## 10. Mandatory Application Updates, GitHub Review/PR Workflow & Release Rules
+
+### 10.1 Mandatory Non-Disruptive Application Updates (While Working)
+
+- **Mandatory Updates:** Every production desktop release MUST ship with in-app automatic update support (`tauri-plugin-updater` + `tauri-plugin-process` + signed `latest.json` on GitHub Releases). Running outdated versions in production is disallowed once a mandatory update is published.
+- **Zero-Disruption While Working:** Update checks and downloads MUST run silently in the background while the user continues billing, editing inventory, or importing bills. Active unsaved state (billing cart, held bills, import rows, page filters) MUST be persisted so applying an update never causes data loss. Once downloaded, prompt the user to finish/save their active action and relaunch into the new version.
+
+### 10.2 GitHub Issue, PR & No-Force-Push Review Rule (Strictly Enforced)
+
+Every review finding, bug, or feature request MUST follow this exact GitHub workflow:
+
+1. **Log Review Findings as GitHub Issues:** While reviewing code or testing a build, file every actionable issue on GitHub before/during remediation (`gh issue create --title "..." --body "..."`).
+2. **Work on Feature/Fix Branches — Never Commit Directly to `main`:** Create a focused branch per issue/feature (`git checkout -b fix/issue-<N>-short-name`).
+3. **Raise a Pull Request Linking the Issue:** Push the branch normally (`git push -u origin <branch>`) and open a PR (`gh pr create --base main --head <branch> --title "..." --body "Closes #<N>..."`).
+4. **NEVER Force Push:** `git push --force`, `git push -f`, and `git push --force-with-lease` are **strictly forbidden** on `main` and shared PR branches. Resolve conflicts with a standard merge (`git fetch origin && git merge origin/main`) and push forward-only commits.
+5. **Merge Cleanly via PR:** After all tests, `cargo clippy`, and independent cross-model review pass, merge via `gh pr merge <PR> --squash --delete-branch` (or `--merge --delete-branch`).
+6. **Verify Latest Commands via Context7 / Official Docs:** When working with GitHub CLI (`gh`), GitHub Actions, or Tauri v2 updater APIs, check Context7 / official docs (`cli.github.com`, `v2.tauri.app`) for current flags and syntax rather than guessing deprecated flags.
+
+### 10.3 Release Documentation Rule (Mandatory Before Tagging)
+
+No release tag (`vX.Y.Z`) may be published without complete, up-to-date documentation:
+
+- **`CHANGELOG.md`:** Document every user-visible feature, fix, linked GitHub issue/PR number, and breaking/migration note under the new version heading.
+- **`README.md` & `WINDOWS.md`:** Keep installation, offline prerequisites, mandatory update behavior, and rebuild instructions accurate for the release.
+- **`docs/RELEASE.md`:** Maintain the release runbook (signing keys, version bump checklist across `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, and GitHub Release creation).
+- **GitHub Release Notes:** Publish structured release notes (from `CHANGELOG.md` / `--notes-file`) attached to the GitHub Release alongside installers and `latest.json`.
