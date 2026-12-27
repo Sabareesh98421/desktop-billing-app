@@ -3,6 +3,8 @@ import type { Invoice, Product, StockMovement } from '../src/lib/domain';
 import {
 	buildMonthlyReportCsv,
 	buildMonthlyReportHtml,
+	buildMonthlyReportPdfBytes,
+	buildMonthlyReportXlsxBytes,
 	computeMonthlyReport
 } from '../src/lib/features/reports';
 
@@ -217,5 +219,34 @@ describe('Monthly Sales, Purchase & Combined Reports (Issue #24)', () => {
 		expect(html).not.toContain('<script>alert(1)</script>');
 		expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
 		expect(html).toContain('&lt;b&gt;Prasath&lt;/b&gt; Shop');
+	});
+
+	it('generates downloadable multi-sheet Excel (.xlsx) and offline PDF (.pdf) reports (Issue #30)', () => {
+		const report = computeMonthlyReport(products, invoices, stockMovements, '2026-12');
+
+		const xlsxBytes = buildMonthlyReportXlsxBytes(report, 'combined', 'SVP Electricals');
+		// Valid PKZIP header
+		expect(xlsxBytes[0]).toBe(0x50);
+		expect(xlsxBytes[1]).toBe(0x4b);
+		expect(xlsxBytes[2]).toBe(0x03);
+		expect(xlsxBytes[3]).toBe(0x04);
+		const xlsxAscii = new TextDecoder('latin1').decode(xlsxBytes);
+		expect(xlsxAscii).toContain('[Content_Types].xml');
+		expect(xlsxAscii).toContain('xl/workbook.xml');
+		expect(xlsxAscii).toContain('Sales Register');
+		expect(xlsxAscii).toContain('Purchase Register');
+		expect(xlsxAscii).toContain('Combined Ledger');
+		expect(xlsxAscii).toContain('SVP Electricals');
+		expect(xlsxAscii).toContain('7080.00'); // exact integer-formatted ₹7,080.00 sales total
+
+		const pdfBytes = buildMonthlyReportPdfBytes(report, 'combined', 'SVP Electricals');
+		const pdfText = new TextDecoder().decode(pdfBytes);
+		expect(pdfText.startsWith('%PDF-1.4\n')).toBe(true);
+		expect(pdfText.trimEnd().endsWith('%%EOF')).toBe(true);
+		expect(pdfText).toContain('(SVP) Tj');
+		expect(pdfText).toContain('SVP Electricals');
+		expect(pdfText).toContain('MONTHLY COMBINED REPORT');
+		expect(pdfText).toContain('Rs.7,080.00');
+		expect(pdfText).toContain('Rs.4,500.00');
 	});
 });

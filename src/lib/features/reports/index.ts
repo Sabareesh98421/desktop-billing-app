@@ -9,6 +9,8 @@ export {
 export {
 	buildMonthlyReportCsv,
 	buildMonthlyReportHtml,
+	buildMonthlyReportPdfBytes,
+	buildMonthlyReportXlsxBytes,
 	computeMonthlyReport,
 	formatMonthLabel,
 	parseMonthKey,
@@ -22,3 +24,11 @@ export {
 	type MonthlyReportOption,
 	type MonthlySaleRow
 } from './monthly';
+
+export {
+	buildXlsxWorkbookBytes,
+	minorUnitsToXlsxCell,
+	type XlsxCellValue,
+	type XlsxNumericCell,
+	type XlsxSheetSpec
+} from './xlsx';
