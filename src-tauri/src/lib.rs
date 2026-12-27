@@ -67,7 +67,9 @@ pub fn run() {
             commands::create_user,
             commands::issue_otp_for_user,
             commands::soft_delete_product,
-            commands::soft_delete_party
+            commands::soft_delete_party,
+            commands::list_system_printers,
+            commands::print_raw_receipt
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

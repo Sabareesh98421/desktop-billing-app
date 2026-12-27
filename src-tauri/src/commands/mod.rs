@@ -7,7 +7,7 @@ use crate::domain::{
     TaxSettings,
 };
 use crate::error::AppResult;
-use crate::services::{ai, auth, billing, inventory, ocr, settings};
+use crate::services::{ai, auth, billing, inventory, ocr, printer, settings};
 
 pub struct AppState {
     pub db: DbPool,
@@ -206,4 +206,24 @@ pub async fn soft_delete_product(state: State<'_, AppState>, product_id: String)
 #[tauri::command]
 pub async fn soft_delete_party(state: State<'_, AppState>, party_id: String) -> AppResult<()> {
     billing::soft_delete_party(&state.db, &party_id).await
+}
+
+#[tauri::command]
+pub async fn list_system_printers() -> AppResult<Vec<printer::SystemPrinter>> {
+    tauri::async_runtime::spawn_blocking(printer::list_system_printers)
+        .await
+        .map_err(|_| crate::error::AppError::Config("printer detection task failed".to_string()))
+}
+
+#[tauri::command]
+pub async fn print_raw_receipt(
+    printer_name: String,
+    payload_base64: String,
+    copies: u8,
+) -> AppResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        printer::print_raw_receipt(&printer_name, &payload_base64, copies)
+    })
+    .await
+    .map_err(|_| crate::error::AppError::Config("printer job task failed".to_string()))?
 }

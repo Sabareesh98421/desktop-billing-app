@@ -3,4 +3,5 @@ pub mod auth;
 pub mod billing;
 pub mod inventory;
 pub mod ocr;
+pub mod printer;
 pub mod settings;
