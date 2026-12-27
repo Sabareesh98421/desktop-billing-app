@@ -1,6 +1,9 @@
 use serde::Serialize;
+#[cfg(not(target_os = "windows"))]
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(not(target_os = "windows"))]
+use std::process::Stdio;
 
 use crate::error::{AppError, AppResult};
 use crate::services::ocr::decode_base64;

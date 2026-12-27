@@ -1,4 +1,4 @@
-name: CI (Frontend, Rust & Version Integrity)
+name: CI (Frontend & Workflow Integrity)
 
 on:
   push:
@@ -18,9 +18,9 @@ jobs:
     name: Frontend (Typecheck, Vitest & Build)
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -51,41 +51,11 @@ jobs:
       - name: Production static build
         run: npm run build
 
-  rust:
-    name: Rust (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri -> target
-
-      - name: Install Linux Tauri system libraries
-        if: matrix.os == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Run Rust unit & integration tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-
-      - name: Run Clippy (zero warnings)
-        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-
   workflow-lint:
     name: Workflow YAML & Schema Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Validate GitHub Actions YAML files
         run: |

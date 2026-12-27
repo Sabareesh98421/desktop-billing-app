@@ -9,6 +9,10 @@ on:
     - cron: '0 4 * * 1' # Weekly Monday 04:00 UTC
   workflow_dispatch:
 
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -17,7 +21,7 @@ jobs:
     name: Secret Leak Scan (Gitleaks)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -30,18 +34,18 @@ jobs:
     name: npm & Cargo Vulnerability Audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
-      - name: Audit npm dependencies (report)
+      - name: Audit npm production dependencies (advisory)
         continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
 
-      - name: Audit Rust Cargo.lock (RustSec)
+      - name: Audit Rust Cargo.lock (RustSec advisory)
         uses: rustsec/audit-check@v2
         continue-on-error: true
         with:

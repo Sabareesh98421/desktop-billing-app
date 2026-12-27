@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SVP Desktop Billing — Interactive CI &amp; Branch Protection Guide</title>
+<style>
+  :root {
+    --bg: #f6f7fb;
+    --surface: #ffffff;
+    --surface-alt: #f0f2f8;
+    --border: #d5dce8;
+    --navy: #092b5d;
+    --navy-strong: #061f45;
+    --gold: #fbc20a;
+    --gold-bg: #fef7d6;
+    --text: #111827;
+    --muted: #4b5563;
+    --green: #146c43;
+    --green-bg: #e6f6ee;
+    --red: #b42318;
+    --red-bg: #feece9;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.55;
+  }
+
+  /* Top Bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1160px;
+    margin: 0 auto;
+    height: 64px;
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-weight: 700;
+    color: var(--navy);
+    font-size: 16px;
+  }
+  .brand-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--navy);
+    color: #fff;
+    border-bottom: 3px solid var(--gold);
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-size: 13px;
+    letter-spacing: 0.06em;
+  }
+  .nav-pills {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: var(--muted);
+    padding: 7px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .tab-btn:hover { color: var(--text); border-color: var(--navy); }
+  .tab-btn[aria-selected="true"] {
+    background: var(--navy);
+    border-color: var(--navy);
+    color: #ffffff;
+  }
+
+  /* Main Layout */
+  main {
+    max-width: 1160px;
+    margin: 0 auto;
+    padding: 32px 24px 64px;
+  }
+
+  /* Hero */
+  .hero {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 24px;
+    align-items: start;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-top: 4px solid var(--navy);
+    border-radius: 8px;
+    padding: 28px;
+    margin-bottom: 28px;
+  }
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; }
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--navy);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+  h1 {
+    margin: 0 0 10px;
+    font-size: 28px;
+    line-height: 1.2;
+    color: var(--navy);
+  }
+  .lead {
+    margin: 0 0 18px;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .status-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: var(--text);
+  }
+  .chip.ok { background: var(--green-bg); border-color: #a9dfc2; color: var(--green); }
+  .chip.lock { background: var(--gold-bg); border-color: #e7c552; color: #6c4d00; }
+
+  /* Interactive Gate Simulator */
+  .sim-panel {
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px;
+  }
+  .sim-title {
+    margin: 0 0 4px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--navy);
+  }
+  .sim-sub {
+    margin: 0 0 12px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .check-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .check-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    text-align: left;
+  }
+  .check-toggle:hover { border-color: var(--navy); }
+  .state-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 4px;
+  }
+  .state-pill.pass { background: var(--green-bg); color: var(--green); }
+  .state-pill.fail { background: var(--red-bg); color: var(--red); }
+
+  .verdict {
+    padding: 12px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .verdict.allowed {
+    background: var(--green-bg);
+    border: 1px solid #9bd8b8;
+    color: var(--green);
+  }
+  .verdict.blocked {
+    background: var(--red-bg);
+    border: 1px solid #f4b7b1;
+    color: var(--red);
+  }
+
+  /* Panels */
+  .panel { display: none; }
+  .panel.active { display: block; }
+  h2 {
+    margin: 0 0 14px;
+    font-size: 20px;
+    color: var(--navy);
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px;
+  }
+  .box h3 {
+    margin: 0 0 6px;
+    font-size: 15px;
+    color: var(--navy);
+  }
+  .box p { margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+
+  /* Flow Diagram */
+  .flow {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  @media (max-width: 820px) { .flow { grid-template-columns: repeat(2, 1fr); } }
+  .step-node {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--navy);
+    border-radius: 6px;
+    padding: 14px;
+  }
+  .step-num {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--navy);
+    text-transform: uppercase;
+  }
+  .step-title { font-weight: 700; font-size: 14px; margin: 4px 0; }
+  .step-desc { font-size: 12.5px; color: var(--muted); margin: 0; }
+
+  /* Expandable Root Cause List */
+  details.fix-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 12px;
+    overflow: hidden;
+  }
+  details.fix-item summary {
+    padding: 14px 18px;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    list-style: none;
+  }
+  details.fix-item summary::-webkit-details-marker { display: none; }
+  details.fix-item[open] summary {
+    background: var(--surface-alt);
+    border-bottom: 1px solid var(--border);
+  }
+  .fix-body {
+    padding: 16px 18px;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .fix-body strong { color: var(--text); }
+  .tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: var(--green-bg);
+    color: var(--green);
+  }
+
+  /* Code Blocks with Copy */
+  .cmd-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 14px;
+    overflow: hidden;
+  }
+  .cmd-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    background: var(--surface-alt);
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--navy);
+  }
+  .copy-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--navy);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: var(--navy); color: #fff; border-color: var(--navy); }
+  pre {
+    margin: 0;
+    padding: 14px 16px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    overflow-x: auto;
+    background: #0d1726;
+    color: #e6edf7;
+  }
+
+  /* Interactive Checklist */
+  .progress-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 20px;
+    margin-bottom: 16px;
+  }
+  .progress-bar-bg {
+    height: 10px;
+    background: var(--surface-alt);
+    border-radius: 4px;
+    overflow: hidden;
+    margin-top: 8px;
+  }
+  .progress-bar-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--green);
+    transition: width 180ms ease;
+  }
+  .todo-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    margin-bottom: 8px;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  .todo-row input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--navy); }
+  .todo-row.done span { text-decoration: line-through; color: var(--muted); }
+
+  table.rules {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  table.rules th, table.rules td {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  table.rules th {
+    background: var(--surface-alt);
+    color: var(--navy);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--surface-alt);
+    padding: 1px 5px;
+    border-radius: 3px;
+    color: var(--navy);
+  }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">SVP</span>
+        <span>Desktop Billing · CI &amp; Branch Protection Guide</span>
+      </div>
+      <nav class="nav-pills" role="tablist" aria-label="Guide sections">
+        <button class="tab-btn" role="tab" aria-selected="true" data-tab="protection">Main Protection</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="fixes">What We Fixed (5)</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="commands">Copyable Commands</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="checklist">Interactive Checklist</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <div class="eyebrow">Sabareesh98421 / desktop-billing-app</div>
+        <h1>Zero-Failure CI &amp; Strict <code>main</code> Merge Gate</h1>
+        <p class="lead">
+          Every change now flows through a Pull Request verified across Frontend, Ubuntu Rust, Windows Rust, YAML schema, and Secret Scanning. If even one required check fails, GitHub automatically blocks the merge and <strong><code>main</code> cannot be updated</strong>.
+        </p>
+        <div class="status-strip">
+          <span class="chip ok">5 Required CI Gates</span>
+          <span class="chip lock">Force Push Blocked</span>
+          <span class="chip lock">Direct Push Blocked</span>
+          <span class="chip lock">Enforced for Admins</span>
+        </div>
+      </div>
+
+      <aside class="sim-panel" aria-label="Interactive Merge Gate Simulator">
+        <h2 class="sim-title">Interactive Merge Gate Simulator</h2>
+        <p class="sim-sub">Click any CI check below to simulate a failure and see how GitHub protects <code>main</code>:</p>
+        <div class="check-list" id="sim-checks"></div>
+        <div class="verdict allowed" id="sim-verdict" role="status">
+          <span>MERGE ALLOWED — Ready to squash into main</span>
+          <span id="sim-count">5/5 PASS</span>
+        </div>
+      </aside>
+    </section>
+
+    <!-- TAB 1: Main Branch Protection -->
+    <section class="panel active" id="panel-protection" role="tabpanel">
+      <h2>How <code>main</code> Branch Protection Works</h2>
+      <div class="flow">
+        <div class="step-node">
+          <div class="step-num">Step 1</div>
+          <div class="step-title">Feature Branch</div>
+          <p class="step-desc">Create a branch from latest <code>main</code>. Direct commits to <code>main</code> are rejected by GitHub.</p>
+        </div>
+        <div class="step-node">
+          <div class="step-num">Step 2</div>
+          <div class="step-title">Open Pull Request</div>
+          <p class="step-desc">Push normally (never <code>--force</code>) and open a PR referencing its GitHub Issue.</p>
+        </div>
+        <div class="step-node">
+          <div class="step-num">Step 3</div>
+          <div class="step-title">5 Mandatory CI Gates</div>
+          <p class="step-desc">Frontend, Linux Rust, Windows Rust, YAML lint, and Gitleaks run automatically on the PR head.</p>
+        </div>
+        <div class="step-node">
+          <div class="step-num">Step 4</div>
+          <div class="step-title">Protected Merge</div>
+          <p class="step-desc">GitHub unlocks Squash Merge <strong>only when 5/5 checks pass</strong> and branch is up to date.</p>
+        </div>
+      </div>
+
+      <table class="rules">
+        <thead>
+          <tr>
+            <th>Protection Rule on <code>main</code></th>
+            <th>Configured Value</th>
+            <th>Why It Protects Your App</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Require status checks to pass</strong></td>
+            <td><code>strict: true</code> (5 checks)</td>
+            <td>Blocks merging any PR if Frontend, Ubuntu Rust, Windows Rust, YAML lint, or Secret Scan fails — and requires branch to be up to date with <code>main</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Require a Pull Request before merging</strong></td>
+            <td>Enabled (0 external reviewers required)</td>
+            <td>Stops accidental direct <code>git push origin main</code> while letting you merge immediately once CI is 100% green.</td>
+          </tr>
+          <tr>
+            <td><strong>Enforce for administrators</strong></td>
+            <td><code>enforce_admins: true</code></td>
+            <td>Even the repo owner cannot bypass a red CI check by mistake.</td>
+          </tr>
+          <tr>
+            <td><strong>Allow force pushes</strong></td>
+            <td><code>false</code></td>
+            <td>Guarantees linear, non-destructive Git history on <code>main</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Allow branch deletion</strong></td>
+            <td><code>false</code></td>
+            <td>Prevents accidental deletion of <code>main</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- TAB 2: What Failed & Fixes -->
+    <section class="panel" id="panel-fixes" role="tabpanel">
+      <h2>5 Unnecessary CI &amp; Release Failures Fixed</h2>
+
+      <details class="fix-item" open>
+        <summary>
+          <span>1. <code>.github/workflows/rust.yml</code> failed looking for root <code>Cargo.toml</code></span>
+          <span class="tag">FIXED</span>
+        </summary>
+        <div class="fix-body">
+          <p><strong>Why it failed:</strong> GitHub's starter Rust workflow ran <code>cargo build</code> in the repository root, where there is no <code>Cargo.toml</code> (our Tauri crate lives at <code>src-tauri/Cargo.toml</code>) and lacked Linux WebKit/GTK libraries.</p>
+          <p><strong>How we fixed it:</strong> Kept and configured <code>.github/workflows/rust.yml</code> as our dedicated cross-platform Rust workflow (Ubuntu + Windows) with <code>--manifest-path src-tauri/Cargo.toml</code>, Linux Tauri GTK/WebKit2GTK deps, <code>Swatinem/rust-cache@v2</code>, <code>cargo build</code>, <code>cargo test --locked</code>, and <code>cargo clippy --all-targets -- -D warnings</code> (and removed the duplicate Rust job from <code>ci.yml</code>).</p>
+        </div>
+      </details>
+
+      <details class="fix-item">
+        <summary>
+          <span>2. Windows CI test panicked cleaning up SQLite temp directory</span>
+          <span class="tag">FIXED</span>
+        </summary>
+        <div class="fix-body">
+          <p><strong>Why it failed:</strong> On Windows, SQLite WAL files in <code>services::backup::tests</code> held an OS file handle for a few milliseconds after <code>pool.close().await</code>, causing <code>std::fs::remove_dir_all(root).unwrap()</code> to panic with Windows error code 32.</p>
+          <p><strong>How we fixed it:</strong> Explicitly dropped the closed pool and ignored non-critical temp-dir cleanup errors (<code>let _ = std::fs::remove_dir_all(root);</code>) in <code>src-tauri/src/services/backup.rs</code>.</p>
+        </div>
+      </details>
+
+      <details class="fix-item">
+        <summary>
+          <span>3. Windows Clippy failed on Unix-only imports in <code>printer.rs</code></span>
+          <span class="tag">FIXED</span>
+        </summary>
+        <div class="fix-body">
+          <p><strong>Why it failed:</strong> <code>std::io::Write</code> and <code>std::process::Stdio</code> are used only by the Linux/macOS CUPS <code>lp</code> path, causing unused-import warnings on Windows that fail <code>clippy -- -D warnings</code>.</p>
+          <p><strong>How we fixed it:</strong> Gated both imports with <code>#[cfg(not(target_os = "windows"))]</code> in <code>src-tauri/src/services/printer.rs</code>.</p>
+        </div>
+      </details>
+
+      <details class="fix-item">
+        <summary>
+          <span>4. Android APK builds failed on <code>updater:default</code> permission</span>
+          <span class="tag">FIXED</span>
+        </summary>
+        <div class="fix-body">
+          <p><strong>Why it failed:</strong> <code>tauri-plugin-updater</code> is desktop-only in <code>Cargo.toml</code>, so listing <code>updater:default</code> inside <code>src-tauri/capabilities/default.json</code> broke all three Android ABI builds (<code>arm64-v8a</code>, <code>armeabi-v7a</code>, <code>x86_64</code>).</p>
+          <p><strong>How we fixed it:</strong> Moved <code>updater:default</code> into a desktop-only capability file <code>src-tauri/capabilities/desktop.json</code> scoped to <code>"platforms": ["linux", "macOS", "windows"]</code>.</p>
+        </div>
+      </details>
+
+      <details class="fix-item">
+        <summary>
+          <span>5. Node 20 deprecation annotations &amp; Dependabot PR floods</span>
+          <span class="tag">FIXED</span>
+        </summary>
+        <div class="fix-body">
+          <p><strong>Why it happened:</strong> Older <code>actions/checkout@v4</code>, <code>setup-node@v4</code>, and <code>setup-java@v4</code> emitted Node 20 deprecation warnings, and ungrouped Dependabot rules opened 10+ simultaneous PRs crowding runner queues.</p>
+          <p><strong>How we fixed it:</strong> Upgraded all workflows to <code>checkout@v7</code>, <code>setup-node@v7</code>, and <code>setup-java@v6</code>, added concurrency cancellation, and grouped <code>.github/dependabot.yml</code> into 1 clean weekly PR per ecosystem.</p>
+        </div>
+      </details>
+    </section>
+
+    <!-- TAB 3: Copyable Commands -->
+    <section class="panel" id="panel-commands" role="tabpanel">
+      <h2>Daily Workflow &amp; Release Commands</h2>
+
+      <div class="cmd-card">
+        <div class="cmd-head">
+          <span>1. Run the exact CI suite locally before pushing</span>
+          <button class="copy-btn" data-copy="cmd-local">Copy</button>
+        </div>
+        <pre id="cmd-local">npm run check &amp;&amp; npm test &amp;&amp; npm run build
+cargo test --offline --locked --manifest-path src-tauri/Cargo.toml
+cargo clippy --offline --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings</pre>
+      </div>
+
+      <div class="cmd-card">
+        <div class="cmd-head">
+          <span>2. Create branch, push normally (no force push) &amp; open PR</span>
+          <button class="copy-btn" data-copy="cmd-pr">Copy</button>
+        </div>
+        <pre id="cmd-pr">git checkout main &amp;&amp; git pull --ff-only origin main
+git checkout -b feat/my-change
+git add &lt;files&gt; &amp;&amp; git commit -m "feat(scope): clear summary (#ISSUE)"
+git push -u origin feat/my-change
+gh pr create --base main --head feat/my-change --fill</pre>
+      </div>
+
+      <div class="cmd-card">
+        <div class="cmd-head">
+          <span>3. Watch CI checks &amp; merge only after all 5 checks turn green</span>
+          <button class="copy-btn" data-copy="cmd-merge">Copy</button>
+        </div>
+        <pre id="cmd-merge">gh pr checks --watch
+gh pr merge --squash --delete-branch
+git checkout main &amp;&amp; git pull --ff-only origin main</pre>
+      </div>
+
+      <div class="cmd-card">
+        <div class="cmd-head">
+          <span>4. Inspect active GitHub Branch Protection rules on main</span>
+          <button class="copy-btn" data-copy="cmd-prot">Copy</button>
+        </div>
+        <pre id="cmd-prot">gh api repos/Sabareesh98421/desktop-billing-app/branches/main/protection \
+  --jq '{enforce_admins: .enforce_admins.enabled, allow_force_pushes: .allow_force_pushes.enabled, required_checks: .required_status_checks.contexts}'</pre>
+      </div>
+    </section>
+
+    <!-- TAB 4: Interactive Checklist -->
+    <section class="panel" id="panel-checklist" role="tabpanel">
+      <h2>Pre-Merge &amp; Release Interactive Checklist</h2>
+      <div class="progress-wrap">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <strong id="progress-label">0 of 6 completed</strong>
+          <button class="copy-btn" id="reset-checklist" type="button">Reset Checklist</button>
+        </div>
+        <div class="progress-bar-bg">
+          <div class="progress-bar-fill" id="progress-fill"></div>
+        </div>
+      </div>
+      <div id="checklist-items"></div>
+    </section>
+  </main>
+
+  <script>
+    // 1. Tab Switching
+    const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
+    const panels = Array.from(document.querySelectorAll('.panel'));
+    tabBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        tabBtns.forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
+        panels.forEach((p) => p.classList.toggle('active', p.id === `panel-${target}`));
+      });
+    });
+
+    // 2. Interactive Merge Gate Simulator
+    const requiredChecks = [
+      { id: 'fe', name: 'Frontend (Typecheck, Vitest & Build)', pass: true },
+      { id: 'ru', name: 'Rust (ubuntu-22.04)', pass: true },
+      { id: 'rw', name: 'Rust (windows-latest)', pass: true },
+      { id: 'yl', name: 'Workflow YAML & Schema Check', pass: true },
+      { id: 'gl', name: 'Secret Leak Scan (Gitleaks)', pass: true }
+    ];
+
+    const simList = document.getElementById('sim-checks');
+    const simVerdict = document.getElementById('sim-verdict');
+    const simCount = document.getElementById('sim-count');
+
+    function renderSim() {
+      simList.innerHTML = '';
+      let passCount = 0;
+      requiredChecks.forEach((chk) => {
+        if (chk.pass) passCount++;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'check-toggle';
+        btn.innerHTML = `<span>${chk.name}</span><span class="state-pill ${chk.pass ? 'pass' : 'fail'}">${chk.pass ? 'PASS' : 'FAIL'}</span>`;
+        btn.addEventListener('click', () => {
+          chk.pass = !chk.pass;
+          renderSim();
+        });
+        simList.appendChild(btn);
+      });
+
+      const allPassed = passCount === requiredChecks.length;
+      simVerdict.className = `verdict ${allPassed ? 'allowed' : 'blocked'}`;
+      simVerdict.firstElementChild.textContent = allPassed
+        ? 'MERGE ALLOWED — Ready to squash into main'
+        : 'MERGE BLOCKED — main cannot be updated until fixed';
+      simCount.textContent = `${passCount}/${requiredChecks.length} PASS`;
+    }
+    renderSim();
+
+    // 3. Copy Buttons
+    document.querySelectorAll('.copy-btn[data-copy]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const pre = document.getElementById(btn.dataset.copy);
+        if (!pre) return;
+        try {
+          await navigator.clipboard.writeText(pre.textContent || '');
+          const orig = btn.textContent;
+          btn.textContent = 'Copied';
+          setTimeout(() => (btn.textContent = orig), 1500);
+        } catch {
+          btn.textContent = 'Select & Copy';
+        }
+      });
+    });
+
+    // 4. Persistent Interactive Checklist
+    const CHECKLIST_KEY = 'svp-ci-guide-checklist-v1';
+    const items = [
+      'Work is on a dedicated feature/fix branch linked to a GitHub Issue (never directly on main).',
+      'Ran local npm run check, npm test, npm run build, cargo test, and cargo clippy with zero warnings.',
+      'Verified package.json, src-tauri/tauri.conf.json, and src-tauri/Cargo.toml versions match.',
+      'Confirmed all 5 required GitHub Actions checks turned green on the Pull Request.',
+      'Merged via Squash & Merge (no force push) and synced local main.',
+      'For a release tag (v0.3.x): updated CHANGELOG.md and verified Windows, Linux, and Android assets on GitHub Releases.'
+    ];
+
+    let checkedState = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(CHECKLIST_KEY) || '[]');
+      checkedState = items.map((_, i) => Boolean(saved[i]));
+    } catch {
+      checkedState = items.map(() => false);
+    }
+
+    const listEl = document.getElementById('checklist-items');
+    const fillEl = document.getElementById('progress-fill');
+    const labelEl = document.getElementById('progress-label');
+
+    function renderChecklist() {
+      listEl.innerHTML = '';
+      let done = 0;
+      items.forEach((text, idx) => {
+        if (checkedState[idx]) done++;
+        const row = document.createElement('label');
+        row.className = `todo-row ${checkedState[idx] ? 'done' : ''}`;
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = checkedState[idx];
+        cb.addEventListener('change', () => {
+          checkedState[idx] = cb.checked;
+          try { localStorage.setItem(CHECKLIST_KEY, JSON.stringify(checkedState)); } catch {}
+          renderChecklist();
+        });
+        const span = document.createElement('span');
+        span.textContent = text;
+        row.append(cb, span);
+        listEl.appendChild(row);
+      });
+      const pct = Math.round((done / items.length) * 100);
+      fillEl.style.width = `${pct}%`;
+      labelEl.textContent = `${done} of ${items.length} completed (${pct}%)`;
+    }
+
+    document.getElementById('reset-checklist').addEventListener('click', () => {
+      checkedState = items.map(() => false);
+      try { localStorage.removeItem(CHECKLIST_KEY); } catch {}
+      renderChecklist();
+    });
+    renderChecklist();
+  </script>
+</body>
+</html>
