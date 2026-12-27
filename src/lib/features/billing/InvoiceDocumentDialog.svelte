@@ -26,6 +26,7 @@
 		formatInvoiceDate,
 		formatInvoiceNumber,
 		printInvoiceDocument,
+		type BillDocumentKind,
 		type PrintPaperFormat
 	} from './invoice-document';
 
@@ -33,19 +34,24 @@
 		open = $bindable(false),
 		invoice,
 		taxSettings,
-		customerContact = ''
+		customerContact = '',
+		documentKind = 'invoice',
+		validDays = 7
 	}: {
 		open: boolean;
 		invoice: Invoice | null;
 		taxSettings: TaxSettings;
 		customerContact?: string;
+		documentKind?: BillDocumentKind;
+		validDays?: number;
 	} = $props();
 
 	let paperFormat = $state<PrintPaperFormat>('a4');
 	let feedback = $state('');
 	let copied = $state(false);
 
-	let invoiceNumber = $derived(invoice ? formatInvoiceNumber(invoice) : '');
+	let isEstimation = $derived(documentKind === 'estimation');
+	let invoiceNumber = $derived(invoice ? formatInvoiceNumber(invoice, documentKind) : '');
 	let splitTax = $derived.by(() => {
 		if (!invoice || invoice.taxTotalMinor === 0) return { sgst: 0, cgst: 0 };
 		const sign = invoice.taxTotalMinor < 0 ? -1 : 1;
@@ -57,9 +63,19 @@
 		return { sgst: sign * sgst, cgst: sign * (abs - sgst) };
 	});
 
+	function docContext() {
+		return {
+			invoice: invoice!,
+			taxSettings,
+			customerContact,
+			documentKind,
+			validDays
+		};
+	}
+
 	function handlePrint() {
 		if (!invoice) return;
-		const ok = printInvoiceDocument({ invoice, taxSettings, customerContact }, paperFormat);
+		const ok = printInvoiceDocument(docContext(), paperFormat);
 		feedback = ok
 			? `Sent ${invoiceNumber} to printer (${paperFormat === 'thermal80' ? '80mm Thermal' : 'A4'}).`
 			: 'Print dialog could not open in this environment.';
@@ -67,21 +83,21 @@
 
 	function handleDownloadPdf() {
 		if (!invoice) return;
-		const pdfBytes = buildInvoicePdfBytes({ invoice, taxSettings, customerContact });
+		const pdfBytes = buildInvoicePdfBytes(docContext());
 		const ok = downloadBlobFile(pdfBytes, `${invoiceNumber}.pdf`, 'application/pdf');
 		feedback = ok ? `Saved ${invoiceNumber}.pdf offline.` : 'Could not save PDF file.';
 	}
 
 	function handleDownloadEbillHtml() {
 		if (!invoice) return;
-		const html = buildInvoiceHtmlDocument({ invoice, taxSettings, customerContact }, paperFormat);
+		const html = buildInvoiceHtmlDocument(docContext(), paperFormat);
 		const ok = downloadBlobFile(html, `${invoiceNumber}-ebill.html`, 'text/html;charset=utf-8');
 		feedback = ok ? `Saved ${invoiceNumber}-ebill.html.` : 'Could not save E-Bill HTML.';
 	}
 
 	async function handleCopyEbill() {
 		if (!invoice || typeof navigator === 'undefined' || !navigator.clipboard) return;
-		const text = buildEbillText({ invoice, taxSettings, customerContact });
+		const text = buildEbillText(docContext());
 		const res = await tryAsync(() => navigator.clipboard.writeText(text));
 		if (res.ok) {
 			copied = true;
@@ -94,7 +110,7 @@
 
 	function handleWhatsApp() {
 		if (!invoice || typeof window === 'undefined') return;
-		const text = buildEbillText({ invoice, taxSettings, customerContact });
+		const text = buildEbillText(docContext());
 		const url = buildWhatsAppEbillUrl(text, customerContact);
 		window.open(url, '_blank', 'noopener,noreferrer');
 		feedback = 'Opened WhatsApp E-Bill share.';
@@ -108,7 +124,7 @@
 				<div class="flex flex-wrap items-center justify-between gap-gutter-sm pr-6">
 					<div>
 						<DialogTitle class="font-heading text-headline-md">
-							{invoice.reversalOfId ? 'Credit Note' : 'Invoice'} · <span class="tabular-mono">{invoiceNumber}</span>
+							{isEstimation ? 'Estimation Bill' : invoice.reversalOfId ? 'Credit Note' : 'Invoice'} · <span class="tabular-mono">{invoiceNumber}</span>
 						</DialogTitle>
 						<DialogDescription class="text-body-sm text-on-surface-variant">
 							Print (A4 / 80mm thermal), download offline PDF, or share as an E-Bill.
@@ -127,7 +143,7 @@
 								? 'bg-primary text-on-primary'
 								: 'text-on-surface-variant hover:text-on-surface'}"
 						>
-							A4 Tax Invoice
+							{isEstimation ? 'A4 Estimation' : 'A4 Tax Invoice'}
 						</button>
 						<button
 							type="button"
@@ -191,8 +207,14 @@
 						{/if}
 					</div>
 					<div class="text-right">
-						<Badge class="bg-primary-tint text-on-primary-tint">
-							{invoice.reversalOfId ? 'CREDIT NOTE' : invoice.taxTotalMinor !== 0 ? 'TAX INVOICE' : 'BILL OF SUPPLY'}
+						<Badge class={isEstimation ? 'bg-warning-container text-on-warning-container' : 'bg-primary-tint text-on-primary-tint'}>
+							{isEstimation
+								? 'ESTIMATION BILL'
+								: invoice.reversalOfId
+									? 'CREDIT NOTE'
+									: invoice.taxTotalMinor !== 0
+										? 'TAX INVOICE'
+										: 'BILL OF SUPPLY'}
 						</Badge>
 						<p class="tabular-mono mt-1 text-mono-sm font-semibold text-on-surface">{invoiceNumber}</p>
 						<p class="tabular-mono text-mono-sm text-on-surface-variant">{formatInvoiceDate(invoice.createdAt)}</p>
@@ -201,15 +223,21 @@
 
 				<div class="my-gutter-md flex flex-wrap justify-between gap-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low px-gutter-md py-gutter-sm text-body-sm">
 					<div>
-						<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Billed To</span>
+						<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">
+							{isEstimation ? 'Prepared For' : 'Billed To'}
+						</span>
 						<span class="font-semibold text-on-surface">{invoice.partyName}</span>
 						{#if customerContact}
 							<span class="tabular-mono block text-mono-sm text-on-surface-variant">{customerContact}</span>
 						{/if}
 					</div>
 					<div class="text-right">
-						<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Status</span>
-						<span class="font-semibold text-on-surface uppercase">{invoice.status}</span>
+						<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">
+							{isEstimation ? 'Validity' : 'Status'}
+						</span>
+						<span class="font-semibold text-on-surface uppercase">
+							{isEstimation ? `Estimate (${validDays} days)` : invoice.status}
+						</span>
 					</div>
 				</div>
 
@@ -278,10 +306,15 @@
 						</div>
 					{/if}
 					<div class="flex justify-between border-t-2 border-primary pt-1.5 font-bold text-primary">
-						<span>Grand Total</span>
+						<span>{isEstimation ? 'Estimated Total' : 'Grand Total'}</span>
 						<span class="tabular-mono">₹{formatMinorUnits(invoice.grandTotalMinor)}</span>
 					</div>
 				</div>
+				{#if isEstimation}
+					<p class="mt-gutter-md border-t border-dashed border-outline-variant pt-gutter-sm text-center text-body-sm text-on-surface-variant">
+						Estimate only — not a Tax Invoice. Valid for {validDays} days; prices &amp; stock subject to confirmation.
+					</p>
+				{/if}
 			</div>
 		{/if}
 	</DialogContent>

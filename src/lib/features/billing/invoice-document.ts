@@ -3,16 +3,23 @@ import { trySync } from '../../errors';
 import { formatMinorUnits, formatTaxRate } from '../inventory/presentation';
 
 export type PrintPaperFormat = 'a4' | 'thermal80';
+export type BillDocumentKind = 'invoice' | 'estimation';
 
 export interface InvoiceDocumentContext {
 	invoice: Invoice;
 	taxSettings: TaxSettings;
 	customerContact?: string;
+	documentKind?: BillDocumentKind;
+	validDays?: number;
 }
 
-export function formatInvoiceNumber(invoice: Invoice): string {
+export function formatInvoiceNumber(
+	invoice: Invoice,
+	documentKind: BillDocumentKind = 'invoice'
+): string {
 	if (invoice.displayNumber?.trim()) return invoice.displayNumber.trim();
-	const prefix = invoice.reversalOfId ? 'CRN' : 'INV';
+	const prefix =
+		documentKind === 'estimation' ? 'EST' : invoice.reversalOfId ? 'CRN' : 'INV';
 	return `${prefix}-${invoice.id.slice(0, 8).toUpperCase()}`;
 }
 
@@ -54,10 +61,15 @@ function splitTaxMinor(
 
 /** Build a crisp plain-text E-Bill suitable for WhatsApp, SMS, or clipboard sharing. */
 export function buildEbillText(ctx: InvoiceDocumentContext): string {
-	const { invoice, taxSettings, customerContact } = ctx;
-	const invNo = formatInvoiceNumber(invoice);
+	const { invoice, taxSettings, customerContact, documentKind = 'invoice', validDays = 7 } = ctx;
+	const isEstimation = documentKind === 'estimation';
+	const invNo = formatInvoiceNumber(invoice, documentKind);
 	const store = taxSettings.companyName.trim() || 'Desktop Billing Store';
-	const docKind = invoice.reversalOfId ? 'CREDIT NOTE / REVERSAL' : 'E-BILL / TAX INVOICE';
+	const docKind = isEstimation
+		? 'ESTIMATION BILL / QUOTATION'
+		: invoice.reversalOfId
+			? 'CREDIT NOTE / REVERSAL'
+			: 'E-BILL / TAX INVOICE';
 	const { sgstMinor, cgstMinor } = splitTaxMinor(invoice.taxTotalMinor, taxSettings);
 
 	const lines: string[] = [
@@ -66,7 +78,7 @@ export function buildEbillText(ctx: InvoiceDocumentContext): string {
 		taxSettings.homeState ? `State: ${taxSettings.homeState}` : '',
 		'--------------------------------',
 		`${docKind}`,
-		`Bill No: ${invNo}`,
+		`${isEstimation ? 'Estimate No' : 'Bill No'}: ${invNo}`,
 		`Date: ${formatInvoiceDate(invoice.createdAt)}`,
 		`Customer: ${invoice.partyName}${customerContact ? ` (${customerContact})` : ''}`,
 		'--------------------------------'
@@ -86,9 +98,15 @@ export function buildEbillText(ctx: InvoiceDocumentContext): string {
 		lines.push(`CGST: Rs.${formatMinorUnits(cgstMinor)}`);
 		lines.push(`Total Tax: Rs.${formatMinorUnits(invoice.taxTotalMinor)}`);
 	}
-	lines.push(`*GRAND TOTAL: Rs.${formatMinorUnits(invoice.grandTotalMinor)}*`);
+	lines.push(
+		`*${isEstimation ? 'ESTIMATED TOTAL' : 'GRAND TOTAL'}: Rs.${formatMinorUnits(invoice.grandTotalMinor)}*`
+	);
 	lines.push('--------------------------------');
-	lines.push('Thank you for your business!');
+	if (isEstimation) {
+		lines.push(`Valid for ${validDays} days. Estimate only — not a Tax Invoice; prices subject to change.`);
+	} else {
+		lines.push('Thank you for your business!');
+	}
 	return lines.join('\n');
 }
 
@@ -105,14 +123,17 @@ export function buildInvoiceHtmlDocument(
 	ctx: InvoiceDocumentContext,
 	format: PrintPaperFormat = 'a4'
 ): string {
-	const { invoice, taxSettings, customerContact } = ctx;
-	const invNo = formatInvoiceNumber(invoice);
+	const { invoice, taxSettings, customerContact, documentKind = 'invoice', validDays = 7 } = ctx;
+	const isEstimation = documentKind === 'estimation';
+	const invNo = formatInvoiceNumber(invoice, documentKind);
 	const store = taxSettings.companyName.trim() || 'Desktop Billing Store';
-	const docTitle = invoice.reversalOfId
-		? 'CREDIT NOTE / INVOICE REVERSAL'
-		: invoice.taxTotalMinor !== 0
-			? 'TAX INVOICE'
-			: 'BILL OF SUPPLY';
+	const docTitle = isEstimation
+		? 'ESTIMATION BILL / QUOTATION'
+		: invoice.reversalOfId
+			? 'CREDIT NOTE / INVOICE REVERSAL'
+			: invoice.taxTotalMinor !== 0
+				? 'TAX INVOICE'
+				: 'BILL OF SUPPLY';
 	const { sgstMinor, cgstMinor } = splitTaxMinor(invoice.taxTotalMinor, taxSettings);
 	const isThermal = format === 'thermal80';
 
@@ -241,13 +262,13 @@ export function buildInvoiceHtmlDocument(
 
 	<div class="party-box">
 		<div>
-			<div class="meta">Billed To</div>
+			<div class="meta">${isEstimation ? 'Prepared For' : 'Billed To'}</div>
 			<div class="strong">${escapeHtml(invoice.partyName)}</div>
 			${customerContact ? `<div class="meta mono">${escapeHtml(customerContact)}</div>` : ''}
 		</div>
 		<div style="text-align:${isThermal ? 'left' : 'right'}">
-			<div class="meta">Status</div>
-			<div class="strong">${escapeHtml(invoice.status.toUpperCase())}</div>
+			<div class="meta">${isEstimation ? 'Validity' : 'Status'}</div>
+			<div class="strong">${isEstimation ? `ESTIMATE (${validDays} DAYS)` : escapeHtml(invoice.status.toUpperCase())}</div>
 		</div>
 	</div>
 
@@ -296,7 +317,11 @@ export function buildInvoiceHtmlDocument(
 	</div>
 
 	<div class="footer">
-		<div>Computer-generated ${invoice.reversalOfId ? 'credit note' : 'invoice'} · No signature required.</div>
+		${
+			isEstimation
+				? `<div>Estimate only — not a Tax Invoice. Valid for ${validDays} days; prices &amp; stock subject to confirmation.</div>`
+				: `<div>Computer-generated ${invoice.reversalOfId ? 'credit note' : 'invoice'} · No signature required.</div>`
+		}
 		<div>Thank you for your business!</div>
 	</div>
 </div>
@@ -323,14 +348,17 @@ function truncateText(s: string, maxLen: number): string {
  * Produces a standards-compliant multi-page PDF without any external service or cloud dependency.
  */
 export function buildInvoicePdfBytes(ctx: InvoiceDocumentContext): Uint8Array {
-	const { invoice, taxSettings, customerContact } = ctx;
-	const invNo = formatInvoiceNumber(invoice);
+	const { invoice, taxSettings, customerContact, documentKind = 'invoice', validDays = 7 } = ctx;
+	const isEstimation = documentKind === 'estimation';
+	const invNo = formatInvoiceNumber(invoice, documentKind);
 	const store = taxSettings.companyName.trim() || 'Desktop Billing Store';
-	const docTitle = invoice.reversalOfId
-		? 'CREDIT NOTE / INVOICE REVERSAL'
-		: invoice.taxTotalMinor !== 0
-			? 'TAX INVOICE'
-			: 'BILL OF SUPPLY';
+	const docTitle = isEstimation
+		? 'ESTIMATION BILL / QUOTATION'
+		: invoice.reversalOfId
+			? 'CREDIT NOTE / INVOICE REVERSAL'
+			: invoice.taxTotalMinor !== 0
+				? 'TAX INVOICE'
+				: 'BILL OF SUPPLY';
 	const { sgstMinor, cgstMinor } = splitTaxMinor(invoice.taxTotalMinor, taxSettings);
 
 	// A4 page dimensions in PDF points (595 x 842)
@@ -385,12 +413,18 @@ export function buildInvoicePdfBytes(ctx: InvoiceDocumentContext): Uint8Array {
 		y -= 18;
 
 		if (!continued) {
-			drawText('Billed To:', 40, y, 9, 'F2');
-			drawText(truncateText(invoice.partyName, 55), 96, y, 10, 'F1');
-			drawRightText(`Status: ${invoice.status.toUpperCase()}`, 555, y, 9, 'F2');
+			drawText(isEstimation ? 'Prepared For:' : 'Billed To:', 40, y, 9, 'F2');
+			drawText(truncateText(invoice.partyName, 55), 104, y, 10, 'F1');
+			drawRightText(
+				isEstimation ? `Valid: ${validDays} days` : `Status: ${invoice.status.toUpperCase()}`,
+				555,
+				y,
+				9,
+				'F2'
+			);
 			y -= 14;
 			if (customerContact) {
-				drawText(`Phone: ${customerContact}`, 96, y, 9, 'F3');
+				drawText(`Phone: ${customerContact}`, 104, y, 9, 'F3');
 				y -= 14;
 			}
 			y -= 6;
@@ -457,7 +491,15 @@ export function buildInvoicePdfBytes(ctx: InvoiceDocumentContext): Uint8Array {
 
 	// Footer
 	drawRule(58, 0.5);
-	drawText('Computer-generated invoice. Thank you for your business!', 40, 44, 8.5, 'F1');
+	drawText(
+		isEstimation
+			? `Estimate only - not a Tax Invoice. Valid for ${validDays} days; prices subject to change.`
+			: 'Computer-generated invoice. Thank you for your business!',
+		40,
+		44,
+		8.5,
+		'F1'
+	);
 
 	// Assemble PDF 1.4 objects
 	// 1: Catalog, 2: Pages, 3: Helvetica, 4: Helvetica-Bold, 5: Courier

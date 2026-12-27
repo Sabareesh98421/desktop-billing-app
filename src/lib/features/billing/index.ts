@@ -26,6 +26,18 @@ export {
 } from './hold-bills';
 
 export {
+	buildEstimationBill,
+	deleteEstimation,
+	estimationToBillDraft,
+	estimationToPrintableInvoice,
+	loadEstimations,
+	nextEstimationNumber,
+	saveEstimations,
+	type CreateEstimationInput,
+	type EstimationBill
+} from './estimations';
+
+export {
 	buildEbillText,
 	buildInvoiceHtmlDocument,
 	buildInvoicePdfBytes,
@@ -35,6 +47,7 @@ export {
 	formatInvoiceDate,
 	formatInvoiceNumber,
 	printInvoiceDocument,
+	type BillDocumentKind,
 	type InvoiceDocumentContext,
 	type PrintPaperFormat
 } from './invoice-document';
