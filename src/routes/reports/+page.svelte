@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Download from '@lucide/svelte/icons/download';
+	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
+	import FileText from '@lucide/svelte/icons/file-text';
 	import Printer from '@lucide/svelte/icons/printer';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import AppShell from '$lib/components/app-shell.svelte';
@@ -16,6 +18,8 @@
 	} from '$lib/features/inventory';
 	import {
 		buildMonthlyReportCsv,
+		buildMonthlyReportPdfBytes,
+		buildMonthlyReportXlsxBytes,
 		computeMonthlyReport,
 		computeReportsAnalytics,
 		formatMonthLabel,
@@ -81,7 +85,29 @@
 		const csv = buildMonthlyReportCsv(monthly, reportOption);
 		const filename = `${reportOption}-report-${monthly.monthKey}.csv`;
 		const ok = downloadBlobFile(csv, filename, 'text/csv;charset=utf-8');
-		exportFeedback = ok ? `Exported ${filename}.` : 'Could not download CSV in this environment.';
+		exportFeedback = ok ? `Downloaded ${filename}.` : 'Could not download CSV in this environment.';
+	}
+
+	function handleExportExcel() {
+		const bytes = buildMonthlyReportXlsxBytes(monthly, reportOption, taxSettings.companyName);
+		const filename = `${reportOption}-report-${monthly.monthKey}.xlsx`;
+		const ok = downloadBlobFile(
+			bytes,
+			filename,
+			'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+		);
+		exportFeedback = ok
+			? `Downloaded Excel workbook ${filename}.`
+			: 'Could not download Excel file in this environment.';
+	}
+
+	function handleExportPdf() {
+		const bytes = buildMonthlyReportPdfBytes(monthly, reportOption, taxSettings.companyName);
+		const filename = `${reportOption}-report-${monthly.monthKey}.pdf`;
+		const ok = downloadBlobFile(bytes, filename, 'application/pdf');
+		exportFeedback = ok
+			? `Downloaded offline PDF ${filename}.`
+			: 'Could not download PDF in this environment.';
 	}
 
 	function handlePrintReport() {
@@ -115,11 +141,19 @@
 				<Button
 					type="button"
 					size="sm"
+					class="rounded-sm"
+					onclick={handleExportPdf}
+				>
+					<FileText class="size-4" /> Download PDF
+				</Button>
+				<Button
+					type="button"
+					size="sm"
 					variant="outline"
 					class="rounded-sm bg-surface"
-					onclick={handlePrintReport}
+					onclick={handleExportExcel}
 				>
-					<Printer class="size-4" /> Print Report
+					<FileSpreadsheet class="size-4" /> Download Excel (.xlsx)
 				</Button>
 				<Button
 					type="button"
@@ -128,7 +162,16 @@
 					class="rounded-sm bg-surface"
 					onclick={handleExportCsv}
 				>
-					<Download class="size-4" /> Export CSV
+					<Download class="size-4" /> Download CSV
+				</Button>
+				<Button
+					type="button"
+					size="sm"
+					variant="outline"
+					class="rounded-sm bg-surface"
+					onclick={handlePrintReport}
+				>
+					<Printer class="size-4" /> Print
 				</Button>
 				<Button
 					type="button"
