@@ -1,10 +1,10 @@
 use desktop_billing_app_lib::{
     config::{DatabaseConfig, DbDriver},
     db::DbPool,
-    domain::NewProduct,
+    domain::{NewProduct, UpdateProduct},
     error::AppError,
     services::inventory::{
-        adjust_stock, create_product, list_all_stock_movements, list_products,
+        adjust_stock, create_product, list_all_stock_movements, list_products, update_product,
     },
 };
 use sqlx::Row;
@@ -270,7 +270,7 @@ async fn concurrent_stock_deductions_are_serialized_without_lock_errors() {
         pool.close().await;
     }
     drop(db);
-    std::fs::remove_dir_all(directory).expect("test database directory should be removed");
+    let _ = std::fs::remove_dir_all(directory);
 
     assert_eq!(successes, 1, "only the available unit can be deducted");
     assert_eq!(errors.len(), 7);
@@ -313,4 +313,51 @@ async fn list_all_stock_movements_returns_per_product_balances_newest_first() {
     assert_eq!(all[1].balance_after, 25);
     assert_eq!(all[2].product_id, p1.id);
     assert_eq!(all[2].balance_after, 10);
+}
+
+#[tokio::test]
+async fn update_product_enforces_discipline_units_and_preserves_stock() {
+    let db = database().await;
+    let created = create_product(&db, product_input())
+        .await
+        .expect("product should be created");
+    adjust_stock(&db, &created.id, 12, "Opening stock")
+        .await
+        .expect("stock should be added");
+
+    let numeric_err = update_product(
+        &db,
+        UpdateProduct {
+            id: created.id.clone(),
+            sku: created.sku.clone(),
+            name: created.name.clone(),
+            unit: "20".to_string(),
+            unit_price_minor: 2000,
+            tax_rate_bps: 1800,
+            reorder_level: 5,
+        },
+    )
+    .await
+    .expect_err("numeric unit should be rejected on update");
+    assert!(matches!(numeric_err, AppError::Validation(_)));
+
+    let updated = update_product(
+        &db,
+        UpdateProduct {
+            id: created.id.clone(),
+            sku: "sku-001-upd".to_string(),
+            name: "1.5 Sqmm Wire Coil".to_string(),
+            unit: "COIL".to_string(),
+            unit_price_minor: 145000,
+            tax_rate_bps: 1800,
+            reorder_level: 8,
+        },
+    )
+    .await
+    .expect("valid electrical unit update should succeed");
+
+    assert_eq!(updated.sku, "SKU-001-UPD");
+    assert_eq!(updated.unit, "coil");
+    assert_eq!(updated.unit_price_minor, 145000);
+    assert_eq!(updated.stock_on_hand, 12);
 }

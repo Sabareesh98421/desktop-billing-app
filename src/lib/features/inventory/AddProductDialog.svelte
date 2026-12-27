@@ -19,6 +19,7 @@
 
 	let {
 		open = $bindable(false),
+		mode = 'add',
 		pending = false,
 		draft = $bindable<ProductDraft>(),
 		errors = {},
@@ -26,6 +27,7 @@
 		onsubmit
 	}: {
 		open: boolean;
+		mode?: 'add' | 'edit';
 		pending: boolean;
 		draft: ProductDraft;
 		errors: FormErrors<ProductField>;
@@ -47,9 +49,13 @@
 		showCloseButton={!pending}
 	>
 		<DialogHeader>
-			<DialogTitle class="font-heading text-headline-md">Add Product</DialogTitle>
+			<DialogTitle class="font-heading text-headline-md">
+				{mode === 'edit' ? 'Edit Product' : 'Add Product'}
+			</DialogTitle>
 			<DialogDescription class="text-body-sm text-on-surface-variant">
-				Create a catalog item. Stock starts at zero; use Stock In to record a receipt.
+				{mode === 'edit'
+					? 'Update product SKU, Electrical & Plumbing unit, price, GST slab, or reorder level. Stock balance stays intact.'
+					: 'Create a catalog item. Stock starts at zero; use Stock In to record a receipt.'}
 			</DialogDescription>
 		</DialogHeader>
 		<form class="space-y-gutter-md" {onsubmit} novalidate>
@@ -132,7 +138,9 @@
 			</div>
 			<div class="flex flex-col-reverse gap-gutter-sm border-t border-outline-variant pt-gutter-md sm:flex-row sm:justify-end">
 				<Button type="button" variant="outline" class="rounded-sm" disabled={pending} onclick={() => (open = false)}>Cancel</Button>
-				<Button type="submit" class="rounded-sm" disabled={pending}>{pending ? 'Saving…' : 'Save Product'}</Button>
+				<Button type="submit" class="rounded-sm" disabled={pending}>
+					{pending ? 'Saving…' : mode === 'edit' ? 'Save Changes' : 'Save Product'}
+				</Button>
 			</div>
 		</form>
 	</DialogContent>

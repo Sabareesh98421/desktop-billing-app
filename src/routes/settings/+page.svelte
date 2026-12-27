@@ -18,6 +18,8 @@
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Upload from '@lucide/svelte/icons/upload';
+	import Wrench from '@lucide/svelte/icons/wrench';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -69,6 +71,7 @@
 		type UpdateState
 	} from '$lib/features/updater';
 	import {
+		ALLOWED_BRAND_ASPECT_RATIOS,
 		ALLOWED_LOCAL_AI_MODELS,
 		INDIAN_STATES,
 		applyGeneralPreferences,
@@ -81,8 +84,10 @@
 		getNotificationSettings,
 		getTaxSettings,
 		isAllowedLocalAiModel,
+		isSafeBrandLogoDataUrl,
 		loadGeneralPreferences,
 		pullLocalAiModel,
+		sanitizeBrandImageFile,
 		saveGeneralPreferences,
 		saveNotificationSettings,
 		saveTaxSettings,
@@ -94,10 +99,14 @@
 		type LocalAiEnvironment
 	} from '$lib/features/settings';
 
-	type SettingsTab = 'general' | 'tax' | 'printer' | 'alerts';
+	type SettingsTab = 'general' | 'tax' | 'printer' | 'alerts' | 'technical';
 
 	let activeTab = $state<SettingsTab>('general');
 	let general = $state<GeneralPreferences>(defaultGeneralPreferences());
+	let logoUploading = $state(false);
+	let logoError = $state('');
+	let logoSuccess = $state('');
+	let logoFileInput = $state<HTMLInputElement | null>(null);
 	let printerPrefs = $state<PrinterPreferences>(defaultPrinterPreferences());
 	let systemPrinters = $state<SystemPrinter[]>([]);
 	let detectingPrinters = $state(false);
@@ -189,7 +198,7 @@
 
 	onMount(() => {
 		const savedUi = loadPageState<{
-			activeTab: 'general' | 'tax' | 'printer' | 'alerts';
+			activeTab: SettingsTab;
 			showAdvanced: boolean;
 			samplePriceStr: string;
 			previewSlabId: string;
@@ -215,7 +224,7 @@
 		}
 		const syncTabFromHash = () => {
 			const h = window.location.hash.replace('#', '');
-			if (h === 'tax' || h === 'alerts' || h === 'general' || h === 'printer') {
+			if (h === 'tax' || h === 'alerts' || h === 'general' || h === 'printer' || h === 'technical') {
 				activeTab = h;
 			} else {
 				activeTab = savedUi.activeTab;
@@ -276,9 +285,13 @@
 			return;
 		}
 		settings = taxRes.data;
-		if (taxRes.data.companyName.trim()) {
-			general = { ...general, businessName: taxRes.data.companyName.trim() };
+		const dbCompany = taxRes.data.companyName.trim();
+		const localCompany = general.businessName.trim();
+		if (dbCompany && (dbCompany !== 'My Business' || !localCompany || localCompany === 'SVP')) {
+			general = { ...general, businessName: dbCompany };
 			saveGeneralPreferences(general);
+		} else if (localCompany && localCompany !== 'SVP' && dbCompany === 'My Business') {
+			settings.companyName = localCompany;
 		}
 		notifications = notifRes.data;
 		const def = settings.slabs.find((s) => s.isDefault) ?? settings.slabs[0];
@@ -290,6 +303,36 @@
 		saveGeneralPreferences(general);
 		saveMessage = 'Display preferences applied.';
 		saveError = '';
+	}
+
+	async function handleBrandLogoUpload(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file || logoUploading) return;
+		logoUploading = true;
+		logoError = '';
+		logoSuccess = '';
+		const res = await sanitizeBrandImageFile(file);
+		logoUploading = false;
+		if (!res.ok) {
+			logoError = res.error;
+			return;
+		}
+		general = {
+			...general,
+			brandLogoDataUrl: res.data.dataUrl,
+			brandLogoMeta: res.data.meta
+		};
+		saveGeneralPreferences(general);
+		logoSuccess = `Brand logo verified & sanitized (${res.data.meta.aspectLabel} · ${res.data.meta.width}×${res.data.meta.height}px · EXIF/chunks & stego scrubbed).`;
+	}
+
+	function resetBrandLogo() {
+		logoError = '';
+		general = { ...general, brandLogoDataUrl: '', brandLogoMeta: null };
+		saveGeneralPreferences(general);
+		logoSuccess = 'Restored default SVP brand logo.';
 	}
 
 	function updatePrinter<K extends keyof PrinterPreferences>(key: K, value: PrinterPreferences[K]) {
@@ -817,6 +860,24 @@
 					<Bell class="size-4" />
 					{t(general.language, 'nav.alerts')}
 				</button>
+				<button
+					type="button"
+					role="tab"
+					aria-selected={activeTab === 'technical'}
+					onclick={() => {
+						activeTab = 'technical';
+						if (typeof window !== 'undefined') window.location.hash = 'technical';
+						saveMessage = '';
+						saveError = '';
+					}}
+					class="inline-flex min-h-11 cursor-pointer items-center gap-gutter-xs border-b-2 px-gutter-xs text-label-lg whitespace-nowrap transition-colors {activeTab ===
+					'technical'
+						? 'border-primary font-semibold text-primary'
+						: 'border-transparent text-on-surface-variant hover:text-on-surface'}"
+				>
+					<Wrench class="size-4" />
+					Technical
+				</button>
 			</div>
 		</nav>
 
@@ -851,9 +912,13 @@
 							</p>
 						</div>
 						<div class="flex items-center gap-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low px-gutter-md py-gutter-xs">
-							<img src="/company-logo.svg" alt="SVP" class="h-8 w-auto shrink-0 object-contain" />
+							<img
+								src={isSafeBrandLogoDataUrl(general.brandLogoDataUrl) ? general.brandLogoDataUrl : '/company-logo.svg'}
+								alt={settings.companyName.trim() || 'SVP'}
+								class="h-10 max-w-28 w-auto shrink-0 rounded-xs object-contain"
+							/>
 							<div class="min-w-0">
-								<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Print Header Preview</span>
+								<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Print &amp; Topbar Preview</span>
 								<span class="block max-w-44 truncate font-heading text-body-md font-bold text-primary">
 									{settings.companyName.trim() || 'SVP'}
 								</span>
@@ -868,7 +933,8 @@
 								class="rounded-sm"
 								placeholder="e.g., SVP Electrical & Plumbing"
 								bind:value={settings.companyName}
-								oninput={() => updateGeneral('businessName', settings.companyName.trim() || 'SVP')}
+								oninput={(e) =>
+									updateGeneral('businessName', e.currentTarget.value.trim() || 'SVP')}
 								maxlength={160}
 							/>
 						</div>
@@ -894,6 +960,79 @@
 								bind:value={settings.gstin}
 							/>
 						</div>
+					</div>
+
+					<!-- Secure Brand Logo Upload & Anti-Steganography Sanitizer (#62) -->
+					<div class="space-y-gutter-sm border-t border-outline-variant pt-gutter-md">
+						<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+							<div>
+								<h3 class="text-label-lg font-semibold text-on-surface">Brand Logo Image (Security Sanitized)</h3>
+								<p class="text-label-sm text-on-surface-variant">
+									Only PNG, JPEG, or WebP in standard brand ratios ({ALLOWED_BRAND_ASPECT_RATIOS.map((r) => r.id).join(', ')} · 64–2048px · max 2 MB). Blocks SVG/XSS, polyglots, trailing bytes, EXIF metadata, and LSB steganography.
+								</p>
+							</div>
+							<div class="flex flex-wrap items-center gap-gutter-xs">
+								<input
+									bind:this={logoFileInput}
+									type="file"
+									accept="image/png,image/jpeg,image/webp"
+									class="hidden"
+									onchange={handleBrandLogoUpload}
+								/>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									class="rounded-sm bg-surface"
+									disabled={logoUploading}
+									onclick={() => logoFileInput?.click()}
+								>
+									<Upload class="size-4" />
+									{logoUploading ? 'Sanitizing…' : 'Upload Brand Logo'}
+								</Button>
+								{#if general.brandLogoDataUrl}
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										class="rounded-sm bg-surface"
+										onclick={resetBrandLogo}
+									>
+										Reset to Default SVP
+									</Button>
+								{/if}
+								<Button
+									type="button"
+									size="sm"
+									class="rounded-sm"
+									disabled={saving || loading}
+									onclick={handleSave}
+								>
+									<Save class="size-4" />
+									{saving ? 'Saving…' : 'Save Brand & Store'}
+								</Button>
+							</div>
+						</div>
+						{#if general.brandLogoMeta}
+							<div class="flex flex-wrap items-center gap-gutter-xs text-label-sm text-on-surface-variant">
+								<Badge class="bg-success-container text-on-success-container">
+									<ShieldCheck class="size-3.5" /> Sanitized PNG
+								</Badge>
+								<span class="tabular-mono">
+									Ratio {general.brandLogoMeta.aspectLabel} · {general.brandLogoMeta.width}×{general.brandLogoMeta.height}px · EXIF &amp; Stego Scrubbed
+								</span>
+							</div>
+						{/if}
+						{#if logoError}
+							<div class="rounded-sm border border-error bg-error-container px-gutter-md py-gutter-sm text-body-sm text-on-error-container" role="alert">
+								{logoError}
+							</div>
+						{/if}
+						{#if logoSuccess}
+							<div class="rounded-sm border border-success bg-success-container px-gutter-md py-gutter-sm text-body-sm text-on-success-container" role="status">
+								{logoSuccess}
+							</div>
+						{/if}
 					</div>
 				</section>
 
@@ -980,30 +1119,43 @@
 						</div>
 					</div>
 				</section>
+			</div>
 
-				<!-- Offline SQLite Scaling, Rolling Backup & Neat Excel (.xlsx) Fallback -->
+		<!-- TAB: TECHNICAL (SQLite DB Version & Backup, Updates, Local AI, Staff Access & OTP) -->
+		{:else if activeTab === 'technical'}
+			<div class="max-w-4xl space-y-gutter-lg">
+				<!-- Offline SQLite Scaling, DB App-Version Awareness, Rolling Backup & Neat Excel (.xlsx) Fallback -->
 				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
 					<div class="flex flex-wrap items-start justify-between gap-gutter-sm">
 						<div>
 							<div class="flex flex-wrap items-center gap-gutter-sm">
 								<Database class="size-4 text-primary" aria-hidden="true" />
 								<h2 class="font-heading text-headline-md font-semibold text-on-surface">
-									Offline SQLite Scaling & Neat Excel Fallback
+									Offline SQLite Engine, DB Versioning &amp; Neat Excel Fallback
 								</h2>
 								{#if sqliteHealth}
 									<Badge class={sqliteHealth.integrityOk ? 'bg-success-container text-on-success-container' : 'bg-error-container text-on-error-container'}>
 										{sqliteHealth.integrityOk ? `Healthy · ${sqliteHealth.journalMode.toUpperCase()}` : 'Integrity Warning'}
 									</Badge>
+									<Badge class="bg-primary-tint text-on-primary-tint">
+										DB v{sqliteHealth.dbAppVersion} · {sqliteHealth.schemaMigrationCount} migrations
+									</Badge>
 								{/if}
 							</div>
 							<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
-								100% offline WAL-tuned SQLite storage with automatic rolling snapshots and a multi-sheet Excel (`.xlsx`) disaster-recovery mirror if SQLite ever fails.
+								Version-aware WAL-tuned SQLite storage with automatic legacy upgrade hygiene, rolling snapshots, and a multi-sheet Excel (`.xlsx`) disaster-recovery mirror.
 							</p>
 						</div>
 					</div>
 
 					{#if sqliteHealth}
-						<div class="grid grid-cols-2 gap-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-body-sm sm:grid-cols-4">
+						<div class="grid grid-cols-2 gap-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-body-sm sm:grid-cols-5">
+							<div>
+								<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">App / DB Version</span>
+								<span class="tabular-mono font-semibold text-on-surface">
+									v{sqliteHealth.appVersion} / v{sqliteHealth.dbAppVersion}
+								</span>
+							</div>
 							<div>
 								<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Database Size</span>
 								<span class="tabular-mono font-semibold text-on-surface">

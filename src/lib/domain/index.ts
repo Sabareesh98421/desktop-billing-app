@@ -33,5 +33,6 @@ export type {
 	StockMovement,
 	TaxPricingMode,
 	TaxSettings,
+	UpdateProduct,
 	UserRole
 } from './types';

@@ -1,5 +1,5 @@
 import { transport, type TransportClient } from '../../adapters';
-import type { NewProduct, Product, StockAdjustment, StockMovement } from '../../domain';
+import type { NewProduct, Product, StockAdjustment, StockMovement, UpdateProduct } from '../../domain';
 import type { Result } from '../../errors';
 
 export * from './presentation';
@@ -11,6 +11,13 @@ export function createProduct(
 	client: TransportClient = transport
 ): Promise<Result<Product>> {
 	return client.call<Product>('create_product', { input });
+}
+
+export function updateProduct(
+	input: UpdateProduct,
+	client: TransportClient = transport
+): Promise<Result<Product>> {
+	return client.call<Product>('update_product', { input });
 }
 
 export function listProducts(client: TransportClient = transport): Promise<Result<Product[]>> {

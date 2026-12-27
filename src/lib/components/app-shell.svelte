@@ -30,7 +30,7 @@
 	import { getAuthStatus, loginWithOtp, logout } from '$lib/features/auth';
 	import { listInvoices, listParties } from '$lib/features/billing';
 	import { listProducts } from '$lib/features/inventory';
-	import { getTaxSettings, loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
+	import { getTaxSettings, isSafeBrandLogoDataUrl, loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
 	import { navLabel, t } from '$lib/i18n';
 	import { loadPageState, savePageState } from '$lib/state/persist';
 	import {
@@ -78,6 +78,7 @@
 	let aiEnabled = $state(false);
 	let lang = $state<AppLanguage>('en');
 	let businessName = $state('SVP');
+	let brandLogoSrc = $state('/company-logo.svg');
 	let topbarUpdate = $state<UpdateState>(initialUpdateState());
 	let agentQuery = $state('');
 	let agentRunning = $state(false);
@@ -281,6 +282,9 @@
 		if (prefs.businessName.trim()) {
 			businessName = prefs.businessName.trim();
 		}
+		brandLogoSrc = isSafeBrandLogoDataUrl(prefs.brandLogoDataUrl)
+			? prefs.brandLogoDataUrl
+			: '/company-logo.svg';
 		if (!aiEnabled) {
 			agentOpen = false;
 			agentPos = null;
@@ -290,7 +294,12 @@
 	async function syncBusinessNameFromDb() {
 		const taxRes = await getTaxSettings();
 		if (taxRes.ok && taxRes.data.companyName.trim()) {
-			businessName = taxRes.data.companyName.trim();
+			const dbName = taxRes.data.companyName.trim();
+			const localName = loadGeneralPreferences().businessName.trim();
+			// Avoid overwriting a freshly saved custom local brand name with the factory default "My Business"
+			if (dbName !== 'My Business' || !localName || localName === 'SVP') {
+				businessName = dbName;
+			}
 		}
 	}
 
@@ -401,9 +410,9 @@
 			</Button>
 			<a href="/dashboard" aria-label={businessName} class="flex items-center gap-2">
 				<img
-					src="/company-logo.svg"
-					alt="SVP"
-					class="h-9 w-auto shrink-0 object-contain"
+					src={brandLogoSrc}
+					alt={businessName}
+					class="h-9 max-w-28 w-auto shrink-0 rounded-xs object-contain"
 				/>
 				<span class="hidden max-w-48 truncate font-heading text-body-md font-bold text-on-surface sm:inline">
 					{businessName}
@@ -620,7 +629,7 @@
 	>
 		<div class="flex items-center justify-between border-b border-outline-variant p-gutter-sm lg:hidden">
 			<div class="flex items-center gap-2 px-gutter-xs">
-				<img src="/company-logo.svg" alt="SVP" class="h-7 w-auto shrink-0 object-contain" />
+				<img src={brandLogoSrc} alt={businessName} class="h-7 max-w-20 w-auto shrink-0 rounded-xs object-contain" />
 				<span class="max-w-36 truncate font-heading text-body-sm font-bold text-on-surface">{businessName}</span>
 			</div>
 			<Button
@@ -924,9 +933,9 @@
 			<div class="w-full max-w-md space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg shadow-sm">
 				<div class="flex items-center gap-gutter-sm">
 					<img
-						src="/company-logo.svg"
-						alt={appConfig.app.name}
-						class="h-10 w-auto shrink-0 object-contain"
+						src={brandLogoSrc}
+						alt={businessName}
+						class="h-10 max-w-28 w-auto shrink-0 rounded-xs object-contain"
 					/>
 					<div>
 						<h2 id="auth-gate-title" class="font-heading text-headline-md font-semibold text-on-surface">

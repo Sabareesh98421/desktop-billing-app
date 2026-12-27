@@ -18,6 +18,10 @@ export interface SqliteHealthReport {
 	integrityOk: boolean;
 	integrityDetail: string;
 	journalMode: string;
+	appVersion: string;
+	dbAppVersion: string;
+	schemaMigrationCount: number;
+	lastUpgradedAt: string | null;
 	dbPath: string;
 	dbSizeBytes: number;
 	productCount: number;

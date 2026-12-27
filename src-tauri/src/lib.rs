@@ -46,6 +46,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::health_check,
             commands::create_product,
+            commands::update_product,
             commands::list_products,
             commands::list_stock_movements,
             commands::list_all_stock_movements,

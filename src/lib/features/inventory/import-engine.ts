@@ -1,4 +1,5 @@
 import type { Product } from '../../domain';
+import { ALLOWED_PRODUCT_UNITS, normalizeProductUnit } from './presentation';
 import { extractBillMetadataFromMatrix, type BillMetadata } from './text-parser';
 import { parseLegacyXlsWorkbook } from './xls-parser';
 
@@ -128,35 +129,8 @@ export function parseQtyAndUnit(raw: string): { qty: number | null; unit: string
 export function normalizeUnit(raw: string): string {
 	const cleaned = raw.trim().toLowerCase();
 	if (!cleaned || /\d/.test(cleaned)) return 'pcs';
-	const aliases: Record<string, string> = {
-		pc: 'pcs',
-		piece: 'pcs',
-		pieces: 'pcs',
-		no: 'nos',
-		number: 'nos',
-		numbers: 'nos',
-		ream: 'reams',
-		packs: 'pack',
-		pkt: 'pack',
-		pkts: 'pack',
-		boxes: 'box',
-		mtr: 'm',
-		meter: 'm',
-		meters: 'm',
-		metre: 'm',
-		metres: 'm',
-		feet: 'ft',
-		inch: 'in',
-		inches: 'in',
-		kgs: 'kg',
-		gms: 'gm',
-		l: 'ltr',
-		ltrs: 'ltr',
-		ctn: 'carton',
-		unit: 'pcs',
-		units: 'pcs'
-	};
-	return aliases[cleaned] ?? cleaned;
+	const normalized = normalizeProductUnit(cleaned);
+	return ALLOWED_PRODUCT_UNITS.has(normalized) ? normalized : 'pcs';
 }
 
 export function parseDiscountToBps(raw: string): number {

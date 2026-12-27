@@ -19,6 +19,7 @@
 	import type { Invoice, TaxSettings } from '$lib/domain';
 	import { tryAsync } from '$lib/errors';
 	import { formatMinorUnits, formatTaxRate } from '../inventory/presentation';
+	import { getActiveBrandLogoSrc } from './brand-logo';
 	import {
 		buildEbillText,
 		buildInvoiceHtmlDocument,
@@ -336,7 +337,7 @@
 			>
 				<div class="flex flex-wrap items-start justify-between gap-gutter-sm border-b-2 border-primary pb-gutter-sm">
 					<div class="flex items-center gap-gutter-sm">
-						<img src="/company-logo.svg" alt="SVP" class="h-10 w-auto shrink-0 object-contain" />
+						<img src={getActiveBrandLogoSrc()} alt={taxSettings.companyName.trim() || 'SVP'} class="h-10 max-w-28 w-auto shrink-0 rounded-xs object-contain" />
 						<div>
 							<h3 class="font-heading text-headline-md font-bold text-primary">
 								{taxSettings.companyName.trim() || 'SVP'}

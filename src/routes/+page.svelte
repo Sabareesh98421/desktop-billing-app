@@ -7,6 +7,7 @@
 	import Minus from '@lucide/svelte/icons/minus';
 	import PackageOpen from '@lucide/svelte/icons/package-open';
 	import PackagePlus from '@lucide/svelte/icons/package-plus';
+	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
 	import AppShell from '$lib/components/app-shell.svelte';
@@ -26,10 +27,13 @@
 		formatMinorUnits,
 		formatTaxRate,
 		getStockStatus,
+		isValidProductUnit,
 		listProducts,
 		listStockMovements,
+		normalizeProductUnit,
 		parseProductDraft,
 		parseStockAdjustmentDraft,
+		updateProduct,
 		type FormErrors,
 		type ProductDraft,
 		type ProductField,
@@ -58,6 +62,8 @@
 	let movementSeq = 0;
 
 	let addOpen = $state(false);
+	let addMode = $state<'add' | 'edit'>('add');
+	let editingProductId = $state<string | null>(null);
 	let addPending = $state(false);
 	let addDraft = $state<ProductDraft>(emptyProductDraft());
 	let addErrors = $state<FormErrors<ProductField>>({});
@@ -187,9 +193,30 @@
 	}
 
 	function openAddDialog() {
+		addMode = 'add';
+		editingProductId = null;
 		addDraft = emptyProductDraft();
 		addErrors = {};
 		addServerError = '';
+		addOpen = true;
+	}
+
+	function openEditDialog(product: Product) {
+		addMode = 'edit';
+		editingProductId = product.id;
+		const safeUnit = isValidProductUnit(product.unit) ? normalizeProductUnit(product.unit) : 'pcs';
+		addDraft = {
+			sku: product.sku,
+			name: product.name,
+			unit: safeUnit,
+			unitPrice: (product.unitPriceMinor / 100).toFixed(2),
+			taxRate: String(product.taxRateBps / 100),
+			reorderLevel: String(product.reorderLevel)
+		};
+		addErrors = {};
+		addServerError = !isValidProductUnit(product.unit)
+			? `Legacy unit "${product.unit}" was reset to "pcs" — pick the right Electrical or Plumbing unit and click Save Changes.`
+			: '';
 		addOpen = true;
 	}
 
@@ -206,6 +233,22 @@
 		addPending = true;
 		addErrors = {};
 		addServerError = '';
+		if (addMode === 'edit' && editingProductId) {
+			const result = await updateProduct({ id: editingProductId, ...parsed.value });
+			addPending = false;
+			if (!result.ok) {
+				addServerError = result.error.message;
+				return;
+			}
+			products = products
+				.map((p) => (p.id === result.data.id ? result.data : p))
+				.sort((a, b) => a.name.localeCompare(b.name));
+			activeProductId = result.data.id;
+			addOpen = false;
+			announcement = `${result.data.name} updated (${result.data.unit}).`;
+			return;
+		}
+
 		const result = await createProduct(parsed.value);
 		addPending = false;
 		if (!result.ok) {
@@ -532,7 +575,16 @@
 								SKU: {activeProduct.sku} · Unit: {activeProduct.unit}
 							</p>
 						</div>
-						<div class="flex items-center gap-gutter-sm">
+						<div class="flex flex-wrap items-center gap-gutter-sm">
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class="rounded-sm"
+								onclick={() => openEditDialog(activeProduct)}
+							>
+								<Pencil class="size-3.5" /> Edit
+							</Button>
 							<Button
 								type="button"
 								size="sm"
@@ -698,6 +750,7 @@
 
 <AddProductDialog
 	bind:open={addOpen}
+	mode={addMode}
 	pending={addPending}
 	bind:draft={addDraft}
 	errors={addErrors}

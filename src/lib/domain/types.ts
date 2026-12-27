@@ -120,6 +120,10 @@ export interface NewProduct {
 	reorderLevel: number;
 }
 
+export interface UpdateProduct extends NewProduct {
+	id: string;
+}
+
 export interface StockAdjustment {
 	productId: string;
 	quantityDelta: number;

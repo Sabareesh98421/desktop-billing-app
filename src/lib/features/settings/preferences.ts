@@ -1,4 +1,5 @@
 import { trySync } from '../../errors';
+import { isSafeBrandLogoDataUrl, type BrandLogoMeta } from './brand-image';
 
 export type AppLanguage = 'en' | 'ta' | 'en-ta';
 export type AppFontPreset = 'stitch' | 'system' | 'mono';
@@ -8,6 +9,8 @@ export type AiInstallChoice = 'unset' | 'enabled' | 'disabled';
 
 export interface GeneralPreferences {
 	businessName: string;
+	brandLogoDataUrl: string;
+	brandLogoMeta: BrandLogoMeta | null;
 	language: AppLanguage;
 	fontPreset: AppFontPreset;
 	fontScale: AppFontScale;
@@ -35,6 +38,8 @@ const FONT_MAP: Record<AppFontPreset, string> = {
 export function defaultGeneralPreferences(): GeneralPreferences {
 	return {
 		businessName: 'SVP',
+		brandLogoDataUrl: '',
+		brandLogoMeta: null,
 		language: 'en',
 		fontPreset: 'stitch',
 		fontScale: 'normal',
@@ -52,11 +57,22 @@ export function loadGeneralPreferences(): GeneralPreferences {
 		if (!raw) return defaultGeneralPreferences();
 		const parsed = JSON.parse(raw) as Partial<GeneralPreferences>;
 		const defaults = defaultGeneralPreferences();
+		const safeLogo = isSafeBrandLogoDataUrl(parsed.brandLogoDataUrl) ? parsed.brandLogoDataUrl : '';
+		const safeMeta =
+			safeLogo &&
+			parsed.brandLogoMeta &&
+			typeof parsed.brandLogoMeta.aspectLabel === 'string' &&
+			typeof parsed.brandLogoMeta.width === 'number' &&
+			typeof parsed.brandLogoMeta.height === 'number'
+				? parsed.brandLogoMeta
+				: null;
 		return {
 			businessName:
 				typeof parsed.businessName === 'string' && parsed.businessName.trim()
 					? parsed.businessName.trim().slice(0, 160)
 					: defaults.businessName,
+			brandLogoDataUrl: safeLogo,
+			brandLogoMeta: safeMeta,
 			language: parsed.language === 'ta' || parsed.language === 'en-ta' ? parsed.language : defaults.language,
 			fontPreset: parsed.fontPreset === 'system' || parsed.fontPreset === 'mono' ? parsed.fontPreset : defaults.fontPreset,
 			fontScale:
