@@ -9,6 +9,8 @@
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import Search from '@lucide/svelte/icons/search';
 	import AppShell from '$lib/components/app-shell.svelte';
+	import PaginationBar from '$lib/components/pagination-bar.svelte';
+	import { paginateItems } from '$lib/components/pagination';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import {
@@ -61,6 +63,10 @@
 
 	let query = $state('');
 	let statusFilter = $state<PartyBalanceFilter>('all');
+	let partyPage = $state(1);
+	let partyPageSize = $state(15);
+	let statementPage = $state(1);
+	let statementPageSize = $state(15);
 
 	// Add Party dialog
 	let addOpen = $state(false);
@@ -106,6 +112,8 @@
 
 	let summary = $derived(summarizePartyBalances(balances, mode));
 	let visibleParties = $derived(filterPartyBalances(balances, mode, query, statusFilter));
+	let partyPageSlice = $derived(paginateItems(visibleParties, partyPage, partyPageSize));
+	let statementPageSlice = $derived(paginateItems(statementEntries, statementPage, statementPageSize));
 
 	onMount(() => {
 		void load();
@@ -238,6 +246,7 @@
 	async function openStatement(target: PartyBalance) {
 		statementTarget = target;
 		statementEntries = [];
+		statementPage = 1;
 		statementLoading = true;
 		statementOpen = true;
 		const res = await listPartyLedger(target.party.id);
@@ -364,6 +373,7 @@
 					placeholder="Search by party name or phone…"
 					class="rounded-sm pl-9"
 					bind:value={query}
+					oninput={() => (partyPage = 1)}
 				/>
 			</div>
 			<div
@@ -379,7 +389,10 @@
 					<button
 						type="button"
 						aria-pressed={statusFilter === f.id}
-						onclick={() => (statusFilter = f.id as PartyBalanceFilter)}
+						onclick={() => {
+							statusFilter = f.id as PartyBalanceFilter;
+							partyPage = 1;
+						}}
 						class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {statusFilter ===
 						f.id
 							? 'bg-primary text-on-primary'
@@ -413,7 +426,7 @@
 								</td>
 							</tr>
 						{:else}
-							{#each visibleParties as row (row.party.id)}
+							{#each partyPageSlice.items as row (row.party.id)}
 								{@const bal = row.currentBalanceMinor}
 								<tr class="hover:bg-surface-container-low">
 									<td class="px-gutter-md py-gutter-sm">
@@ -501,6 +514,13 @@
 					</tbody>
 				</table>
 			</div>
+			<PaginationBar
+				totalItems={visibleParties.length}
+				bind:page={partyPage}
+				bind:pageSize={partyPageSize}
+				pageSizes={[10, 15, 25, 50]}
+				itemLabel="accounts"
+			/>
 		</section>
 	</div>
 
@@ -704,7 +724,7 @@
 									</td>
 								</tr>
 							{:else}
-								{#each statementEntries as entry (entry.id)}
+								{#each statementPageSlice.items as entry (entry.id)}
 									<tr>
 										<td class="tabular-mono px-gutter-sm py-2 text-mono-sm text-on-surface-variant">
 											{formatInvoiceDate(entry.createdAt)}
@@ -729,6 +749,13 @@
 							{/if}
 						</tbody>
 					</table>
+					<PaginationBar
+						totalItems={statementEntries.length}
+						bind:page={statementPage}
+						bind:pageSize={statementPageSize}
+						pageSizes={[10, 15, 25, 50]}
+						itemLabel="entries"
+					/>
 				</div>
 			{/if}
 		</DialogContent>

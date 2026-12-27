@@ -12,6 +12,8 @@
 	import X from '@lucide/svelte/icons/x';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import MetricCharts from '$lib/components/metric-charts.svelte';
+	import PaginationBar from '$lib/components/pagination-bar.svelte';
+	import { paginateItems } from '$lib/components/pagination';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import {
@@ -65,6 +67,8 @@
 	let loading = $state(true);
 	let offlineNotice = $state(false);
 	let expandedId = $state<string | null>(null);
+	let activityPage = $state(1);
+	let activityPageSize = $state(10);
 	let stateHydrated = $state(false);
 	let customDashboards = $state<CustomDashboardView[]>([]);
 	let activeDashId = $state<string>('default');
@@ -141,6 +145,7 @@
 
 	let activeProducts = $derived(products.filter((p) => !p.deletedAt));
 	let activeInvoices = $derived(invoices.filter((inv) => !inv.deletedAt));
+	let activityPageSlice = $derived(paginateItems(activeInvoices, activityPage, activityPageSize));
 
 	let reversedInvoiceIds = $derived(
 		new Set(activeInvoices.map((i) => i.reversalOfId).filter((id): id is string => Boolean(id)))
@@ -691,7 +696,7 @@
 					</p>
 				</div>
 				<span class="tabular-mono text-mono-sm text-on-surface-variant">
-					{Math.min(activeInvoices.length, 8)} / {activeInvoices.length}
+					{activeInvoices.length} total
 				</span>
 			</div>
 
@@ -721,7 +726,7 @@
 								</td>
 							</tr>
 						{:else}
-							{#each activeInvoices.slice(0, 8) as inv (inv.id)}
+							{#each activityPageSlice.items as inv (inv.id)}
 								{@const isOpen = expandedId === inv.id}
 								{@const isReversedOriginal = reversedInvoiceIds.has(inv.id)}
 								<tr
@@ -796,6 +801,13 @@
 					</tbody>
 				</table>
 			</div>
+			<PaginationBar
+				totalItems={activeInvoices.length}
+				bind:page={activityPage}
+				bind:pageSize={activityPageSize}
+				pageSizes={[10, 25, 50]}
+				itemLabel="bills"
+			/>
 		</section>
 		{/if}
 	</div>

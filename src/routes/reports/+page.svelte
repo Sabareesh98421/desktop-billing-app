@@ -7,6 +7,8 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import AppShell from '$lib/components/app-shell.svelte';
 	import MetricCharts from '$lib/components/metric-charts.svelte';
+	import PaginationBar from '$lib/components/pagination-bar.svelte';
+	import { paginateItems } from '$lib/components/pagination';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import type { Invoice, Product, StockMovement, TaxSettings } from '$lib/domain';
@@ -38,6 +40,8 @@
 
 	let reportOption = $state<MonthlyReportOption>('combined');
 	let selectedMonth = $state<string>(toMonthKey(new Date()));
+	let registerPage = $state(1);
+	let registerPageSize = $state(15);
 	let loading = $state(true);
 	let offlineNotice = $state(false);
 	let exportFeedback = $state('');
@@ -46,6 +50,16 @@
 
 	let analytics = $derived(computeReportsAnalytics(products, invoices));
 	let monthly = $derived(computeMonthlyReport(products, invoices, stockMovements, selectedMonth));
+	let salesPageSlice = $derived(paginateItems(monthly.salesRows, registerPage, registerPageSize));
+	let purchasePageSlice = $derived(paginateItems(monthly.purchaseRows, registerPage, registerPageSize));
+	let combinedPageSlice = $derived(paginateItems(monthly.combinedRows, registerPage, registerPageSize));
+	let activeRegisterCount = $derived(
+		reportOption === 'sales'
+			? monthly.salesRows.length
+			: reportOption === 'purchase'
+				? monthly.purchaseRows.length
+				: monthly.combinedRows.length
+	);
 	let lang = $derived(getAppLanguage());
 
 	let okPct = $derived(
@@ -227,7 +241,10 @@
 						<button
 							type="button"
 							aria-pressed={reportOption === opt.id}
-							onclick={() => (reportOption = opt.id as MonthlyReportOption)}
+							onclick={() => {
+								reportOption = opt.id as MonthlyReportOption;
+								registerPage = 1;
+							}}
 							class="cursor-pointer rounded-sm px-gutter-md py-1.5 text-label-sm font-semibold transition-colors {reportOption ===
 							opt.id
 								? 'bg-primary text-on-primary'
@@ -247,13 +264,17 @@
 					id="report-month-input"
 					type="month"
 					bind:value={selectedMonth}
+					onchange={() => (registerPage = 1)}
 					class="tabular-mono h-9 rounded-sm border border-outline-variant bg-surface px-gutter-sm text-mono-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
 				/>
 				<div class="flex flex-wrap items-center gap-1">
 					{#each quickMonths as mk (mk)}
 						<button
 							type="button"
-							onclick={() => (selectedMonth = mk)}
+							onclick={() => {
+								selectedMonth = mk;
+								registerPage = 1;
+							}}
 							class="cursor-pointer rounded-sm border px-2 py-1 text-label-sm font-medium transition-colors {selectedMonth ===
 							mk
 								? 'border-primary bg-primary-tint text-on-primary-tint'
@@ -416,7 +437,10 @@
 					<tbody class="divide-y divide-outline-variant">
 						{#each monthly.sixMonthSeries as pt (pt.monthKey)}
 							<tr
-								onclick={() => (selectedMonth = pt.monthKey)}
+								onclick={() => {
+									selectedMonth = pt.monthKey;
+									registerPage = 1;
+								}}
 								class="cursor-pointer transition-colors hover:bg-surface-container-low {pt.monthKey ===
 								monthly.monthKey
 									? 'bg-primary-tint/35 font-semibold'
@@ -496,7 +520,7 @@
 									</td>
 								</tr>
 							{:else}
-								{#each monthly.salesRows as row (row.id)}
+								{#each salesPageSlice.items as row (row.id)}
 									<tr class="hover:bg-surface-container-low">
 										<td class="tabular-mono px-gutter-md py-gutter-sm text-mono-sm text-on-surface-variant">
 											{formatInvoiceDate(row.dateIso)}
@@ -542,7 +566,7 @@
 									</td>
 								</tr>
 							{:else}
-								{#each monthly.purchaseRows as row (row.id)}
+								{#each purchasePageSlice.items as row (row.id)}
 									<tr class="hover:bg-surface-container-low">
 										<td class="tabular-mono px-gutter-md py-gutter-sm text-mono-sm text-on-surface-variant">
 											{formatInvoiceDate(row.dateIso)}
@@ -586,7 +610,7 @@
 									</td>
 								</tr>
 							{:else}
-								{#each monthly.combinedRows as row (row.id)}
+								{#each combinedPageSlice.items as row (row.id)}
 									<tr class="hover:bg-surface-container-low">
 										<td class="px-gutter-md py-gutter-sm">
 											{#if row.kind === 'sale'}
@@ -617,6 +641,13 @@
 					</table>
 				{/if}
 			</div>
+			<PaginationBar
+				totalItems={activeRegisterCount}
+				bind:page={registerPage}
+				bind:pageSize={registerPageSize}
+				pageSizes={[10, 15, 25, 50]}
+				itemLabel="records"
+			/>
 		</section>
 
 		<!-- Overall Sales Trend & Top SKUs Metric Charts -->
@@ -645,6 +676,13 @@
 					<div style={`width: ${outPct}%`} class="h-full bg-error"></div>
 				{/if}
 			</div>
+			<PaginationBar
+				totalItems={activeRegisterCount}
+				bind:page={registerPage}
+				bind:pageSize={registerPageSize}
+				pageSizes={[10, 15, 25, 50]}
+				itemLabel="records"
+			/>
 		</section>
 	</div>
 </AppShell>

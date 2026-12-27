@@ -28,6 +28,24 @@ export {
 export { buildSvpPdfBadgeOps, getActiveBrandLogoSrc, renderSvpLogoSvg } from './brand-logo';
 
 export {
+	CHEAT_SHEET_SHORTCUT_OPTIONS,
+	autoAssignUniqueCheatCodes,
+	defaultCheatSheetConfig,
+	isValidCheatCode,
+	loadCheatSheetConfig,
+	matchesCheatSheetShortcut,
+	normalizeCheatCode,
+	saveCheatSheetConfig,
+	searchProductsWithCheatSheet,
+	setProductCheatEntry,
+	type CheatSheetConfig,
+	type CheatSheetMutationResult,
+	type CheatSheetShortcutKey,
+	type ProductCheatEntry,
+	type ProductWithCheatMeta
+} from './cheat-sheet';
+
+export {
 	buildEstimationBill,
 	deleteEstimation,
 	estimationToBillDraft,

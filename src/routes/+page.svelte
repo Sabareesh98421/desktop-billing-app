@@ -11,6 +11,8 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
 	import AppShell from '$lib/components/app-shell.svelte';
+	import PaginationBar from '$lib/components/pagination-bar.svelte';
+	import { paginateItems } from '$lib/components/pagination';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -54,10 +56,12 @@
 
 	let activeProductId = $state<string | null>(null);
 	let expandedRowId = $state<string | null>(null);
+	let catalogPage = $state(1);
+	let catalogPageSize = $state(15);
 	let movements = $state<StockMovement[]>([]);
 	let movementsLoading = $state(false);
-	let movementPage = $state(0);
-	const MOVEMENT_PAGE_SIZE = 5;
+	let movementPage = $state(1);
+	let movementPageSize = $state(5);
 
 	let movementSeq = 0;
 
@@ -85,6 +89,8 @@
 		});
 	});
 
+	let catalogPageSlice = $derived(paginateItems(visibleProducts, catalogPage, catalogPageSize));
+
 	let activeProduct = $derived(
 		visibleProducts.find((p) => p.id === activeProductId) ?? visibleProducts[0] ?? null
 	);
@@ -92,16 +98,13 @@
 	let lowCount = $derived(products.filter((p) => getStockStatus(p) === 'Low').length);
 	let outCount = $derived(products.filter((p) => getStockStatus(p) === 'Out').length);
 
-	let pagedMovements = $derived(
-		movements.slice(movementPage * MOVEMENT_PAGE_SIZE, (movementPage + 1) * MOVEMENT_PAGE_SIZE)
-	);
-	let totalMovementPages = $derived(Math.max(1, Math.ceil(movements.length / MOVEMENT_PAGE_SIZE)));
+	let movementPageSlice = $derived(paginateItems(movements, movementPage, movementPageSize));
 
 	$effect(() => {
 		const id = activeProduct?.id;
 		if (!id) {
 			movements = [];
-			movementPage = 0;
+			movementPage = 1;
 			return;
 		}
 		void fetchMovements(id);
@@ -110,7 +113,7 @@
 	async function fetchMovements(productId: string) {
 		const seq = ++movementSeq;
 		movementsLoading = true;
-		movementPage = 0;
+		movementPage = 1;
 		const res = await listStockMovements(productId);
 		if (seq !== movementSeq) return;
 		movementsLoading = false;
@@ -302,6 +305,7 @@
 	function clearFilters() {
 		searchQuery = '';
 		statusFilter = 'All';
+		catalogPage = 1;
 	}
 
 	function selectRow(id: string) {
@@ -395,6 +399,7 @@
 							value={searchQuery}
 							oninput={(e) => {
 								searchQuery = e.currentTarget.value;
+								catalogPage = 1;
 							}}
 						/>
 					</div>
@@ -423,7 +428,10 @@
 							<button
 								type="button"
 								aria-pressed={statusFilter === tab.id}
-								onclick={() => (statusFilter = tab.id as 'All' | 'Low' | 'Out')}
+								onclick={() => {
+									statusFilter = tab.id as 'All' | 'Low' | 'Out';
+									catalogPage = 1;
+								}}
 								class="cursor-pointer rounded-sm border px-2 py-0.5 text-label-sm font-semibold transition-colors {statusFilter ===
 								tab.id
 									? 'border-primary/20 bg-primary-tint text-on-primary-tint'
@@ -475,7 +483,7 @@
 								</tr>
 							</thead>
 							<tbody class="divide-y divide-outline-variant">
-								{#each visibleProducts as product (product.id)}
+								{#each catalogPageSlice.items as product (product.id)}
 									{@const status = getStockStatus(product)}
 									{@const isSelected = activeProduct?.id === product.id}
 									{@const isExpanded = expandedRowId === product.id}
@@ -553,6 +561,14 @@
 							</tbody>
 						</table>
 					</div>
+					<PaginationBar
+						totalItems={visibleProducts.length}
+						bind:page={catalogPage}
+						bind:pageSize={catalogPageSize}
+						pageSizes={[10, 15, 25, 50]}
+						itemLabel="SKUs"
+						compact={true}
+					/>
 				{/if}
 			</section>
 
@@ -645,11 +661,7 @@
 						<div class="flex items-center justify-between">
 							<h3 class="font-heading text-title-md font-semibold text-on-surface">{tr('inventory.movementHistory')}</h3>
 							<span class="tabular-mono text-mono-sm text-on-surface-variant">
-								{#if movements.length === 0}
-									0
-								{:else}
-									{movementPage * MOVEMENT_PAGE_SIZE + 1}–{Math.min((movementPage + 1) * MOVEMENT_PAGE_SIZE, movements.length)} / {movements.length}
-								{/if}
+								{movements.length} total
 							</span>
 						</div>
 						<div class="overflow-hidden rounded-card border border-outline-variant">
@@ -670,14 +682,14 @@
 												{tr('inventory.loadingMovements')}
 											</td>
 										</tr>
-									{:else if pagedMovements.length === 0}
+									{:else if movementPageSlice.items.length === 0}
 										<tr>
 											<td colspan={5} class="px-gutter-md py-gutter-md text-center text-body-sm text-on-surface-variant">
 												No stock movements recorded yet for {activeProduct.sku}. Click <strong>Stock In</strong> above to record opening stock.
 											</td>
 										</tr>
 									{:else}
-										{#each pagedMovements as move (move.id)}
+										{#each movementPageSlice.items as move (move.id)}
 											<tr>
 												<td class="tabular-mono px-gutter-md py-2 text-mono-sm text-on-surface-variant whitespace-nowrap">
 													{formatMoveDate(move.createdAt)}
@@ -704,31 +716,14 @@
 									{/if}
 								</tbody>
 							</table>
+							<PaginationBar
+								totalItems={movements.length}
+								bind:page={movementPage}
+								bind:pageSize={movementPageSize}
+								pageSizes={[5, 10, 25]}
+								itemLabel="movements"
+							/>
 						</div>
-						{#if movements.length > MOVEMENT_PAGE_SIZE}
-							<div class="flex items-center justify-end gap-gutter-sm pt-1">
-								<Button
-									type="button"
-									size="sm"
-									variant="outline"
-									class="h-7 rounded-sm px-gutter-sm text-label-sm"
-									disabled={movementPage === 0}
-									onclick={() => (movementPage = Math.max(0, movementPage - 1))}
-								>
-									{tr('common.previous')}
-								</Button>
-								<Button
-									type="button"
-									size="sm"
-									variant="outline"
-									class="h-7 rounded-sm px-gutter-sm text-label-sm"
-									disabled={movementPage >= totalMovementPages - 1}
-									onclick={() => (movementPage = Math.min(totalMovementPages - 1, movementPage + 1))}
-								>
-									{tr('common.next')}
-								</Button>
-							</div>
-						{/if}
 					</div>
 				{:else}
 					<div class="flex flex-col items-center justify-center py-gutter-xl text-center">

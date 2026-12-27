@@ -7,25 +7,31 @@
 	import Database from '@lucide/svelte/icons/database';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import HardDriveDownload from '@lucide/svelte/icons/hard-drive-download';
+	import Keyboard from '@lucide/svelte/icons/keyboard';
 	import Mail from '@lucide/svelte/icons/mail';
 	import Percent from '@lucide/svelte/icons/percent';
+	import Pin from '@lucide/svelte/icons/pin';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Printer from '@lucide/svelte/icons/printer';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Save from '@lucide/svelte/icons/save';
+	import Search from '@lucide/svelte/icons/search';
 	import Send from '@lucide/svelte/icons/send';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Upload from '@lucide/svelte/icons/upload';
+	import WandSparkles from '@lucide/svelte/icons/wand-sparkles';
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import AppShell from '$lib/components/app-shell.svelte';
+	import PaginationBar from '$lib/components/pagination-bar.svelte';
+	import { paginateItems } from '$lib/components/pagination';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import type { AuthStatus, AuthUser, IssuedOtp, NotificationSettings, TaxSettings, UserRole } from '$lib/domain';
+	import type { AuthStatus, AuthUser, IssuedOtp, NotificationSettings, Product, TaxSettings, UserRole } from '$lib/domain';
 	import { tryAsync } from '$lib/errors';
 	import { createUser, getAuthStatus, issueOtpForUser, listUsers } from '$lib/features/auth';
 	import {
@@ -40,17 +46,25 @@
 		type SqliteHealthReport
 	} from '$lib/features/backup';
 	import {
+		CHEAT_SHEET_SHORTCUT_OPTIONS,
 		PAPER_FORMAT_OPTIONS,
+		autoAssignUniqueCheatCodes,
 		buildEscPosReceiptBytes,
 		buildTestPrintInvoice,
+		defaultCheatSheetConfig,
 		defaultPrinterPreferences,
 		downloadBlobFile,
 		listInvoices,
 		listSystemPrinters,
+		loadCheatSheetConfig,
 		loadPrinterPreferences,
 		printInvoiceDocument,
 		printRawReceipt,
+		saveCheatSheetConfig,
 		savePrinterPreferences,
+		setProductCheatEntry,
+		type CheatSheetConfig,
+		type CheatSheetShortcutKey,
 		type PrintPaperFormat,
 		type PrinterPreferences,
 		type SystemPrinter
@@ -99,10 +113,20 @@
 		type LocalAiEnvironment
 	} from '$lib/features/settings';
 
-	type SettingsTab = 'general' | 'tax' | 'printer' | 'alerts' | 'technical';
+	type SettingsTab = 'general' | 'cheatsheet' | 'tax' | 'printer' | 'alerts' | 'technical';
 
 	let activeTab = $state<SettingsTab>('general');
 	let general = $state<GeneralPreferences>(defaultGeneralPreferences());
+	let cheatSheet = $state<CheatSheetConfig>(defaultCheatSheetConfig());
+	let cheatProducts = $state<Product[]>([]);
+	let cheatQuery = $state('');
+	let cheatFilter = $state<'all' | 'mapped' | 'unmapped' | 'pinned'>('all');
+	let cheatPage = $state(1);
+	let cheatPageSize = $state(15);
+	let cheatError = $state('');
+	let cheatSuccess = $state('');
+	let usersPage = $state(1);
+	let usersPageSize = $state(10);
 	let logoUploading = $state(false);
 	let logoError = $state('');
 	let logoSuccess = $state('');
@@ -185,6 +209,24 @@
 		)
 	);
 
+	let filteredCheatProducts = $derived.by(() => {
+		const q = cheatQuery.trim().toLowerCase();
+		return cheatProducts.filter((p) => {
+			const entry = cheatSheet.entries[p.id];
+			if (cheatFilter === 'mapped' && !entry) return false;
+			if (cheatFilter === 'unmapped' && entry) return false;
+			if (cheatFilter === 'pinned' && !entry?.pinned) return false;
+			if (!q) return true;
+			return (
+				p.name.toLowerCase().includes(q) ||
+				p.sku.toLowerCase().includes(q) ||
+				(entry?.code.toLowerCase().includes(q) ?? false)
+			);
+		});
+	});
+	let cheatPageSlice = $derived(paginateItems(filteredCheatProducts, cheatPage, cheatPageSize));
+	let usersPageSlice = $derived(paginateItems(authUsers, usersPage, usersPageSize));
+
 	$effect(() => {
 		if (!stateHydrated) return;
 		savePageState('settings', {
@@ -216,6 +258,7 @@
 		previewInterstate = savedUi.previewInterstate;
 
 		general = loadGeneralPreferences();
+		cheatSheet = loadCheatSheetConfig();
 		printerPrefs = loadPrinterPreferences();
 		emergencyBillCount = loadEmergencyOfflineBills().length;
 		applyGeneralPreferences(general);
@@ -224,7 +267,14 @@
 		}
 		const syncTabFromHash = () => {
 			const h = window.location.hash.replace('#', '');
-			if (h === 'tax' || h === 'alerts' || h === 'general' || h === 'printer' || h === 'technical') {
+			if (
+				h === 'tax' ||
+				h === 'alerts' ||
+				h === 'general' ||
+				h === 'printer' ||
+				h === 'technical' ||
+				h === 'cheatsheet'
+			) {
 				activeTab = h;
 			} else {
 				activeTab = savedUi.activeTab;
@@ -256,13 +306,17 @@
 	async function load() {
 		loading = true;
 		offlineNotice = false;
-		const [taxRes, notifRes, authRes, healthRes] = await Promise.all([
+		const [taxRes, notifRes, authRes, healthRes, prodRes] = await Promise.all([
 			getTaxSettings(),
 			getNotificationSettings(),
 			getAuthStatus(),
-			getSqliteHealthReport()
+			getSqliteHealthReport(),
+			listProducts()
 		]);
 		loading = false;
+		if (prodRes.ok) {
+			cheatProducts = prodRes.data;
+		}
 		if (healthRes.ok) {
 			sqliteHealth = healthRes.data;
 		}
@@ -333,6 +387,48 @@
 		general = { ...general, brandLogoDataUrl: '', brandLogoMeta: null };
 		saveGeneralPreferences(general);
 		logoSuccess = 'Restored default SVP brand logo.';
+	}
+
+	function updateCheatSheetShortcut(key: CheatSheetShortcutKey) {
+		cheatSheet = { ...cheatSheet, shortcutKey: key };
+		saveCheatSheetConfig(cheatSheet);
+		cheatError = '';
+		cheatSuccess = `Billing Cheat Sheet shortcut updated to ${key}.`;
+	}
+
+	function toggleCheatSheetBar() {
+		cheatSheet = { ...cheatSheet, showBarInBilling: !cheatSheet.showBarInBilling };
+		saveCheatSheetConfig(cheatSheet);
+		cheatError = '';
+		cheatSuccess = cheatSheet.showBarInBilling
+			? 'Cheat Sheet shortcut button enabled in Billing.'
+			: 'Cheat Sheet shortcut button hidden in Billing.';
+	}
+
+	function handleSaveProductCheat(productId: string, code: string, quickQty: number, pinned: boolean) {
+		cheatError = '';
+		cheatSuccess = '';
+		const res = setProductCheatEntry(cheatSheet, cheatProducts, productId, code, quickQty, pinned);
+		if (!res.ok) {
+			cheatError = res.error;
+			return;
+		}
+		cheatSheet = res.config;
+		saveCheatSheetConfig(cheatSheet);
+		cheatSuccess = code.trim()
+			? `Saved unique code "${res.config.entries[productId]?.code ?? ''}".`
+			: 'Removed cheat code for product.';
+	}
+
+	function handleAutoAssignCheatCodes() {
+		cheatError = '';
+		const res = autoAssignUniqueCheatCodes(cheatSheet, cheatProducts);
+		cheatSheet = res.config;
+		saveCheatSheetConfig(cheatSheet);
+		cheatSuccess =
+			res.assignedCount > 0
+				? `Auto-assigned ${res.assignedCount} unique cheat code(s). Existing codes were preserved.`
+				: 'All products already have unique cheat codes assigned.';
 	}
 
 	function updatePrinter<K extends keyof PrinterPreferences>(key: K, value: PrinterPreferences[K]) {
@@ -808,6 +904,24 @@
 				<button
 					type="button"
 					role="tab"
+					aria-selected={activeTab === 'cheatsheet'}
+					onclick={() => {
+						activeTab = 'cheatsheet';
+						if (typeof window !== 'undefined') window.location.hash = 'cheatsheet';
+						saveMessage = '';
+						saveError = '';
+					}}
+					class="inline-flex min-h-11 cursor-pointer items-center gap-gutter-xs border-b-2 px-gutter-xs text-label-lg whitespace-nowrap transition-colors {activeTab ===
+					'cheatsheet'
+						? 'border-primary font-semibold text-primary'
+						: 'border-transparent text-on-surface-variant hover:text-on-surface'}"
+				>
+					<Keyboard class="size-4" />
+					Cheat Sheet
+				</button>
+				<button
+					type="button"
+					role="tab"
 					aria-selected={activeTab === 'tax'}
 					onclick={() => {
 						activeTab = 'tax';
@@ -1117,6 +1231,240 @@
 								</Button>
 							</div>
 						</div>
+					</div>
+				</section>
+			</div>
+
+		<!-- TAB: QUICK PRODUCT CHEAT SHEET (#65) -->
+		{:else if activeTab === 'cheatsheet'}
+			<div class="max-w-5xl space-y-gutter-lg">
+				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="flex flex-wrap items-start justify-between gap-gutter-md">
+						<div>
+							<div class="flex flex-wrap items-center gap-gutter-sm">
+								<Keyboard class="size-4 text-primary" aria-hidden="true" />
+								<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+									Billing Quick Product Cheat Sheet
+								</h2>
+								<Badge class="bg-primary-tint text-on-primary-tint">
+									{Object.keys(cheatSheet.entries).length} / {cheatProducts.length} mapped
+								</Badge>
+							</div>
+							<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
+								Assign a short, guaranteed-unique code (e.g., <span class="tabular-mono">1</span>, <span class="tabular-mono">W1</span>, <span class="tabular-mono">P25</span>) per product for instant Billing entry via keyboard shortcut. Scales to thousands of SKUs.
+							</p>
+						</div>
+						<Button
+							type="button"
+							size="sm"
+							class="rounded-sm"
+							onclick={handleAutoAssignCheatCodes}
+						>
+							<WandSparkles class="size-4" />
+							Auto-Assign Unique Codes
+						</Button>
+					</div>
+
+					<div class="grid gap-gutter-md sm:grid-cols-2">
+						<div class="space-y-gutter-xs">
+							<Label for="cheatsheet-shortcut-select">Billing Shortcut Key</Label>
+							<select
+								id="cheatsheet-shortcut-select"
+								value={cheatSheet.shortcutKey}
+								onchange={(e) =>
+									updateCheatSheetShortcut(e.currentTarget.value as CheatSheetShortcutKey)}
+								class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md text-on-surface focus:border-primary focus:outline-none"
+							>
+								{#each CHEAT_SHEET_SHORTCUT_OPTIONS as opt (opt.value)}
+									<option value={opt.value}>{opt.label}</option>
+								{/each}
+							</select>
+							<p class="text-label-sm text-on-surface-variant">
+								Press <kbd class="tabular-mono rounded-xs border border-outline-variant bg-surface-container px-1">{cheatSheet.shortcutKey}</kbd> on the Billing Counter to open &amp; focus the Quick Cheat Sheet immediately.
+							</p>
+						</div>
+
+						<div class="flex flex-col justify-end space-y-gutter-xs">
+							<Label>Billing Toolbar Button</Label>
+							<Button
+								type="button"
+								size="sm"
+								variant={cheatSheet.showBarInBilling ? 'default' : 'outline'}
+								aria-pressed={cheatSheet.showBarInBilling}
+								class="h-10 justify-start rounded-sm"
+								onclick={toggleCheatSheetBar}
+							>
+								{cheatSheet.showBarInBilling
+									? `Visible in Billing (${cheatSheet.shortcutKey} button)`
+									: 'Hidden in Billing toolbar (shortcut still works)'}
+							</Button>
+						</div>
+					</div>
+
+					{#if cheatError}
+						<div class="rounded-sm border border-error bg-error-container px-gutter-md py-gutter-sm text-body-sm text-on-error-container" role="alert">
+							{cheatError}
+						</div>
+					{/if}
+					{#if cheatSuccess}
+						<div class="rounded-sm border border-success bg-success-container px-gutter-md py-gutter-sm text-body-sm text-on-success-container" role="status">
+							{cheatSuccess}
+						</div>
+					{/if}
+
+					<!-- Search & Filter Bar -->
+					<div class="flex flex-col justify-between gap-gutter-sm sm:flex-row sm:items-center">
+						<div class="relative flex-1 sm:max-w-md">
+							<Search class="pointer-events-none absolute top-1/2 left-gutter-sm size-4 -translate-y-1/2 text-on-surface-variant" aria-hidden="true" />
+							<Input
+								type="search"
+								placeholder="Filter by product name, SKU, or cheat code…"
+								class="rounded-sm pl-9"
+								value={cheatQuery}
+								oninput={(e) => {
+									cheatQuery = e.currentTarget.value;
+									cheatPage = 1;
+								}}
+							/>
+						</div>
+						<div class="inline-flex rounded-sm border border-outline-variant bg-surface-container-low p-0.5" role="group" aria-label="Filter cheat sheet products">
+							{#each [
+								{ id: 'all', label: 'All' },
+								{ id: 'mapped', label: 'Mapped' },
+								{ id: 'unmapped', label: 'Unmapped' },
+								{ id: 'pinned', label: 'Pinned' }
+							] as tab (tab.id)}
+								<button
+									type="button"
+									aria-pressed={cheatFilter === tab.id}
+									onclick={() => {
+										cheatFilter = tab.id as 'all' | 'mapped' | 'unmapped' | 'pinned';
+										cheatPage = 1;
+									}}
+									class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {cheatFilter ===
+									tab.id
+										? 'bg-primary text-on-primary'
+										: 'text-on-surface-variant hover:text-on-surface'}"
+								>
+									{tab.label}
+								</button>
+							{/each}
+						</div>
+					</div>
+
+					<!-- Paginated Product Cheat-Sheet Mapping Table -->
+					<div class="overflow-hidden rounded-card border border-outline-variant">
+						<div class="overflow-x-auto">
+							<table class="w-full border-collapse text-left">
+								<thead class="border-b border-outline-variant bg-surface-container-low">
+									<tr>
+										<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Product &amp; SKU</th>
+										<th scope="col" class="w-40 px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">Unique Code</th>
+										<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Quick Qty</th>
+										<th scope="col" class="w-28 px-gutter-md py-2 text-center text-label-sm font-semibold text-on-surface-variant uppercase">Pin Top</th>
+										<th scope="col" class="w-20 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">Clear</th>
+									</tr>
+								</thead>
+								<tbody class="divide-y divide-outline-variant">
+									{#if cheatPageSlice.items.length === 0}
+										<tr>
+											<td colspan={5} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
+												{cheatProducts.length === 0
+													? 'Add products in Inventory first to configure their Billing cheat codes.'
+													: 'No products match the current filter.'}
+											</td>
+										</tr>
+									{:else}
+										{#each cheatPageSlice.items as p (p.id)}
+											{@const entry = cheatSheet.entries[p.id]}
+											<tr class="hover:bg-surface-container-low">
+												<td class="px-gutter-md py-2">
+													<div class="text-body-sm font-semibold text-on-surface">{p.name}</div>
+													<div class="tabular-mono text-mono-sm text-on-surface-variant">
+														{p.sku} · ₹{formatMinorUnits(p.unitPriceMinor)} / {p.unit}
+													</div>
+												</td>
+												<td class="px-gutter-md py-2">
+													<input
+														type="text"
+														maxlength={12}
+														aria-label={`Unique cheat code for ${p.name}`}
+														placeholder="e.g. 1 or W1"
+														value={entry?.code ?? ''}
+														onchange={(e) => {
+															const nextVal = e.currentTarget.value;
+															handleSaveProductCheat(
+																p.id,
+																nextVal,
+																entry?.quickQty ?? 1,
+																entry?.pinned ?? false
+															);
+															e.currentTarget.value = cheatSheet.entries[p.id]?.code ?? '';
+														}}
+														class="tabular-mono h-8 w-full rounded-sm border border-outline-variant bg-surface px-2 text-mono-sm font-semibold uppercase text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+													/>
+												</td>
+												<td class="px-gutter-md py-2 text-right">
+													<input
+														type="number"
+														min={1}
+														max={10000}
+														disabled={!entry}
+														aria-label={`Quick quantity for ${p.name}`}
+														value={entry?.quickQty ?? 1}
+														onchange={(e) => {
+															if (!entry) return;
+															handleSaveProductCheat(
+																p.id,
+																entry.code,
+																Number(e.currentTarget.value) || 1,
+																entry.pinned
+															);
+														}}
+														class="tabular-mono h-8 w-20 rounded-sm border border-outline-variant bg-surface px-2 text-right text-mono-sm text-on-surface disabled:opacity-45"
+													/>
+												</td>
+												<td class="px-gutter-md py-2 text-center">
+													<button
+														type="button"
+														disabled={!entry}
+														aria-pressed={Boolean(entry?.pinned)}
+														aria-label={`Pin ${p.name} to top of cheat sheet`}
+														onclick={() => {
+															if (!entry) return;
+															handleSaveProductCheat(p.id, entry.code, entry.quickQty, !entry.pinned);
+														}}
+														class="inline-flex h-8 cursor-pointer items-center gap-1 rounded-sm border px-2 text-label-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 {entry?.pinned
+															? 'border-primary bg-primary-tint text-on-primary-tint'
+															: 'border-outline-variant bg-surface text-on-surface-variant hover:text-on-surface'}"
+													>
+														<Pin class="size-3.5" aria-hidden="true" />
+														{entry?.pinned ? 'Pinned' : 'Pin'}
+													</button>
+												</td>
+												<td class="px-gutter-md py-2 text-right">
+													<button
+														type="button"
+														disabled={!entry}
+														aria-label={`Clear cheat code for ${p.name}`}
+														onclick={() => handleSaveProductCheat(p.id, '', 1, false)}
+														class="inline-flex size-8 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-error-container hover:text-error disabled:cursor-not-allowed disabled:opacity-35"
+													>
+														<Trash2 class="size-4" aria-hidden="true" />
+													</button>
+												</td>
+											</tr>
+										{/each}
+									{/if}
+								</tbody>
+							</table>
+						</div>
+						<PaginationBar
+							totalItems={filteredCheatProducts.length}
+							bind:page={cheatPage}
+							bind:pageSize={cheatPageSize}
+							itemLabel="products"
+						/>
 					</div>
 				</section>
 			</div>
@@ -1506,7 +1854,7 @@
 									</tr>
 								</thead>
 								<tbody class="divide-y divide-outline-variant">
-									{#each authUsers as u (u.id)}
+									{#each usersPageSlice.items as u (u.id)}
 										<tr>
 											<td class="px-gutter-md py-2 text-body-sm font-medium text-on-surface">{u.name}</td>
 											<td class="tabular-mono px-gutter-md py-2 text-mono-sm text-on-surface-variant">{u.mobile}</td>
@@ -1527,6 +1875,13 @@
 									{/each}
 								</tbody>
 							</table>
+							<PaginationBar
+								totalItems={authUsers.length}
+								bind:page={usersPage}
+								bind:pageSize={usersPageSize}
+								pageSizes={[10, 25, 50]}
+								itemLabel="users"
+							/>
 						</div>
 					{/if}
 

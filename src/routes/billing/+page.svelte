@@ -3,9 +3,12 @@
 	import ArrowRightLeft from '@lucide/svelte/icons/arrow-right-left';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import CopyPlus from '@lucide/svelte/icons/copy-plus';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
+	import Keyboard from '@lucide/svelte/icons/keyboard';
 	import Pause from '@lucide/svelte/icons/pause';
 	import Phone from '@lucide/svelte/icons/phone';
+	import Pin from '@lucide/svelte/icons/pin';
 	import Printer from '@lucide/svelte/icons/printer';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import ScanBarcode from '@lucide/svelte/icons/scan-barcode';
@@ -34,6 +37,7 @@
 		clearActiveDraft,
 		createInvoice,
 		createParty,
+		defaultCheatSheetConfig,
 		deleteEstimation,
 		discardHeldBill,
 		downloadBlobFile,
@@ -47,9 +51,12 @@
 		listInvoices,
 		listParties,
 		loadActiveDraft,
+		loadCheatSheetConfig,
 		loadEstimations,
 		loadHeldBills,
 		loadPrinterPreferences,
+		matchesCheatSheetShortcut,
+		normalizeCheatCode,
 		printInvoiceDocument,
 		printRawReceipt,
 		resolveCustomerMatch,
@@ -58,8 +65,10 @@
 		saveActiveDraft,
 		saveEstimations,
 		saveHeldBills,
+		searchProductsWithCheatSheet,
 		type BillDocumentKind,
 		type BillDraft,
+		type CheatSheetConfig,
 		type EstimationBill,
 		type HeldBill
 	} from '$lib/features/billing';
@@ -98,6 +107,15 @@
 	let searchFocused = $state(false);
 	let activeResultIndex = $state(0);
 	let searchInput = $state<HTMLInputElement | null>(null);
+	let searchVisibleCount = $state(25);
+	let cheatSheet = $state<CheatSheetConfig>(defaultCheatSheetConfig());
+	let cheatSheetOpen = $state(false);
+	let cheatQuery = $state('');
+	let cheatInput = $state<HTMLInputElement | null>(null);
+	let cheatVisibleCount = $state(30);
+	let estVisibleCount = $state(20);
+	let invVisibleCount = $state(20);
+	let clonedFromBillNumber = $state<string | null>(null);
 	let cart = $state<CartLine[]>([]);
 	let heldBills = $state<HeldBill[]>([]);
 	let estimations = $state<EstimationBill[]>([]);
@@ -149,21 +167,20 @@
 		new Set(invoices.map((i) => i.reversalOfId).filter((id): id is string => Boolean(id)))
 	);
 
-	let matchingProducts = $derived.by(() => {
-		const q = productQuery.trim().toLowerCase();
+	let matchingProductItems = $derived.by(() => {
+		const q = productQuery.trim();
 		if (!q && !searchFocused) return [];
-		const matches = products.filter(
-			(p) => !q || p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)
-		);
-		if (q) {
-			matches.sort((a, b) => {
-				const aExact = a.sku.toLowerCase() === q ? 0 : 1;
-				const bExact = b.sku.toLowerCase() === q ? 0 : 1;
-				return aExact - bExact;
-			});
-		}
-		return matches.slice(0, 8);
+		return searchProductsWithCheatSheet(products, q, cheatSheet);
 	});
+	let visibleSearchItems = $derived(matchingProductItems.slice(0, searchVisibleCount));
+
+	let cheatSheetItems = $derived(
+		searchProductsWithCheatSheet(products, cheatQuery, cheatSheet)
+	);
+	let visibleCheatItems = $derived(cheatSheetItems.slice(0, cheatVisibleCount));
+	let mappedCheatCount = $derived(Object.keys(cheatSheet.entries).length);
+	let visibleEstimations = $derived(estimations.slice(0, estVisibleCount));
+	let visibleInvoices = $derived(invoices.slice(0, invVisibleCount));
 
 	let isWholeBillGst = $derived(taxSettings.gstScope === 'whole-bill' && taxMode !== 'none');
 
@@ -192,15 +209,23 @@
 	onMount(() => {
 		heldBills = loadHeldBills();
 		estimations = loadEstimations();
+		cheatSheet = loadCheatSheetConfig();
 		void loadAll();
 		const syncTax = async () => {
 			const taxRes = await getTaxSettings();
 			if (taxRes.ok) taxSettings = taxRes.data;
 		};
+		const syncCheatSheet = () => {
+			cheatSheet = loadCheatSheetConfig();
+		};
 		window.addEventListener('desktop-billing:tax-changed', syncTax);
+		window.addEventListener('desktop-billing:cheat-sheet-changed', syncCheatSheet);
+		window.addEventListener('storage', syncCheatSheet);
 		window.addEventListener('focus', syncTax);
 		return () => {
 			window.removeEventListener('desktop-billing:tax-changed', syncTax);
+			window.removeEventListener('desktop-billing:cheat-sheet-changed', syncCheatSheet);
+			window.removeEventListener('storage', syncCheatSheet);
 			window.removeEventListener('focus', syncTax);
 		};
 	});
@@ -297,10 +322,12 @@
 		}
 	}
 
-	function addToCart(product: Product) {
+	function addToCart(product: Product, addQty = 1) {
+		const step = Math.max(1, Math.trunc(addQty) || 1);
 		productQuery = '';
 		searchFocused = false;
 		activeResultIndex = 0;
+		searchVisibleCount = 25;
 		if (!isEstimationMode && product.stockOnHand <= 0) {
 			errorMessage = `${product.name} is out of stock. Add stock in Inventory first (or switch to Estimation Bill mode to quote it).`;
 			return;
@@ -308,16 +335,77 @@
 		errorMessage = '';
 		const existing = cart.find((c) => c.product.id === product.id);
 		if (existing) {
-			if (isEstimationMode || existing.quantity < product.stockOnHand) {
+			const nextQty = existing.quantity + step;
+			if (isEstimationMode || nextQty <= product.stockOnHand) {
 				cart = cart.map((c) =>
-					c.product.id === product.id ? { ...c, quantity: c.quantity + 1 } : c
+					c.product.id === product.id ? { ...c, quantity: nextQty } : c
 				);
 			} else {
 				errorMessage = `Only ${product.stockOnHand} ${product.unit} available in stock for ${product.name}.`;
 			}
 			return;
 		}
-		cart = [...cart, { product, quantity: 1 }];
+		if (!isEstimationMode && step > product.stockOnHand) {
+			cart = [...cart, { product, quantity: product.stockOnHand }];
+			errorMessage = `Added available ${product.stockOnHand} ${product.unit} for ${product.name} (quick qty ${step} exceeded stock).`;
+			return;
+		}
+		cart = [...cart, { product, quantity: step }];
+	}
+
+	function handleInfiniteScroll(
+		event: Event,
+		currentCount: number,
+		totalCount: number,
+		step: number,
+		setter: (next: number) => void
+	) {
+		if (currentCount >= totalCount) return;
+		const el = event.currentTarget as HTMLElement | null;
+		if (!el) return;
+		if (el.scrollTop + el.clientHeight >= el.scrollHeight - 48) {
+			setter(Math.min(totalCount, currentCount + step));
+		}
+	}
+
+	function toggleCheatSheet() {
+		cheatSheetOpen = !cheatSheetOpen;
+		if (cheatSheetOpen) {
+			cheatVisibleCount = 30;
+			setTimeout(() => cheatInput?.focus(), 0);
+		}
+	}
+
+	/**
+	 * Issue #60: Clone any past bill (posted/paid/reversed) into a BRAND-NEW bill draft.
+	 * Original bills are NEVER mutated in-place (preserves PII accountability & append-only audit trail).
+	 */
+	function handleUseAsNewBill(inv: Invoice) {
+		errorMessage = '';
+		successMessage = '';
+		const productMap = new Map(products.map((p) => [p.id, p]));
+		const resolved: CartLine[] = [];
+		let skippedCount = 0;
+		for (const line of inv.lines) {
+			const liveProduct = productMap.get(line.productId);
+			if (liveProduct) {
+				resolved.push({ product: liveProduct, quantity: Math.max(1, line.quantity) });
+			} else {
+				skippedCount += 1;
+			}
+		}
+		billMode = 'invoice';
+		customerName = inv.partyName;
+		customerPhone = partyContactById.get(inv.partyId) ?? '';
+		cart = resolved;
+		expandedLineId = null;
+		const billNo = formatInvoiceNumber(inv);
+		clonedFromBillNumber = billNo;
+		successMessage =
+			skippedCount > 0
+				? `Created NEW bill draft from ${billNo} (${skippedCount} removed SKU(s) skipped). Original bill remains unchanged — review customer & stock before saving.`
+				: `Created NEW bill draft from ${billNo}. Original bill remains immutable — edit customer or items and click Save Invoice (F9).`;
+		if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
 	}
 
 	function syncQuantityLive(productId: string, rawQty: string) {
@@ -394,6 +482,7 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
+		clonedFromBillNumber = null;
 		clearActiveDraft();
 		openEstimationDocument(est);
 		successMessage = `Estimation ${est.estimateNumber} saved (₹${formatMinorUnits(est.grandTotalMinor)}). No stock or ledger affected.`;
@@ -499,6 +588,7 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
+		clonedFromBillNumber = null;
 		clearActiveDraft();
 		await loadAll();
 		if (!errorMessage) {
@@ -613,6 +703,7 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
+		clonedFromBillNumber = null;
 		clearActiveDraft();
 		successMessage = tr('billing.billHeldNotice');
 	}
@@ -643,10 +734,15 @@
 	}
 
 	function handleKeys(event: KeyboardEvent) {
-		if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
 		if (document.querySelector('[role="dialog"]')) return;
 		const target = event.target as HTMLElement | null;
 		if (target?.id === 'quick-agent-input' || target?.hasAttribute('data-global-search')) return;
+		if (matchesCheatSheetShortcut(event, cheatSheet.shortcutKey)) {
+			event.preventDefault();
+			toggleCheatSheet();
+			return;
+		}
+		if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
 		if (event.key === 'F2') {
 			event.preventDefault();
 			searchFocused = true;
@@ -657,6 +753,8 @@
 		} else if (event.key === 'F9') {
 			event.preventDefault();
 			void handlePrimarySave();
+		} else if (event.key === 'Escape' && cheatSheetOpen) {
+			cheatSheetOpen = false;
 		}
 	}
 
@@ -763,6 +861,22 @@
 					{/each}
 				</div>
 
+				{#if cheatSheet.showBarInBilling}
+					<Button
+						type="button"
+						size="sm"
+						variant={cheatSheetOpen ? 'default' : 'outline'}
+						class="h-8 rounded-sm {cheatSheetOpen ? '' : 'bg-surface'}"
+						onclick={toggleCheatSheet}
+					>
+						<Keyboard class="size-3.5" />
+						<span>Cheat Sheet</span>
+						<kbd class="tabular-mono rounded-sm border border-outline-variant/60 bg-surface-container/80 px-1 text-mono-sm text-on-surface">
+							{cheatSheet.shortcutKey}
+						</kbd>
+					</Button>
+				{/if}
+
 				<span class="hidden text-body-sm text-on-surface-variant lg:inline">
 					<kbd class="tabular-mono rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 text-mono-sm">F2</kbd>
 					{tr('billing.addItem')}
@@ -804,6 +918,159 @@
 					</Button>
 				{/if}
 			</div>
+		{/if}
+
+		{#if clonedFromBillNumber}
+			<div
+				class="flex flex-wrap items-center justify-between gap-gutter-sm rounded-card border border-primary/30 bg-primary-tint/45 px-gutter-md py-gutter-sm text-body-sm text-on-primary-tint"
+				role="status"
+			>
+				<span>
+					<strong>New Bill Mode:</strong> Items copied from <span class="tabular-mono font-semibold">{clonedFromBillNumber}</span>.
+					Original bill remains immutable (no in-place edits).
+				</span>
+				<div class="flex items-center gap-gutter-xs">
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						class="h-7 rounded-sm bg-surface text-on-surface"
+						onclick={() => {
+							customerName = '';
+							customerPhone = '';
+						}}
+					>
+						Clear Customer
+					</Button>
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						class="h-7 rounded-sm bg-surface text-on-surface"
+						onclick={() => (clonedFromBillNumber = null)}
+					>
+						Dismiss
+					</Button>
+				</div>
+			</div>
+		{/if}
+
+		{#if cheatSheetOpen}
+			<section
+				aria-label="Quick Product Cheat Sheet"
+				class="rounded-card border border-primary/35 bg-surface shadow-xs"
+			>
+				<div class="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-outline-variant bg-surface-container-low px-gutter-md py-gutter-sm">
+					<div class="flex flex-wrap items-center gap-gutter-sm">
+						<Keyboard class="size-4 text-primary" aria-hidden="true" />
+						<h2 class="font-heading text-title-md font-semibold text-on-surface">
+							Quick Product Cheat Sheet
+						</h2>
+						<span class="tabular-mono rounded-sm bg-primary-tint px-1.5 py-0.5 text-mono-sm text-on-primary-tint">
+							{mappedCheatCount} codes · {cheatSheetItems.length} SKUs
+						</span>
+					</div>
+					<div class="flex flex-wrap items-center gap-gutter-xs">
+						<input
+							bind:this={cheatInput}
+							type="search"
+							autocomplete="off"
+							placeholder="Type unique code (e.g. 1, W1) + Enter…"
+							value={cheatQuery}
+							oninput={(e) => {
+								cheatQuery = e.currentTarget.value;
+								cheatVisibleCount = 30;
+							}}
+							onkeydown={(e) => {
+								if (e.key === 'Enter' && cheatSheetItems.length > 0) {
+									e.preventDefault();
+									const top = cheatSheetItems[0];
+									addToCart(top.product, top.entry?.quickQty ?? 1);
+									cheatQuery = '';
+									cheatVisibleCount = 30;
+								} else if (e.key === 'Escape') {
+									cheatSheetOpen = false;
+								}
+							}}
+							class="tabular-mono h-8 w-56 rounded-sm border border-outline-variant bg-surface px-2.5 text-mono-sm text-on-surface outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+						/>
+						<a
+							href="/settings#cheatsheet"
+							class="inline-flex h-8 items-center rounded-sm border border-outline-variant bg-surface px-2.5 text-label-sm font-semibold text-primary hover:bg-surface-container-low"
+						>
+							Configure →
+						</a>
+						<button
+							type="button"
+							aria-label="Close cheat sheet"
+							onclick={() => (cheatSheetOpen = false)}
+							class="inline-flex size-8 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-surface-container"
+						>
+							<X class="size-4" />
+						</button>
+					</div>
+				</div>
+
+				<!-- Capped-height Infinite Scroll grid (never stretches Billing height) -->
+				<div
+					class="max-h-60 overflow-y-auto p-gutter-sm"
+					onscroll={(e) =>
+						handleInfiniteScroll(e, cheatVisibleCount, cheatSheetItems.length, 30, (n) => (cheatVisibleCount = n))}
+				>
+					{#if visibleCheatItems.length === 0}
+						<p class="py-gutter-md text-center text-body-sm text-on-surface-variant">
+							No products match "{cheatQuery}".
+						</p>
+					{:else}
+						<div class="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+							{#each visibleCheatItems as item (item.product.id)}
+								<button
+									type="button"
+									onclick={() => addToCart(item.product, item.entry?.quickQty ?? 1)}
+									class="flex cursor-pointer items-center justify-between gap-2 rounded-sm border border-outline-variant bg-surface px-2.5 py-2 text-left transition-colors hover:border-primary/50 hover:bg-primary-tint/25 {!isEstimationMode &&
+									item.product.stockOnHand <= 0
+										? 'opacity-60'
+										: ''}"
+								>
+									<div class="flex min-w-0 items-center gap-2">
+										{#if item.entry}
+											<span class="tabular-mono inline-flex shrink-0 items-center gap-0.5 rounded-sm bg-primary px-1.5 py-0.5 text-mono-sm font-bold text-on-primary">
+												{#if item.entry.pinned}
+													<Pin class="size-3" aria-hidden="true" />
+												{/if}
+												{item.entry.code}
+											</span>
+										{:else}
+											<span class="tabular-mono shrink-0 rounded-sm bg-surface-container px-1.5 py-0.5 text-mono-sm text-on-surface-variant">
+												—
+											</span>
+										{/if}
+										<div class="min-w-0">
+											<div class="truncate text-body-sm font-semibold text-on-surface">{item.product.name}</div>
+											<div class="tabular-mono truncate text-mono-sm text-on-surface-variant">
+												{item.product.sku} · ₹{formatMinorUnits(item.product.unitPriceMinor)}
+											</div>
+										</div>
+									</div>
+									<div class="tabular-mono shrink-0 text-right text-mono-sm">
+										<span class={item.product.stockOnHand > 0 ? 'text-success' : 'text-error'}>
+											{item.product.stockOnHand} {item.product.unit}
+										</span>
+										{#if item.entry && item.entry.quickQty > 1}
+											<div class="text-label-sm text-primary">+{item.entry.quickQty}</div>
+										{/if}
+									</div>
+								</button>
+							{/each}
+						</div>
+						{#if visibleCheatItems.length < cheatSheetItems.length}
+							<p class="tabular-mono pt-2 text-center text-mono-sm text-on-surface-variant">
+								Showing {visibleCheatItems.length} of {cheatSheetItems.length} · Scroll for more
+							</p>
+						{/if}
+					{/if}
+				</div>
+			</section>
 		{/if}
 
 		{#if heldBills.length > 0}
@@ -1085,19 +1352,22 @@
 							productQuery = e.currentTarget.value;
 							searchFocused = true;
 							activeResultIndex = 0;
+							searchVisibleCount = 25;
 						}}
 						onkeydown={(e) => {
-							if (e.key === 'ArrowDown' && matchingProducts.length > 0) {
+							if (e.key === 'ArrowDown' && visibleSearchItems.length > 0) {
 								e.preventDefault();
 								searchFocused = true;
-								activeResultIndex = (activeResultIndex + 1) % matchingProducts.length;
-							} else if (e.key === 'ArrowUp' && matchingProducts.length > 0) {
+								activeResultIndex = (activeResultIndex + 1) % visibleSearchItems.length;
+							} else if (e.key === 'ArrowUp' && visibleSearchItems.length > 0) {
 								e.preventDefault();
 								searchFocused = true;
-								activeResultIndex = (activeResultIndex - 1 + matchingProducts.length) % matchingProducts.length;
-							} else if (e.key === 'Enter' && matchingProducts.length > 0) {
+								activeResultIndex = (activeResultIndex - 1 + visibleSearchItems.length) % visibleSearchItems.length;
+							} else if (e.key === 'Enter' && visibleSearchItems.length > 0) {
 								e.preventDefault();
-								addToCart(matchingProducts[activeResultIndex] ?? matchingProducts[0]);
+								const picked = visibleSearchItems[activeResultIndex] ?? visibleSearchItems[0];
+								const exactCode = picked.entry && picked.entry.code === normalizeCheatCode(productQuery);
+								addToCart(picked.product, exactCode ? picked.entry!.quickQty : 1);
 							} else if (e.key === 'Escape') {
 								searchFocused = false;
 							}
@@ -1109,9 +1379,17 @@
 							id="counter-search-results"
 							role="listbox"
 							aria-label="Matching products"
-							class="absolute inset-x-0 top-full z-40 mt-1 overflow-hidden rounded-sm border border-outline-variant bg-surface shadow-sm"
+							onscroll={(e) =>
+								handleInfiniteScroll(
+									e,
+									searchVisibleCount,
+									matchingProductItems.length,
+									25,
+									(n) => (searchVisibleCount = n)
+								)}
+							class="absolute inset-x-0 top-full z-40 mt-1 max-h-64 overflow-y-auto rounded-sm border border-outline-variant bg-surface shadow-sm"
 						>
-							{#if matchingProducts.length === 0}
+							{#if visibleSearchItems.length === 0}
 								<div class="flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm text-body-sm text-on-surface-variant">
 									<span>
 										{productQuery.trim()
@@ -1124,21 +1402,27 @@
 								</div>
 							{:else}
 								<div class="divide-y divide-outline-variant">
-									{#each matchingProducts as p, idx (p.id)}
+									{#each visibleSearchItems as item, idx (item.product.id)}
+										{@const p = item.product}
 										<button
 											type="button"
 											role="option"
 											aria-selected={idx === activeResultIndex}
 											onmousedown={(e) => e.preventDefault()}
-											onclick={() => addToCart(p)}
+											onclick={() => addToCart(p, item.entry?.quickQty ?? 1)}
 											class="flex w-full cursor-pointer items-center justify-between gap-gutter-md px-gutter-md py-2 text-left text-body-sm transition-colors hover:bg-surface-container-low {idx ===
 											activeResultIndex
 												? 'bg-primary-tint/50'
 												: ''} {!isEstimationMode && p.stockOnHand <= 0 ? 'opacity-65' : ''}"
 										>
-											<div class="min-w-0">
-												<span class="font-semibold text-on-surface">{p.name}</span>
-												<span class="tabular-mono ml-2 text-mono-sm text-on-surface-variant">{p.sku}</span>
+											<div class="flex min-w-0 items-center gap-2">
+												{#if item.entry}
+													<span class="tabular-mono shrink-0 rounded-sm bg-primary px-1.5 py-0.5 text-mono-sm font-bold text-on-primary">
+														{item.entry.code}
+													</span>
+												{/if}
+												<span class="truncate font-semibold text-on-surface">{p.name}</span>
+												<span class="tabular-mono shrink-0 text-mono-sm text-on-surface-variant">{p.sku}</span>
 											</div>
 											<div class="tabular-mono flex shrink-0 items-center gap-gutter-md text-mono-sm">
 												<span class="text-on-surface">₹{formatMinorUnits(p.unitPriceMinor)}</span>
@@ -1149,6 +1433,11 @@
 										</button>
 									{/each}
 								</div>
+								{#if visibleSearchItems.length < matchingProductItems.length}
+									<div class="tabular-mono border-t border-outline-variant bg-surface-container-low px-gutter-md py-1.5 text-center text-mono-sm text-on-surface-variant">
+										Showing {visibleSearchItems.length} of {matchingProductItems.length} · Scroll for more
+									</div>
+								{/if}
 							{/if}
 						</div>
 					{/if}
@@ -1311,9 +1600,13 @@
 					Quotations never deduct inventory. Convert any estimate to a Tax Invoice in one click.
 				</span>
 			</div>
-			<div class="overflow-x-auto">
+			<div
+				class="max-h-72 overflow-x-auto overflow-y-auto"
+				onscroll={(e) =>
+					handleInfiniteScroll(e, estVisibleCount, estimations.length, 20, (n) => (estVisibleCount = n))}
+			>
 				<table class="w-full border-collapse text-left">
-					<thead class="border-b border-outline-variant bg-surface-container-low">
+					<thead class="sticky top-0 z-10 border-b border-outline-variant bg-surface-container-low">
 						<tr>
 							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">Estimate #</th>
 							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('billing.customer')}</th>
@@ -1330,7 +1623,7 @@
 								</td>
 							</tr>
 						{:else}
-							{#each estimations as est (est.id)}
+							{#each visibleEstimations as est (est.id)}
 								<tr class="hover:bg-surface-container-low">
 									<td class="px-gutter-md py-gutter-sm">
 										<div class="tabular-mono text-mono-sm font-semibold text-on-surface">{est.estimateNumber}</div>
@@ -1386,16 +1679,30 @@
 					</tbody>
 				</table>
 			</div>
+			{#if visibleEstimations.length < estimations.length}
+				<div class="tabular-mono border-t border-outline-variant bg-surface-container-low px-gutter-md py-1.5 text-center text-mono-sm text-on-surface-variant">
+					Showing {visibleEstimations.length} of {estimations.length} estimations · Scroll for more
+				</div>
+			{/if}
 		</section>
 
-		<!-- Recent Invoices (with append-only Reversal) -->
+		<!-- Recent Invoices (Append-Only Immutable History · Capped-Height Infinite Scroll · Use as New Bill #60) -->
 		<section class="overflow-hidden rounded-card border border-outline-variant bg-surface">
-			<div class="border-b border-outline-variant px-gutter-lg py-gutter-md">
-				<h2 class="font-heading text-headline-md font-semibold text-on-surface">{tr('billing.recentInvoices')}</h2>
+			<div class="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-outline-variant px-gutter-lg py-gutter-md">
+				<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+					{tr('billing.recentInvoices')} ({invoices.length})
+				</h2>
+				<span class="text-body-sm text-on-surface-variant">
+					Past bills are immutable for audit &amp; PII safety — use <strong>Use as New Bill</strong> or <strong>Reverse</strong>.
+				</span>
 			</div>
-			<div class="overflow-x-auto">
+			<div
+				class="max-h-80 overflow-x-auto overflow-y-auto"
+				onscroll={(e) =>
+					handleInfiniteScroll(e, invVisibleCount, invoices.length, 20, (n) => (invVisibleCount = n))}
+			>
 				<table class="w-full border-collapse text-left">
-					<thead class="border-b border-outline-variant bg-surface-container-low">
+					<thead class="sticky top-0 z-10 border-b border-outline-variant bg-surface-container-low">
 						<tr>
 							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('billing.customer')}</th>
 							<th scope="col" class="px-gutter-md py-gutter-sm text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.status')}</th>
@@ -1411,9 +1718,14 @@
 								</td>
 							</tr>
 						{:else}
-							{#each invoices as inv (inv.id)}
+							{#each visibleInvoices as inv (inv.id)}
 								<tr class="hover:bg-surface-container-low">
-									<td class="px-gutter-md py-gutter-sm text-body-md font-medium text-on-surface">{inv.partyName}</td>
+									<td class="px-gutter-md py-gutter-sm">
+										<div class="text-body-md font-medium text-on-surface">{inv.partyName}</div>
+										<div class="tabular-mono text-mono-sm text-on-surface-variant">
+											{formatInvoiceNumber(inv)} · {formatInvoiceDate(inv.createdAt)}
+										</div>
+									</td>
 									<td class="px-gutter-md py-gutter-sm">
 										{#if reversedInvoiceIds.has(inv.id)}
 											<Badge class="bg-warning-container text-on-warning-container">{tr('dashboard.reversed')}</Badge>
@@ -1428,6 +1740,15 @@
 									</td>
 									<td class="px-gutter-md py-gutter-sm text-right">
 										<div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+											<Button
+												type="button"
+												size="sm"
+												variant="outline"
+												class="rounded-sm"
+												onclick={() => handleUseAsNewBill(inv)}
+											>
+												<CopyPlus class="size-4" /> Use as New Bill
+											</Button>
 											<Button
 												type="button"
 												size="sm"
@@ -1457,6 +1778,11 @@
 					</tbody>
 				</table>
 			</div>
+			{#if visibleInvoices.length < invoices.length}
+				<div class="tabular-mono border-t border-outline-variant bg-surface-container-low px-gutter-md py-1.5 text-center text-mono-sm text-on-surface-variant">
+					Showing {visibleInvoices.length} of {invoices.length} invoices · Scroll for more
+				</div>
+			{/if}
 		</section>
 	</div>
 
