@@ -24,15 +24,16 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import type { AuthStatus, Invoice, Product } from '$lib/domain';
+	import type { AuthStatus, Invoice, Party, Product } from '$lib/domain';
 	import { runAgentQuery, type AgentQueryResult } from '$lib/features/agent/engine';
 	import { getAuthStatus, loginWithOtp, logout } from '$lib/features/auth';
-	import { listInvoices } from '$lib/features/billing';
-	import { formatMinorUnits, listProducts } from '$lib/features/inventory';
+	import { listInvoices, listParties } from '$lib/features/billing';
+	import { listProducts } from '$lib/features/inventory';
 	import { getTaxSettings, loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
 	import { navLabel, t } from '$lib/i18n';
 	import { loadPageState, savePageState } from '$lib/state/persist';
 	import { UpdateBanner } from '$lib/features/updater';
+	import { buildGlobalSearchItems, type GlobalSearchItem } from './global-search';
 	import { navigationItems } from './navigation';
 
 	let {
@@ -52,10 +53,13 @@
 	let mobileOpen = $state(false);
 	let globalSearch = $state('');
 	let searchOpen = $state(false);
+	let activeSearchIdx = $state(0);
 	let globalSearchInput = $state<HTMLInputElement | null>(null);
 	let searchProducts = $state<Product[]>([]);
 	let searchInvoices = $state<Invoice[]>([]);
+	let searchParties = $state<Party[]>([]);
 	let searchFetching = $state(false);
+	let lastSearchFetchAt = 0;
 	let currentHash = $state('');
 
 	let authStatus = $state<AuthStatus | null>(null);
@@ -85,38 +89,52 @@
 		...(item.children?.map((c) => ({ label: `${item.label} · ${c.label}`, href: c.href })) ?? [])
 	]);
 
-	let searchMatches = $derived.by(() => {
-		const q = globalSearch.trim().toLowerCase();
-		if (!q) return quickLinks.slice(0, 6);
-		return quickLinks.filter((item) => item.label.toLowerCase().includes(q)).slice(0, 4);
-	});
+	let searchResults = $derived(
+		buildGlobalSearchItems(globalSearch, searchProducts, searchInvoices, searchParties, quickLinks)
+	);
+	let showSearchDropdown = $derived(searchOpen || globalSearch.trim().length > 0);
 
-	let matchedProducts = $derived.by(() => {
-		const q = globalSearch.trim().toLowerCase();
-		if (!q) return [];
-		return searchProducts
-			.filter((p) => p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
-			.slice(0, 4);
-	});
-
-	let matchedInvoices = $derived.by(() => {
-		const q = globalSearch.trim().toLowerCase();
-		if (!q) return [];
-		return searchInvoices
-			.filter(
-				(inv) =>
-					inv.partyName.toLowerCase().includes(q) || inv.id.toLowerCase().includes(q)
-			)
-			.slice(0, 4);
-	});
-
-	async function ensureSearchIndex() {
+	async function ensureSearchIndex(force = false) {
 		if (searchFetching) return;
+		if (!force && lastSearchFetchAt > 0 && Date.now() - lastSearchFetchAt < 5000) return;
 		searchFetching = true;
-		const [pRes, iRes] = await Promise.all([listProducts(), listInvoices()]);
+		const [pRes, iRes, partyRes] = await Promise.all([
+			listProducts(),
+			listInvoices(),
+			listParties()
+		]);
 		searchFetching = false;
+		lastSearchFetchAt = Date.now();
 		if (pRes.ok) searchProducts = pRes.data;
 		if (iRes.ok) searchInvoices = iRes.data;
+		if (partyRes.ok) searchParties = partyRes.data;
+	}
+
+	function selectGlobalSearchItem(item: GlobalSearchItem) {
+		searchOpen = false;
+		globalSearch = '';
+		activeSearchIdx = 0;
+		void goto(item.href);
+	}
+
+	function handleGlobalSearchKeydown(event: KeyboardEvent) {
+		if (event.key === 'ArrowDown' && searchResults.length > 0) {
+			event.preventDefault();
+			searchOpen = true;
+			activeSearchIdx = (activeSearchIdx + 1) % searchResults.length;
+		} else if (event.key === 'ArrowUp' && searchResults.length > 0) {
+			event.preventDefault();
+			searchOpen = true;
+			activeSearchIdx = (activeSearchIdx - 1 + searchResults.length) % searchResults.length;
+		} else if (event.key === 'Enter' && searchResults.length > 0) {
+			event.preventDefault();
+			selectGlobalSearchItem(searchResults[activeSearchIdx] ?? searchResults[0]);
+		} else if (event.key === 'Escape') {
+			searchOpen = false;
+			globalSearch = '';
+			activeSearchIdx = 0;
+			globalSearchInput?.blur();
+		}
 	}
 
 	function handleGlobalKeydown(event: KeyboardEvent) {
@@ -322,6 +340,7 @@
 		shellHydrated = true;
 		void refreshAuthStatus();
 		void syncBusinessNameFromDb();
+		void ensureSearchIndex(true);
 		currentHash = window.location.hash;
 		const syncHash = () => {
 			currentHash = window.location.hash;
@@ -390,12 +409,18 @@
 				data-global-search
 				type="search"
 				role="combobox"
-				aria-expanded={searchOpen}
+				aria-expanded={showSearchDropdown}
 				aria-controls="global-quick-jump"
 				aria-autocomplete="list"
+				autocomplete="off"
 				value={globalSearch}
 				oninput={(e) => {
 					globalSearch = e.currentTarget.value;
+					searchOpen = true;
+					activeSearchIdx = 0;
+					void ensureSearchIndex();
+				}}
+				onclick={() => {
 					searchOpen = true;
 					void ensureSearchIndex();
 				}}
@@ -403,90 +428,55 @@
 					searchOpen = true;
 					void ensureSearchIndex();
 				}}
+				onkeydown={handleGlobalSearchKeydown}
 				placeholder={t(lang, 'topbar.searchPlaceholder')}
 				aria-label={t(lang, 'topbar.searchPlaceholder')}
 				class="h-9 w-full rounded-sm border border-outline-variant bg-surface-container-low pr-gutter-md pl-9 text-body-sm text-on-surface placeholder:text-on-surface-variant transition-colors focus:border-primary focus:bg-surface focus:ring-1 focus:ring-primary focus:outline-none"
 			/>
-			{#if searchOpen}
+			{#if showSearchDropdown}
 				<div
 					id="global-quick-jump"
 					role="listbox"
 					aria-label="Search results"
-					class="absolute inset-x-0 top-10 z-50 divide-y divide-outline-variant rounded-card border border-outline-variant bg-surface shadow-sm"
+					class="absolute inset-x-0 top-10 z-50 max-h-80 overflow-y-auto divide-y divide-outline-variant rounded-card border border-outline-variant bg-surface shadow-sm"
 				>
-					{#if matchedProducts.length > 0}
+					{#if searchResults.length === 0}
+						<p class="px-gutter-sm py-gutter-sm text-body-sm text-on-surface-variant">
+							{t(lang, 'topbar.noMatches')}
+						</p>
+					{:else}
 						<div class="p-gutter-xs">
-							<p class="px-gutter-sm py-1 text-label-sm font-semibold text-on-surface-variant uppercase">
-								{t(lang, 'topbar.products')}
-							</p>
-							{#each matchedProducts as p (p.id)}
-								<a
-									href="/"
+							{#each searchResults as item, idx (item.id)}
+								<button
+									type="button"
 									role="option"
-									aria-selected={false}
-									onclick={() => {
-										searchOpen = false;
-										globalSearch = '';
-									}}
-									class="flex items-center justify-between gap-gutter-sm rounded-sm px-gutter-sm py-1.5 text-body-sm text-on-surface hover:bg-surface-container-low"
+									aria-selected={idx === activeSearchIdx}
+									onmousedown={(e) => e.preventDefault()}
+									onclick={() => selectGlobalSearchItem(item)}
+									class="flex w-full cursor-pointer items-center justify-between gap-gutter-sm rounded-sm px-gutter-sm py-1.5 text-left text-body-sm text-on-surface hover:bg-surface-container-low {idx ===
+									activeSearchIdx
+										? 'bg-primary-tint/50'
+										: ''}"
 								>
-									<span class="truncate"><span class="tabular-mono font-semibold">{p.sku}</span> — {p.name}</span>
-									<span class="tabular-mono shrink-0 text-mono-sm {p.stockOnHand > 0 ? 'text-success' : 'text-error'}">
-										{p.stockOnHand} in stock
+									<span class="min-w-0 truncate">
+										<span class="font-medium">{item.title}</span>
+										<span class="ml-1.5 text-label-sm text-on-surface-variant">{item.subtitle}</span>
 									</span>
-								</a>
+									{#if item.meta}
+										<span
+											class="tabular-mono shrink-0 text-mono-sm {item.metaTone === 'success'
+												? 'text-success'
+												: item.metaTone === 'error'
+													? 'text-error'
+													: 'text-on-surface-variant'}"
+										>
+											{item.meta}
+										</span>
+									{/if}
+								</button>
 							{/each}
 						</div>
 					{/if}
-					{#if matchedInvoices.length > 0}
-						<div class="p-gutter-xs">
-							<p class="px-gutter-sm py-1 text-label-sm font-semibold text-on-surface-variant uppercase">
-								{t(lang, 'topbar.invoices')}
-							</p>
-							{#each matchedInvoices as inv (inv.id)}
-								<a
-									href="/billing"
-									role="option"
-									aria-selected={false}
-									onclick={() => {
-										searchOpen = false;
-										globalSearch = '';
-									}}
-									class="flex items-center justify-between gap-gutter-sm rounded-sm px-gutter-sm py-1.5 text-body-sm text-on-surface hover:bg-surface-container-low"
-								>
-									<span class="truncate"><span class="tabular-mono">{inv.id.slice(0, 8).toUpperCase()}</span> — {inv.partyName}</span>
-									<span class="tabular-mono shrink-0 text-mono-sm text-on-surface-variant">
-										₹{formatMinorUnits(inv.grandTotalMinor)}
-									</span>
-								</a>
-							{/each}
-						</div>
-					{/if}
-					<div class="p-gutter-xs">
-						{#if searchMatches.length === 0 && matchedProducts.length === 0 && matchedInvoices.length === 0}
-							<p class="px-gutter-sm py-gutter-sm text-body-sm text-on-surface-variant">
-								{t(lang, 'topbar.noMatches')}
-							</p>
-						{:else if searchMatches.length > 0}
-							<p class="px-gutter-sm py-1 text-label-sm font-semibold text-on-surface-variant uppercase">
-								{t(lang, 'topbar.screens')}
-							</p>
-							{#each searchMatches as match (match.href)}
-								<a
-									href={match.href}
-									role="option"
-									aria-selected={match.href === currentPath}
-									onclick={() => {
-										searchOpen = false;
-										globalSearch = '';
-									}}
-									class="block rounded-sm px-gutter-sm py-1.5 text-body-sm font-medium text-on-surface hover:bg-surface-container-low focus:bg-surface-container-low focus:outline-none"
-								>
-									{match.label}
-								</a>
-							{/each}
-						{/if}
-					</div>
 				</div>
 			{/if}
 		</div>
