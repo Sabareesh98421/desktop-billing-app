@@ -32,6 +32,7 @@
 	import { loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
 	import { navLabel, t } from '$lib/i18n';
 	import { loadPageState, savePageState } from '$lib/state/persist';
+	import { UpdateBanner } from '$lib/features/updater';
 	import { navigationItems } from './navigation';
 
 	let {
@@ -678,6 +679,7 @@
 			? 'lg:pl-[var(--layout-sidebar-rail)]'
 			: 'lg:pl-[var(--layout-sidebar-width)]'}"
 	>
+		<UpdateBanner />
 		<main class="flex-1">
 			<div class="mx-auto max-w-[var(--layout-content-max)] p-page-margin {footer ? 'pb-gutter-lg' : 'pb-24'}">
 				{@render children()}

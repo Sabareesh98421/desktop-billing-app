@@ -25,6 +25,12 @@
 	import { t } from '$lib/i18n';
 	import { loadPageState, savePageState } from '$lib/state/persist';
 	import {
+		APP_VERSION,
+		GITHUB_RELEASES_PAGE,
+		initialUpdateState,
+		type UpdateState
+	} from '$lib/features/updater';
+	import {
 		ALLOWED_LOCAL_AI_MODELS,
 		INDIAN_STATES,
 		applyGeneralPreferences,
@@ -71,6 +77,7 @@
 	let aiPulling = $state(false);
 	let aiStatusMessage = $state('');
 	let aiStatusError = $state('');
+	let updateState = $state<UpdateState>(initialUpdateState());
 
 	let authStatus = $state<AuthStatus | null>(null);
 	let authUsers = $state<AuthUser[]>([]);
@@ -173,12 +180,18 @@
 			userError = '';
 			void load();
 		};
+		const onUpdateState = (e: Event) => {
+			const detail = (e as CustomEvent<UpdateState>).detail;
+			if (detail) updateState = detail;
+		};
 		window.addEventListener('hashchange', syncTabFromHash);
 		window.addEventListener('desktop-billing:auth-changed', onAuthChanged);
+		window.addEventListener('desktop-billing:update-state', onUpdateState);
 		void load();
 		return () => {
 			window.removeEventListener('hashchange', syncTabFromHash);
 			window.removeEventListener('desktop-billing:auth-changed', onAuthChanged);
+			window.removeEventListener('desktop-billing:update-state', onUpdateState);
 		};
 	});
 
@@ -690,6 +703,57 @@
 							/>
 						</div>
 					</div>
+				</section>
+
+				<!-- Mandatory Non-Disruptive Application Updates -->
+				<section class="space-y-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="flex flex-wrap items-start justify-between gap-gutter-md">
+						<div>
+							<div class="flex flex-wrap items-center gap-gutter-sm">
+								<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+									Application Updates
+								</h2>
+								<Badge class="bg-primary-tint text-on-primary-tint">
+									v{APP_VERSION} · Mandatory Policy
+								</Badge>
+							</div>
+							<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
+								Updates check and download silently in the background while you keep working. Active billing carts and drafts are preserved across restarts.
+							</p>
+						</div>
+						<div class="flex items-center gap-gutter-sm">
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								class="rounded-sm"
+								onclick={() => window.dispatchEvent(new Event('desktop-billing:check-updates'))}
+							>
+								Check for Updates
+							</Button>
+							<a
+								href={GITHUB_RELEASES_PAGE}
+								target="_blank"
+								rel="noopener noreferrer"
+								class="inline-flex h-8 items-center rounded-sm border border-outline-variant bg-surface px-3 text-label-sm font-semibold text-on-surface hover:bg-surface-container-low"
+							>
+								Release Notes
+							</a>
+						</div>
+					</div>
+					<p class="tabular-mono text-mono-sm text-on-surface-variant">
+						{#if updateState.phase === 'up-to-date'}
+							Status: Up to date (v{APP_VERSION})
+						{:else if updateState.phase === 'downloading'}
+							Status: Downloading v{updateState.latestVersion} in background ({updateState.progressPercent ?? 0}%)…
+						{:else if updateState.phase === 'ready'}
+							Status: Mandatory update v{updateState.latestVersion} downloaded — ready to install & relaunch.
+						{:else if updateState.phase === 'available'}
+							Status: Mandatory update v{updateState.latestVersion} available.
+						{:else}
+							Status: Automatic background checks active (every 30 min when online).
+						{/if}
+					</p>
 				</section>
 
 				<!-- Local AI Assistant (Ollama) — Opposite-Choice Toggle & Multitasking-Safe Sizing -->
