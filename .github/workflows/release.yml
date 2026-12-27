@@ -1,4 +1,4 @@
-name: Release (Windows, Linux, Android)
+name: Release (Windows, Linux, Android — All CPU Architectures)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.3.0)'
+        description: 'Release tag (e.g. v0.3.1)'
         required: true
         default: 'v0.3.0'
 
@@ -28,7 +28,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "tag=${{ github.REF_NAME }}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Extract release notes from CHANGELOG.md
@@ -73,20 +73,34 @@ jobs:
       matrix:
         include:
           - platform: ubuntu-22.04
+            os_group: linux
+            arch_prefix: linux-x86_64
             updater_key: linux-x86_64
             args: '--bundles deb,rpm,appimage'
             bundle_dir: src-tauri/target/release/bundle
+          - platform: ubuntu-24.04-arm
+            os_group: linux
+            arch_prefix: linux-arm64
+            updater_key: linux-aarch64
+            args: '--bundles deb,rpm,appimage'
+            bundle_dir: src-tauri/target/release/bundle
           - platform: windows-latest
+            os_group: windows
+            arch_prefix: windows-x86_64
             target: x86_64-pc-windows-msvc
             updater_key: windows-x86_64
             args: '--bundles msi,nsis --target x86_64-pc-windows-msvc'
             bundle_dir: src-tauri/target/x86_64-pc-windows-msvc/release/bundle
           - platform: windows-latest
+            os_group: windows
+            arch_prefix: windows-x86
             target: i686-pc-windows-msvc
             updater_key: windows-i686
             args: '--bundles msi,nsis --target i686-pc-windows-msvc'
             bundle_dir: src-tauri/target/i686-pc-windows-msvc/release/bundle
           - platform: windows-latest
+            os_group: windows
+            arch_prefix: windows-arm64
             target: aarch64-pc-windows-msvc
             updater_key: windows-aarch64
             args: '--bundles nsis --target aarch64-pc-windows-msvc'
@@ -105,7 +119,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Install Linux Tauri dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.os_group == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
@@ -132,12 +146,15 @@ jobs:
           fi
           npx tauri build --ci "${UPDATER_ARGS[@]}" ${{ matrix.args }} -- --locked
 
-      - name: Upload desktop installers & updater signatures to GitHub Release
+      - name: Stage & upload CPU-architecture-separated desktop installers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           TAG="${{ needs.create-release.outputs.release_tag }}"
+          PREFIX="${{ matrix.arch_prefix }}"
+          STAGE_DIR="staged-assets/${PREFIX}"
+          mkdir -p "$STAGE_DIR"
           shopt -s nullglob globstar
           FILES=(${{ matrix.bundle_dir }}/**/*.{deb,rpm,AppImage,msi,exe,sig,zip,tar.gz})
           if (( ${#FILES[@]} == 0 )); then
@@ -147,7 +164,9 @@ jobs:
           for f in "${FILES[@]}"; do
             base="$(basename "$f")"
             [[ "$base" == linuxdeploy* || "$base" == "control.tar.gz" || "$base" == "data.tar.gz" ]] && continue
-            gh release upload "$TAG" "$f" --repo "${{ github.repository }}" --clobber
+            staged_name="${PREFIX}-${base}"
+            cp "$f" "${STAGE_DIR}/${staged_name}"
+            gh release upload "$TAG" "${STAGE_DIR}/${staged_name}" --repo "${{ github.repository }}" --clobber
           done
 
   publish-updater-manifest:
@@ -185,10 +204,11 @@ jobs:
               const url = `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(asset)}`;
               const lower = asset.toLowerCase();
               let key = null;
-              if (lower.includes("aarch64") && (lower.includes("setup.exe") || lower.endsWith(".nsis.zip"))) key = "windows-aarch64";
-              else if (lower.includes("x86") && (lower.includes("setup.exe") || lower.endsWith(".nsis.zip") || lower.endsWith(".msi.zip"))) key = "windows-i686";
-              else if (lower.includes("x64") && (lower.includes("setup.exe") || lower.endsWith(".nsis.zip") || lower.endsWith(".msi.zip"))) key = "windows-x86_64";
-              else if (lower.includes("appimage")) key = "linux-x86_64";
+              if (lower.startsWith("windows-arm64-")) key = "windows-aarch64";
+              else if (lower.startsWith("windows-x86-")) key = "windows-i686";
+              else if (lower.startsWith("windows-x86_64-")) key = "windows-x86_64";
+              else if (lower.startsWith("linux-arm64-") && lower.includes("appimage")) key = "linux-aarch64";
+              else if (lower.startsWith("linux-x86_64-") && lower.includes("appimage")) key = "linux-x86_64";
               if (key) platforms[key] = { signature: sig, url };
             }
             const manifest = {
@@ -205,6 +225,19 @@ jobs:
 
   build-android:
     needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            tauri_target: aarch64
+            rust_target: aarch64-linux-android
+          - abi: armeabi-v7a
+            tauri_target: armv7
+            rust_target: armv7-linux-androideabi
+          - abi: x86_64
+            tauri_target: x86_64
+            rust_target: x86_64-linux-android
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -231,24 +264,28 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: ${{ matrix.rust_target }}
 
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Initialize & build Android APK
+      - name: Initialize & build Android APK (${{ matrix.abi }})
         run: |
           npx tauri android init --ci
-          npx tauri android build --apk --target aarch64
+          npx tauri android build --apk --target ${{ matrix.tauri_target }}
 
-      - name: Upload Android APK to GitHub Release
+      - name: Upload CPU-architecture-labeled Android APK (${{ matrix.abi }})
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.create-release.outputs.release_tag }}"
+          ABI="${{ matrix.abi }}"
+          mkdir -p staged-apk
           shopt -s nullglob globstar
           FILES=(src-tauri/gen/android/app/build/outputs/apk/**/*.apk)
           for f in "${FILES[@]}"; do
-            [[ "$(basename "$f")" == linuxdeploy* ]] && continue
-            gh release upload "$TAG" "$f" --repo "${{ github.repository }}" --clobber
+            base="$(basename "$f")"
+            staged="staged-apk/android-${ABI}-${TAG}-${base}"
+            cp "$f" "$staged"
+            gh release upload "$TAG" "$staged" --repo "${{ github.repository }}" --clobber
           done
