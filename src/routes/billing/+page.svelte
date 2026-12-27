@@ -21,6 +21,13 @@
 	import type { Invoice, InvoiceTaxMode, Party, Product, TaxSettings } from '$lib/domain';
 	import { tr } from '$lib/i18n/state.svelte';
 	import {
+		appendEmergencyOfflineBill,
+		buildFullExcelFallbackWorkbook,
+		loadEmergencyOfflineBills,
+		loadOfflineFallbackSnapshot,
+		saveOfflineFallbackSnapshot
+	} from '$lib/features/backup';
+	import {
 		InvoiceDocumentDialog,
 		buildEscPosReceiptBytes,
 		buildEstimationBill,
@@ -29,6 +36,7 @@
 		createParty,
 		deleteEstimation,
 		discardHeldBill,
+		downloadBlobFile,
 		estimationToBillDraft,
 		estimationToPrintableInvoice,
 		filterCustomerSuggestions,
@@ -100,6 +108,7 @@
 	let submitting = $state(false);
 	let reversingId = $state<string | null>(null);
 	let errorMessage = $state('');
+	let sqliteFallbackAvailable = $state(false);
 	let successMessage = $state('');
 	let activeDocInvoice = $state<Invoice | null>(null);
 	let activeDocKind = $state<BillDocumentKind>('invoice');
@@ -218,6 +227,19 @@
 		parties = partyRes.data;
 		invoices = invRes.data;
 		taxSettings = taxRes.data;
+		sqliteFallbackAvailable = false;
+
+		// Keep a fresh local recovery mirror in case SQLite ever becomes unavailable
+		const prevSnap = loadOfflineFallbackSnapshot();
+		saveOfflineFallbackSnapshot({
+			capturedAt: new Date().toISOString(),
+			companyName: taxRes.data.companyName || 'SVP',
+			products: prodRes.data,
+			invoices: invRes.data,
+			partyBalances: prevSnap?.partyBalances ?? [],
+			stockMovements: prevSnap?.stockMovements ?? [],
+			ledgerEntries: prevSnap?.ledgerEntries ?? []
+		});
 
 		if (!draftHydrated) {
 			const saved = loadActiveDraft();
@@ -462,8 +484,12 @@
 		submitting = false;
 		if (!res.ok) {
 			errorMessage = res.error.message;
+			if (res.error.code === 'DATABASE_ERROR' || res.error.code === 'IPC_ERROR') {
+				sqliteFallbackAvailable = true;
+			}
 			return;
 		}
+		sqliteFallbackAvailable = false;
 		if (undoRemoved) {
 			clearTimeout(undoRemoved.timer);
 			undoRemoved = null;
@@ -507,6 +533,42 @@
 			}
 			successMessage = `Invoice ${formatInvoiceNumber(res.data)} saved (₹${formatMinorUnits(res.data.grandTotalMinor)}). Stock & ledger updated.`;
 		}
+	}
+
+	function handleSaveToExcelFallback() {
+		if (cart.length === 0) return;
+		const itemSummary = cart
+			.map((c) => `${c.quantity} ${c.product.unit} ${c.product.name} (${c.product.sku})`)
+			.join('; ');
+		const nextQueue = appendEmergencyOfflineBill({
+			customerName: customerName.trim() || 'Walk-in customer',
+			customerPhone: customerPhone.trim(),
+			taxMode,
+			itemSummary,
+			subtotalMinor: totals.taxable,
+			taxMinor: totals.sgst + totals.cgst + totals.igst,
+			grandTotalMinor: totals.total,
+			reason: errorMessage || 'SQLite unavailable'
+		});
+		const snap = loadOfflineFallbackSnapshot() ?? {
+			capturedAt: new Date().toISOString(),
+			companyName: taxSettings.companyName || 'SVP',
+			products,
+			invoices,
+			partyBalances: [],
+			stockMovements: [],
+			ledgerEntries: []
+		};
+		const xlsxBytes = buildFullExcelFallbackWorkbook(snap, nextQueue);
+		const filename = `svp-emergency-fallback-${new Date().toISOString().slice(0, 10)}.xlsx`;
+		downloadBlobFile(
+			xlsxBytes,
+			filename,
+			'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+		);
+		sqliteFallbackAvailable = false;
+		errorMessage = '';
+		successMessage = `Saved bill to Neat Excel Fallback (${nextQueue.length} queued) and downloaded ${filename}.`;
 	}
 
 	async function handleReverse(invoiceId: string) {
@@ -712,8 +774,19 @@
 		</div>
 
 		{#if errorMessage}
-			<div class="rounded-card border border-error bg-error-container p-gutter-md text-body-sm text-on-error-container" role="alert">
-				{errorMessage}
+			<div class="flex flex-wrap items-center justify-between gap-gutter-sm rounded-card border border-error bg-error-container p-gutter-md text-body-sm text-on-error-container" role="alert">
+				<span>{errorMessage}</span>
+				{#if sqliteFallbackAvailable && cart.length > 0}
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						class="rounded-sm bg-surface text-on-surface"
+						onclick={handleSaveToExcelFallback}
+					>
+						<FileSpreadsheet class="size-4" /> Save to Neat Excel Fallback (.xlsx)
+					</Button>
+				{/if}
 			</div>
 		{/if}
 		{#if successMessage}

@@ -4,6 +4,9 @@
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import Database from '@lucide/svelte/icons/database';
+	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
+	import HardDriveDownload from '@lucide/svelte/icons/hard-drive-download';
 	import Mail from '@lucide/svelte/icons/mail';
 	import Percent from '@lucide/svelte/icons/percent';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -24,10 +27,23 @@
 	import { tryAsync } from '$lib/errors';
 	import { createUser, getAuthStatus, issueOtpForUser, listUsers } from '$lib/features/auth';
 	import {
+		buildFullExcelFallbackWorkbook,
+		createSqliteBackup,
+		getSqliteHealthReport,
+		loadEmergencyOfflineBills,
+		loadOfflineFallbackSnapshot,
+		optimizeSqliteDb,
+		saveOfflineFallbackSnapshot,
+		writeExcelFallbackFile,
+		type SqliteHealthReport
+	} from '$lib/features/backup';
+	import {
 		PAPER_FORMAT_OPTIONS,
 		buildEscPosReceiptBytes,
 		buildTestPrintInvoice,
 		defaultPrinterPreferences,
+		downloadBlobFile,
+		listInvoices,
 		listSystemPrinters,
 		loadPrinterPreferences,
 		printInvoiceDocument,
@@ -37,7 +53,13 @@
 		type PrinterPreferences,
 		type SystemPrinter
 	} from '$lib/features/billing';
-	import { formatMinorUnits, formatTaxRate } from '$lib/features/inventory';
+	import {
+		formatMinorUnits,
+		formatTaxRate,
+		listAllStockMovements,
+		listProducts
+	} from '$lib/features/inventory';
+	import { listAllLedgerEntries, listPartyBalances } from '$lib/features/parties';
 	import { t } from '$lib/i18n';
 	import { loadPageState, savePageState } from '$lib/state/persist';
 	import {
@@ -80,6 +102,11 @@
 	let systemPrinters = $state<SystemPrinter[]>([]);
 	let detectingPrinters = $state(false);
 	let printerTestStatus = $state('');
+	let sqliteHealth = $state<SqliteHealthReport | null>(null);
+	let sqliteActionBusy = $state(false);
+	let sqliteStatusMsg = $state('');
+	let sqliteStatusErr = $state('');
+	let emergencyBillCount = $state(0);
 	let settings = $state<TaxSettings>(defaultTaxSettings());
 	let notifications = $state<NotificationSettings>(defaultNotificationSettings());
 	let webPushPermission = $state<'granted' | 'denied' | 'default' | 'unsupported'>('unsupported');
@@ -181,6 +208,7 @@
 
 		general = loadGeneralPreferences();
 		printerPrefs = loadPrinterPreferences();
+		emergencyBillCount = loadEmergencyOfflineBills().length;
 		applyGeneralPreferences(general);
 		if (typeof window !== 'undefined' && 'Notification' in window) {
 			webPushPermission = Notification.permission;
@@ -219,12 +247,16 @@
 	async function load() {
 		loading = true;
 		offlineNotice = false;
-		const [taxRes, notifRes, authRes] = await Promise.all([
+		const [taxRes, notifRes, authRes, healthRes] = await Promise.all([
 			getTaxSettings(),
 			getNotificationSettings(),
-			getAuthStatus()
+			getAuthStatus(),
+			getSqliteHealthReport()
 		]);
 		loading = false;
+		if (healthRes.ok) {
+			sqliteHealth = healthRes.data;
+		}
 		if (authRes.ok) {
 			authStatus = authRes.data;
 			if (
@@ -313,6 +345,113 @@
 		printerTestStatus = ok
 			? `Opened test print dialog (${printerPrefs.paperFormat.toUpperCase()}).`
 			: 'Print dialog unavailable in this environment.';
+	}
+
+	async function refreshSqliteHealth() {
+		if (sqliteActionBusy) return;
+		sqliteActionBusy = true;
+		sqliteStatusMsg = '';
+		sqliteStatusErr = '';
+		const res = await getSqliteHealthReport();
+		sqliteActionBusy = false;
+		if (!res.ok) {
+			sqliteStatusErr =
+				'SQLite diagnostics unavailable — use "Export Neat Excel Fallback (.xlsx)" below for offline recovery.';
+			return;
+		}
+		sqliteHealth = res.data;
+		sqliteStatusMsg = res.data.integrityOk
+			? `SQLite integrity verified (${res.data.journalMode.toUpperCase()} mode · ${res.data.invoiceCount} invoices).`
+			: `SQLite integrity warning: ${res.data.integrityDetail}. Export Excel fallback immediately!`;
+	}
+
+	async function handleCreateSqliteBackup() {
+		if (sqliteActionBusy) return;
+		sqliteActionBusy = true;
+		sqliteStatusMsg = '';
+		sqliteStatusErr = '';
+		const res = await createSqliteBackup();
+		sqliteActionBusy = false;
+		if (!res.ok) {
+			sqliteStatusErr = `${res.error.message} — Export Neat Excel Fallback (.xlsx) instead.`;
+			return;
+		}
+		sqliteStatusMsg = `Online SQLite backup saved (${Math.max(1, Math.round(res.data.sizeBytes / 1024))} KB · ${res.data.keptBackups} rolling backups kept): ${res.data.backupPath}`;
+		const h = await getSqliteHealthReport();
+		if (h.ok) sqliteHealth = h.data;
+	}
+
+	async function handleOptimizeSqlite() {
+		if (sqliteActionBusy) return;
+		sqliteActionBusy = true;
+		sqliteStatusMsg = '';
+		sqliteStatusErr = '';
+		const res = await optimizeSqliteDb();
+		sqliteActionBusy = false;
+		if (!res.ok) {
+			sqliteStatusErr = res.error.message;
+			return;
+		}
+		sqliteStatusMsg = res.data;
+	}
+
+	async function handleExportExcelFallback() {
+		if (sqliteActionBusy) return;
+		sqliteActionBusy = true;
+		sqliteStatusMsg = '';
+		sqliteStatusErr = '';
+
+		const [prodRes, invRes, balRes, movRes, ledRes] = await Promise.all([
+			listProducts(),
+			listInvoices(),
+			listPartyBalances(),
+			listAllStockMovements(),
+			listAllLedgerEntries()
+		]);
+
+		let snapshot = loadOfflineFallbackSnapshot();
+		let sourceLabel = 'cached offline recovery snapshot';
+		if (prodRes.ok && invRes.ok) {
+			snapshot = {
+				capturedAt: new Date().toISOString(),
+				companyName: settings.companyName.trim() || general.businessName || 'SVP',
+				products: prodRes.data,
+				invoices: invRes.data,
+				partyBalances: balRes.ok ? balRes.data : [],
+				stockMovements: movRes.ok ? movRes.data : [],
+				ledgerEntries: ledRes.ok ? ledRes.data : []
+			};
+			saveOfflineFallbackSnapshot(snapshot);
+			sourceLabel = 'live SQLite database';
+		} else if (!snapshot) {
+			snapshot = {
+				capturedAt: new Date().toISOString(),
+				companyName: settings.companyName.trim() || general.businessName || 'SVP',
+				products: [],
+				invoices: [],
+				partyBalances: [],
+				stockMovements: [],
+				ledgerEntries: []
+			};
+			sourceLabel = 'emergency offline queue';
+		}
+
+		const emergency = loadEmergencyOfflineBills();
+		emergencyBillCount = emergency.length;
+		const xlsxBytes = buildFullExcelFallbackWorkbook(snapshot, emergency);
+		const stamp = new Date().toISOString().slice(0, 10);
+		const filename = `svp-offline-fallback-${stamp}.xlsx`;
+
+		const diskRes = await writeExcelFallbackFile(filename, xlsxBytes);
+		downloadBlobFile(
+			xlsxBytes,
+			filename,
+			'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+		);
+		sqliteActionBusy = false;
+		sqliteStatusMsg = diskRes.ok
+			? `Neat Excel fallback (${sourceLabel}) downloaded AND saved locally at ${diskRes.data}.`
+			: `Neat Excel fallback (${sourceLabel}) downloaded as ${filename}.`;
 	}
 
 	function toggleLocalAi(nextEnabled: boolean) {
@@ -839,6 +978,113 @@
 								</Button>
 							</div>
 						</div>
+					</div>
+				</section>
+
+				<!-- Offline SQLite Scaling, Rolling Backup & Neat Excel (.xlsx) Fallback -->
+				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="flex flex-wrap items-start justify-between gap-gutter-sm">
+						<div>
+							<div class="flex flex-wrap items-center gap-gutter-sm">
+								<Database class="size-4 text-primary" aria-hidden="true" />
+								<h2 class="font-heading text-headline-md font-semibold text-on-surface">
+									Offline SQLite Scaling & Neat Excel Fallback
+								</h2>
+								{#if sqliteHealth}
+									<Badge class={sqliteHealth.integrityOk ? 'bg-success-container text-on-success-container' : 'bg-error-container text-on-error-container'}>
+										{sqliteHealth.integrityOk ? `Healthy · ${sqliteHealth.journalMode.toUpperCase()}` : 'Integrity Warning'}
+									</Badge>
+								{/if}
+							</div>
+							<p class="mt-gutter-xs text-body-sm text-on-surface-variant">
+								100% offline WAL-tuned SQLite storage with automatic rolling snapshots and a multi-sheet Excel (`.xlsx`) disaster-recovery mirror if SQLite ever fails.
+							</p>
+						</div>
+					</div>
+
+					{#if sqliteHealth}
+						<div class="grid grid-cols-2 gap-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm text-body-sm sm:grid-cols-4">
+							<div>
+								<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Database Size</span>
+								<span class="tabular-mono font-semibold text-on-surface">
+									{Math.max(1, Math.round(sqliteHealth.dbSizeBytes / 1024))} KB
+								</span>
+							</div>
+							<div>
+								<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Records</span>
+								<span class="tabular-mono font-semibold text-on-surface">
+									{sqliteHealth.productCount} SKUs · {sqliteHealth.invoiceCount} bills
+								</span>
+							</div>
+							<div>
+								<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Rolling Backups</span>
+								<span class="tabular-mono font-semibold text-on-surface">
+									{sqliteHealth.backupCount} / 7 kept
+								</span>
+							</div>
+							<div>
+								<span class="block text-label-sm font-semibold text-on-surface-variant uppercase">Excel Queue</span>
+								<span class="tabular-mono font-semibold text-on-surface">
+									{emergencyBillCount} fallback bills
+								</span>
+							</div>
+						</div>
+					{/if}
+
+					{#if sqliteStatusErr}
+						<div class="rounded-sm border border-error bg-error-container px-gutter-md py-gutter-sm text-body-sm text-on-error-container" role="alert">
+							{sqliteStatusErr}
+						</div>
+					{/if}
+					{#if sqliteStatusMsg}
+						<div class="rounded-sm border border-success bg-success-container px-gutter-md py-gutter-sm text-body-sm text-on-success-container" role="status">
+							{sqliteStatusMsg}
+						</div>
+					{/if}
+
+					<div class="flex flex-wrap items-center gap-gutter-sm">
+						<Button
+							type="button"
+							size="sm"
+							class="rounded-sm"
+							disabled={sqliteActionBusy}
+							onclick={handleExportExcelFallback}
+						>
+							<FileSpreadsheet class="size-4" />
+							Export Neat Excel Fallback (.xlsx)
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							class="rounded-sm bg-surface"
+							disabled={sqliteActionBusy}
+							onclick={handleCreateSqliteBackup}
+						>
+							<HardDriveDownload class="size-4" />
+							Create SQLite Backup
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							class="rounded-sm bg-surface"
+							disabled={sqliteActionBusy}
+							onclick={handleOptimizeSqlite}
+						>
+							Optimize SQLite
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							class="rounded-sm bg-surface"
+							disabled={sqliteActionBusy}
+							onclick={refreshSqliteHealth}
+						>
+							<RefreshCw class="size-4 {sqliteActionBusy ? 'animate-spin' : ''}" />
+							Check Integrity
+						</Button>
 					</div>
 				</section>
 

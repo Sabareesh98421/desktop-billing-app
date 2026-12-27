@@ -2,7 +2,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::SqlitePool;
 
 use crate::config::DatabaseConfig;
@@ -51,8 +51,13 @@ pub async fn connect_sqlite(cfg: &DatabaseConfig) -> AppResult<SqlitePool> {
     let options = base_options
         .create_if_missing(true)
         .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(5))
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
         .pragma("recursive_triggers", "ON")
-        .journal_mode(SqliteJournalMode::Wal);
+        .pragma("cache_size", "-16000")
+        .pragma("temp_store", "MEMORY")
+        .pragma("wal_autocheckpoint", "1000");
 
     let max_conns = if is_in_memory {
         1
