@@ -196,9 +196,9 @@ pub fn extract_image_text(image_base64: &str) -> AppResult<OcrExtractResult> {
                 warnings,
             });
         }
-        return Err(AppError::Validation(
+        Err(AppError::Validation(
             "Windows OCR could not read this image. Ensure an English/Windows OCR language pack or Tesseract OCR is installed.".to_string(),
-        ));
+        ))
     }
 
     #[cfg(not(target_os = "windows"))]
