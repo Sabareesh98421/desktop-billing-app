@@ -133,6 +133,8 @@ fn rejects_ddl_dml_pragma_comments_and_multistatement() {
         "SELECT load_extension('evil')",
         "REPLACE INTO parties (id, name, party_type, created_at) VALUES ('x','X','customer','2026-01-01')",
         "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt) SELECT x FROM cnt",
+        "SELECT randomblob(10000000) FROM products",
+        "SELECT zeroblob(10000000) FROM products",
     ];
 
     for sql in blocked {
@@ -176,6 +178,8 @@ async fn rbac_blocks_cost_columns_for_non_admin_and_allows_for_admin() {
         "SELECT unit_cost_minor FROM stock_movements",
         "SELECT * FROM products",
         "SELECT ALL * FROM products",
+        "SELECT DISTINCT * FROM products",
+        "SELECT p.* FROM products p",
         "SELECT 1,2,3,4,5,6,7,8,9,10 WHERE 0 UNION SELECT ALL * FROM products",
     ] {
         assert!(
@@ -190,6 +194,15 @@ async fn rbac_blocks_cost_columns_for_non_admin_and_allows_for_admin() {
         .await
         .expect("COUNT(*) should remain allowed for non-admin");
     assert_eq!(count_res.rows[0][0], serde_json::json!(2));
+
+    let math_res = execute_readonly_agent_sql(
+        &temp.pool,
+        "SELECT SUM(quantity * unit_price_minor) AS line_sum FROM invoice_lines",
+        false,
+    )
+    .await
+    .expect("arithmetic multiplication should be allowed for non-admin");
+    assert_eq!(math_res.row_count, 1);
 
     let admin_res = execute_readonly_agent_sql(
         &temp.pool,

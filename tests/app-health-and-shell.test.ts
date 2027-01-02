@@ -106,6 +106,21 @@ describe('Backend health status resolution (Issue #76)', () => {
 		expect(healthStore.status).toBe('degraded');
 		expect(healthStore.errorMessage).toBe('Query failed');
 	});
+
+	it('does not flip connected health degraded on auth, rate-limit, or validation errors', async () => {
+		mockCall.mockResolvedValueOnce(OK_HEALTH);
+		expect(await healthStore.checkBackendHealth()).toBe('connected');
+
+		for (const err of [
+			new AppError('UNAUTHORIZED', 'Sign in required', 401),
+			new AppError('RATE_LIMITED', 'Too many requests', 429),
+			new AppError('VALIDATION_ERROR', 'Invalid input', 400)
+		]) {
+			reportTransportFailure(err);
+			expect(healthStore.status).toBe('connected');
+			expect(healthStore.errorMessage).toBe('');
+		}
+	});
 });
 
 describe('Route metadata lookup (Issue #76)', () => {

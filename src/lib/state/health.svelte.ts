@@ -7,6 +7,12 @@ export type BackendHealthStatus = 'checking' | 'connected' | 'offline' | 'degrad
 
 const HEALTH_CHECK_COMMAND = 'health_check';
 const TAURI_UNAVAILABLE_CODE = 'TAURI_UNAVAILABLE';
+const INFRA_ERROR_CODES = new Set([
+	TAURI_UNAVAILABLE_CODE,
+	'DATABASE_ERROR',
+	'CONFIG_ERROR',
+	'IPC_ERROR'
+]);
 
 let status = $state<BackendHealthStatus>('checking');
 let lastCheckedAt = $state<string | null>(null);
@@ -23,6 +29,7 @@ export function resolveHealthStatus(
 }
 
 export function reportTransportFailure(error: AppError): void {
+	if (!INFRA_ERROR_CODES.has(error.code) && error.status < 500) return;
 	status = resolveHealthStatus({ ok: false, error });
 	errorMessage = error.message;
 	lastCheckedAt = new Date().toISOString();

@@ -283,6 +283,7 @@
 		loading = true;
 		offlineNotice = false;
 		notifError = '';
+		saveError = '';
 		const [taxRes, notifRes, authRes, healthRes] = await Promise.all([
 			getTaxSettings(),
 			getNotificationSettings(),
@@ -318,11 +319,14 @@
 			} else if (localCompany && localCompany !== 'SVP' && dbCompany === 'My Business') {
 				settings.companyName = localCompany;
 			}
-		} else {
+		} else if (taxRes.error.code === 'TAURI_UNAVAILABLE') {
 			offlineNotice = true;
 			const preview = loadPreviewTaxSettings();
 			settings = preview;
 			savedTaxSnapshot = taxRulesSnapshot(preview);
+		} else {
+			offlineNotice = false;
+			saveError = taxRes.error.message;
 		}
 		const def = settings.slabs.find((s) => s.isDefault) ?? settings.slabs[0];
 		if (def) previewSlabId = def.id;

@@ -30,12 +30,7 @@ fn rate_limit_allows_threshold_and_rejects_burst_with_rate_limited() {
 fn standard_write_allows_bulk_import_and_blocks_runaway_burst() {
     let guard = RequestGuard::new();
 
-    for _ in 0..100 {
-        assert!(guard
-            .check_rate_limit(RateBucket::StandardWrite, "create_product")
-            .is_ok());
-    }
-    for _ in 100..300 {
+    for _ in 0..500 {
         assert!(guard
             .check_rate_limit(RateBucket::StandardWrite, "create_product")
             .is_ok());

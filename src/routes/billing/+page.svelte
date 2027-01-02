@@ -370,6 +370,7 @@
 	}
 
 	function addToCart(product: Product) {
+		if (swappingTab) return;
 		productQuery = '';
 		searchFocused = false;
 		activeResultIndex = 0;
@@ -393,6 +394,7 @@
 	}
 
 	function syncQuantityLive(productId: string, rawQty: string) {
+		if (swappingTab) return;
 		const trimmed = rawQty.trim();
 		if (trimmed === '') return;
 		const parsed = Number(trimmed);
@@ -402,6 +404,7 @@
 	}
 
 	function commitQuantity(productId: string, rawQty: string, inputEl: HTMLInputElement) {
+		if (swappingTab) return;
 		const item = cart.find((c) => c.product.id === productId);
 		if (!item) return;
 		const parsed = Number(rawQty.trim());
@@ -414,6 +417,7 @@
 	}
 
 	function removeFromCart(productId: string) {
+		if (swappingTab) return;
 		const removed = cart.find((c) => c.product.id === productId);
 		cart = cart.filter((c) => c.product.id !== productId);
 		if (expandedLineId === productId) expandedLineId = null;
@@ -426,7 +430,7 @@
 	}
 
 	function undoRemove() {
-		if (!undoRemoved) return;
+		if (swappingTab || !undoRemoved) return;
 		clearTimeout(undoRemoved.timer);
 		const line = undoRemoved.line;
 		undoRemoved = null;
@@ -436,6 +440,7 @@
 	}
 
 	function handleSaveEstimation() {
+		if (swappingTab) return;
 		errorMessage = '';
 		successMessage = '';
 		if (!customerName.trim()) {
@@ -473,6 +478,7 @@
 	}
 
 	function handleConvertEstimationToInvoice(est: EstimationBill) {
+		if (swappingTab) return;
 		errorMessage = '';
 		successMessage = '';
 		const draft = estimationToBillDraft(est);
@@ -505,6 +511,7 @@
 	}
 
 	async function handlePrimarySave() {
+		if (swappingTab) return;
 		if (isEstimationMode) {
 			handleSaveEstimation();
 			return;
@@ -513,7 +520,7 @@
 	}
 
 	async function handleSaveInvoice() {
-		if (submitting || loading) return;
+		if (submitting || loading || swappingTab) return;
 		errorMessage = '';
 		successMessage = '';
 		const match = resolveCustomerMatch(parties, customerName, customerPhone);
@@ -610,7 +617,7 @@
 	}
 
 	function handleSaveToExcelFallback() {
-		if (cart.length === 0) return;
+		if (swappingTab || cart.length === 0) return;
 		const itemSummary = cart
 			.map((c) => `${c.quantity} ${c.product.unit} ${c.product.name} (${c.product.sku})`)
 			.join('; ');
@@ -646,7 +653,7 @@
 	}
 
 	async function handleReverse(invoiceId: string) {
-		if (reversingId) return;
+		if (reversingId || swappingTab) return;
 		reversingId = invoiceId;
 		errorMessage = '';
 		successMessage = '';
@@ -673,6 +680,7 @@
 	}
 
 	function handleHoldBill() {
+		if (swappingTab) return;
 		errorMessage = '';
 		successMessage = '';
 		const draft = currentDraftSnapshot();
@@ -693,6 +701,7 @@
 	}
 
 	function handleResumeHeld(id: string) {
+		if (swappingTab) return;
 		errorMessage = '';
 		successMessage = '';
 		const { resumed, heldBills: nextHeld } = resumeHeldBill(heldBills, id, currentDraftSnapshot());
@@ -713,6 +722,7 @@
 	}
 
 	function handleDiscardHeld(id: string) {
+		if (swappingTab) return;
 		heldBills = discardHeldBill(heldBills, id);
 		saveHeldBills(heldBills);
 	}
@@ -1576,7 +1586,7 @@
 					type="button"
 					variant="outline"
 					class="min-h-10 rounded-sm bg-surface"
-					disabled={submitting || loading}
+					disabled={submitting || loading || swappingTab}
 					onclick={handleHoldBill}
 				>
 					<Pause class="size-4" />
@@ -1586,7 +1596,7 @@
 				<Button
 					type="button"
 					class="min-h-10 rounded-sm px-gutter-lg"
-					disabled={submitting || loading}
+					disabled={submitting || loading || swappingTab}
 					onclick={handlePrimarySave}
 				>
 					<span>

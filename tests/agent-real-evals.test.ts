@@ -332,4 +332,46 @@ describe('runExecutedSqlAgentQuery (real read-only SQLite execution)', () => {
 		expect(valRes.mode).toBe('blocked');
 		expect(valRes.summary).toBe("Column 'cost_price_minor' is restricted.");
 	});
+
+	it('plans a real parties + ledger_entries balance SQL query for dues/credit/Tamil prompts', async () => {
+		const seenSql: string[] = [];
+		const mockClient: TransportClient = {
+			driver: 'tauri',
+			async call<T>(command: string, args?: Record<string, unknown>) {
+				expect(command).toBe('run_readonly_agent_query');
+				const sql = String(args?.sql ?? '');
+				seenSql.push(sql);
+				return {
+					ok: true as const,
+					data: {
+						sql,
+						columns: [
+							'party_count',
+							'debtor_count',
+							'receivable_minor',
+							'creditor_count',
+							'payable_minor'
+						],
+						rows: [[4, 2, 245000, 1, 75000]],
+						rowCount: 1,
+						truncated: false
+					} as T
+				};
+			}
+		};
+
+		for (const q of ['Show customer dues', 'outstanding credit', 'list parties', 'கடன் நிலுவை']) {
+			const res = await runExecutedSqlAgentQuery(q, { lang: 'en', client: mockClient });
+			expect(res.mode).toBe('deterministic-sql');
+			expect(res.evalReport.status).toBe('verified');
+			expect(res.sqlPreview).toContain('FROM parties');
+			expect(res.sqlPreview).toContain('FROM ledger_entries');
+			expect(res.sqlPreview).toContain('running_balance_minor');
+			expect(res.sqlPreview).toContain('opening_balance_minor');
+			expect(res.sqlPreview).not.toContain('FROM invoices');
+			expect(res.summary).toContain('₹2,450.00');
+			expect(res.summary).toContain('₹750.00');
+		}
+		expect(seenSql).toHaveLength(4);
+	});
 });

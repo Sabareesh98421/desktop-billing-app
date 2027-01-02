@@ -19,9 +19,10 @@ const FORBIDDEN_TABLES: [&str; 9] = [
     "users", "auth_sessions", "otp_challenges", "app_settings", "sync_queue",
     "sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema",
 ];
-const FORBIDDEN_KEYWORDS: [&str; 15] = [
+const FORBIDDEN_KEYWORDS: [&str; 17] = [
     "insert", "update", "delete", "drop", "alter", "create", "replace",
     "pragma", "attach", "detach", "vacuum", "reindex", "load_extension", "truncate", "recursive",
+    "randomblob", "zeroblob",
 ];
 const RESTRICTED_COST_COLUMNS: [&str; 2] = ["cost_price_minor", "unit_cost_minor"];
 
@@ -174,11 +175,12 @@ fn validate_inner_sql(raw_sql: &str, allow_cost_columns: bool) -> AppResult<Stri
                 depth = depth.saturating_sub(1);
             }
             Tok::Star if !allow_cost_columns => {
-                let is_count_star = i >= 2
-                    && matches!(tokens.get(i - 2), Some(Tok::Word(w)) if w == "count")
-                    && matches!(tokens.get(i - 1), Some(Tok::LParen))
-                    && matches!(tokens.get(i + 1), Some(Tok::RParen));
-                if !is_count_star {
+                let is_wildcard = match i.checked_sub(1).and_then(|idx| tokens.get(idx)) {
+                    Some(Tok::Dot | Tok::Comma) => true,
+                    Some(Tok::Word(w)) => matches!(w.as_str(), "select" | "distinct" | "all"),
+                    _ => false,
+                };
+                if is_wildcard {
                     return Err(invalid("SELECT * is restricted for your role; specify allowed columns explicitly."));
                 }
             }

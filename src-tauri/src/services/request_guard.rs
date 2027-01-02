@@ -21,7 +21,7 @@ impl RateBucket {
     fn policy(self) -> (usize, Duration) {
         match self {
             Self::StandardRead => (120, Duration::from_secs(10)),
-            Self::StandardWrite => (300, Duration::from_secs(10)),
+            Self::StandardWrite => (500, Duration::from_secs(10)),
             Self::AuthOtp => (10, Duration::from_secs(60)),
             Self::HeavyCompute => (8, Duration::from_secs(30)),
         }

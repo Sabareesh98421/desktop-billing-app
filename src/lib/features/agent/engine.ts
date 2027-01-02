@@ -118,6 +118,7 @@ type SqlIntent =
 	| { kind: 'sales_today'; sql: string }
 	| { kind: 'sales_all'; sql: string }
 	| { kind: 'stock_summary'; sql: string }
+	| { kind: 'party_balances'; sql: string }
 	| { kind: 'recent_invoices'; sql: string }
 	| { kind: 'overview'; sql: string }
 	| { kind: 'sku_lookup'; sql: string; sku: string }
@@ -139,11 +140,13 @@ function buildSqlPlan(prompt: string): SqlIntent {
 		low.includes('விற்பனை') ||
 		low.includes('இன்று') ||
 		low.includes('இன்றைய');
-	const asksInvoiceOrDues =
-		/\b(invoices?|bills?|dues?|outstanding|credit|customers?|parties)\b/i.test(low) ||
+	const asksDues =
+		/\b(dues?|outstanding|credit|customers?|parties)\b/i.test(low) ||
 		low.includes('நிலுவை') ||
-		low.includes('பில்') ||
 		low.includes('கடன்');
+	const asksInvoices =
+		/\b(invoices?|bills?)\b/i.test(low) ||
+		low.includes('பில்');
 	const asksOverview =
 		/\b(summary|snapshot|overview|report|store|shop|dashboard|business|status)\b/i.test(low) ||
 		low.includes('சுருக்கம்') ||
@@ -156,7 +159,8 @@ function buildSqlPlan(prompt: string): SqlIntent {
 		!asksLowStock &&
 		!asksStock &&
 		!asksSales &&
-		!asksInvoiceOrDues
+		!asksDues &&
+		!asksInvoices
 	) {
 		return {
 			kind: 'sku_lookup',
@@ -228,7 +232,31 @@ function buildSqlPlan(prompt: string): SqlIntent {
 			].join('\n')
 		};
 	}
-	if (asksInvoiceOrDues) {
+	if (asksDues) {
+		return {
+			kind: 'party_balances',
+			sql: [
+				'WITH party_balances AS (',
+				'  SELECT',
+				'    p.id,',
+				'    COALESCE(',
+				'      (SELECT le.running_balance_minor FROM ledger_entries le WHERE le.party_id = p.id AND le.deleted_at IS NULL ORDER BY le.rowid DESC LIMIT 1),',
+				'      p.opening_balance_minor',
+				'    ) AS current_balance_minor',
+				'  FROM parties p',
+				'  WHERE p.deleted_at IS NULL',
+				')',
+				'SELECT',
+				'  COUNT(*) AS party_count,',
+				'  COALESCE(SUM(CASE WHEN current_balance_minor > 0 THEN 1 ELSE 0 END), 0) AS debtor_count,',
+				'  COALESCE(SUM(CASE WHEN current_balance_minor > 0 THEN current_balance_minor ELSE 0 END), 0) AS receivable_minor,',
+				'  COALESCE(SUM(CASE WHEN current_balance_minor < 0 THEN 1 ELSE 0 END), 0) AS creditor_count,',
+				'  COALESCE(SUM(CASE WHEN current_balance_minor < 0 THEN -current_balance_minor ELSE 0 END), 0) AS payable_minor',
+				'FROM party_balances'
+			].join('\n')
+		};
+	}
+	if (asksInvoices) {
 		return {
 			kind: 'recent_invoices',
 			sql: [
@@ -454,6 +482,23 @@ export async function runExecutedSqlAgentQuery(
 			`You have ${skus} SKU(s) totaling ${units} units in stock (live SQLite).`,
 			`மொத்தம் ${skus} பொருட்கள், ${units} அலகுகள் இருப்பில் உள்ளன.`
 		);
+	} else if (plan.kind === 'party_balances') {
+		const partyCount = toNum(rowCol(data, 0, 'party_count'));
+		const debtorCount = toNum(rowCol(data, 0, 'debtor_count'));
+		const receivableMinor = toNum(rowCol(data, 0, 'receivable_minor'));
+		const creditorCount = toNum(rowCol(data, 0, 'creditor_count'));
+		const payableMinor = toNum(rowCol(data, 0, 'payable_minor'));
+		expectedToken = `₹${formatMinorUnits(receivableMinor)}`;
+		const payableStr = `₹${formatMinorUnits(payableMinor)}`;
+		metrics = [
+			{ label: L('Receivable (Debtors)', 'வரவு நிலுவை'), value: expectedToken },
+			{ label: L('Payable (Creditors)', 'கொடுக்க வேண்டியது'), value: payableStr },
+			{ label: L('Active Parties', 'கட்சி கணக்குகள்'), value: `${partyCount}` }
+		];
+		summary = L(
+			`Receivables: ${expectedToken} (${debtorCount} debtor(s)); Payables: ${payableStr} (${creditorCount} creditor(s)) across ${partyCount} party account(s).`,
+			`வரவு நிலுவை: ${expectedToken} (${debtorCount} வாடிக்கையாளர்கள்); கொடுக்க வேண்டியது: ${payableStr} (${creditorCount} சப்ளையர்கள்) — மொத்தம் ${partyCount} கணக்குகள்.`
+		);
 	} else if (plan.kind === 'recent_invoices') {
 		const totalMinor = data.rows.reduce((s, _, idx) => s + toNum(rowCol(data, idx, 'grand_total_minor')), 0);
 		expectedToken = `₹${formatMinorUnits(totalMinor)}`;
@@ -606,15 +651,17 @@ export function runAgentQuery(
 		low.includes('விற்பனை') ||
 		low.includes('இன்று') ||
 		low.includes('இன்றைய');
-	const asksInvoiceOrDues =
-		/\b(invoices?|bills?|dues?|outstanding|credit|customers?|parties)\b/i.test(low) ||
+	const asksDues =
+		/\b(dues?|outstanding|credit|customers?|parties)\b/i.test(low) ||
 		low.includes('நிலுவை') ||
-		low.includes('பில்') ||
 		low.includes('கடன்');
+	const asksInvoices =
+		/\b(invoices?|bills?)\b/i.test(low) ||
+		low.includes('பில்');
 
 	const skuMatch = products.find((p) => p.sku.length >= 3 && low.includes(p.sku.toLowerCase()));
 	const nameMatch =
-		!asksLowStock && !asksStock && !asksSales && !asksInvoiceOrDues
+		!asksLowStock && !asksStock && !asksSales && !asksDues && !asksInvoices
 			? products.find((p) => p.name.length >= 4 && low.includes(p.name.toLowerCase()))
 			: undefined;
 	const matchedProduct = skuMatch ?? nameMatch;
@@ -695,7 +742,27 @@ export function runAgentQuery(
 						`You have ${totalSkus} SKU(s) totaling ${totalUnits} units in stock (est. value ₹${formatMinorUnits(totalStockValueMinor)}; ${lowStockItems.length} low, ${outOfStockItems.length} out).`,
 						`மொத்தம் ${totalSkus} பொருட்கள், ${totalUnits} அலகுகள் இருப்பில் உள்ளன.`
 					);
-	} else if (asksInvoiceOrDues) {
+	} else if (asksDues) {
+		const p = buildSqlPlan('dues');
+		return {
+			id,
+			prompt,
+			summary: L(
+				'Party dues require live SQLite ledger balances. Open the desktop app to query real receivables and payables.',
+				'நிலுவை/கடன் கணக்குகளுக்கு SQLite நேரடி இணைப்பு தேவை.'
+			),
+			metrics: [],
+			sqlPreview: p.kind === 'party_balances' ? p.sql : '',
+			evalReport: {
+				status: 'unverified-fallback',
+				passedCount: 0,
+				totalCount: 0,
+				checks: []
+			},
+			blocked: false,
+			mode: 'offline-preview'
+		};
+	} else if (asksInvoices) {
 		expectedToken = `₹${formatMinorUnits(totalSalesMinor)}`;
 		const p = buildSqlPlan('invoices');
 		sqlPreview = p.kind === 'recent_invoices' ? p.sql : '';

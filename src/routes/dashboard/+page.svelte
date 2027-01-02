@@ -571,7 +571,7 @@
 							<TriangleAlert class="size-3.5" aria-hidden="true" />
 							Eval Failed {activeAiBrief.evalReport.passedCount}/{activeAiBrief.evalReport.totalCount}
 						</Badge>
-					{:else}
+					{:else if activeAiBrief.engineLabel !== 'Baseline Summary (AI Offline)'}
 						<Badge class="bg-surface-container-low text-on-surface-variant">
 							Baseline Summary (AI Offline)
 						</Badge>
