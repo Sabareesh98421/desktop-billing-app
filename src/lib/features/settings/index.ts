@@ -60,7 +60,10 @@ export {
 	defaultNotificationSettings,
 	defaultTaxSettings,
 	getDefaultSlabRateBps,
-	validateFormulaExpression
+	loadPreviewTaxSettings,
+	savePreviewTaxSettings,
+	validateFormulaExpression,
+	validateTaxSettings
 } from './tax';
 
 export function getTaxSettings(client: TransportClient = transport): Promise<Result<TaxSettings>> {

@@ -1,7 +1,7 @@
 use desktop_billing_app_lib::{
     config::{DatabaseConfig, DbDriver},
     db::DbPool,
-    domain::{GstSplitMode, TaxPricingMode},
+    domain::{GstScope, GstSplitMode, TaxPricingMode},
     error::AppError,
     services::settings::{
         calculate_gst_breakdown, default_notification_settings, default_tax_settings,
@@ -27,6 +27,7 @@ async fn loads_defaults_and_persists_custom_gst_settings() {
     let db = memory_db().await;
     let defaults = get_tax_settings(&db).await.expect("defaults should load");
     assert_eq!(defaults.slabs.len(), 5);
+    assert_eq!(defaults.gst_scope, GstScope::WholeBill);
     assert_eq!(defaults.sgst_share_bps, 5_000);
     assert_eq!(defaults.cgst_share_bps, 5_000);
 
@@ -43,6 +44,35 @@ async fn loads_defaults_and_persists_custom_gst_settings() {
 
     let reloaded = get_tax_settings(&db).await.expect("settings should reload");
     assert_eq!(reloaded, saved);
+}
+
+#[tokio::test]
+async fn fresh_db_defaults_to_whole_bill_and_persists_scope_round_trip() {
+    let db = memory_db().await;
+
+    let initial = get_tax_settings(&db).await.expect("initial defaults");
+    assert_eq!(initial.gst_scope, GstScope::WholeBill);
+    assert_eq!(GstScope::default(), GstScope::WholeBill);
+
+    let mut per_product = initial.clone();
+    per_product.gst_scope = GstScope::PerProduct;
+    save_tax_settings(&db, per_product)
+        .await
+        .expect("saving per-product should succeed");
+    assert_eq!(
+        get_tax_settings(&db).await.expect("reload").gst_scope,
+        GstScope::PerProduct
+    );
+
+    let mut whole_bill = get_tax_settings(&db).await.expect("reload");
+    whole_bill.gst_scope = GstScope::WholeBill;
+    save_tax_settings(&db, whole_bill)
+        .await
+        .expect("saving whole-bill again should succeed");
+    assert_eq!(
+        get_tax_settings(&db).await.expect("reload").gst_scope,
+        GstScope::WholeBill
+    );
 }
 
 #[tokio::test]

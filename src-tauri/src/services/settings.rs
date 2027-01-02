@@ -23,7 +23,7 @@ pub fn default_tax_settings() -> TaxSettings {
         home_state: "Tamil Nadu (33)".to_string(),
         gstin: String::new(),
         pricing_mode: TaxPricingMode::Exclusive,
-        gst_scope: GstScope::PerProduct,
+        gst_scope: GstScope::WholeBill,
         split_mode: GstSplitMode::Equal,
         sgst_share_bps: 5_000,
         cgst_share_bps: 5_000,

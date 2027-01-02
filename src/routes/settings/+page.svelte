@@ -85,10 +85,12 @@
 		isAllowedLocalAiModel,
 		isSafeBrandLogoDataUrl,
 		loadGeneralPreferences,
+		loadPreviewTaxSettings,
 		pullLocalAiModel,
 		sanitizeBrandImageFile,
 		saveGeneralPreferences,
 		saveNotificationSettings,
+		savePreviewTaxSettings,
 		saveTaxSettings,
 		validateFormulaExpression,
 		type AppFontPreset,
@@ -119,11 +121,36 @@
 	let notifications = $state<NotificationSettings>(defaultNotificationSettings());
 	let webPushPermission = $state<'granted' | 'denied' | 'default' | 'unsupported'>('unsupported');
 
+	function taxRulesSnapshot(s: TaxSettings): string {
+		return JSON.stringify({
+			pricingMode: s.pricingMode,
+			gstScope: s.gstScope,
+			splitMode: s.splitMode,
+			sgstShareBps: s.sgstShareBps,
+			cgstShareBps: s.cgstShareBps,
+			roundToRupee: s.roundToRupee,
+			sgstFormula: s.sgstFormula,
+			cgstFormula: s.cgstFormula,
+			igstFormula: s.igstFormula,
+			slabs: s.slabs.map((slab) => ({
+				id: slab.id,
+				name: slab.name,
+				totalRateBps: slab.totalRateBps,
+				sgstRateBps: slab.sgstRateBps,
+				cgstRateBps: slab.cgstRateBps,
+				isDefault: slab.isDefault
+			}))
+		});
+	}
+
 	let loading = $state(true);
 	let saving = $state(false);
 	let saveMessage = $state('');
 	let saveError = $state('');
+	let notifError = $state('');
 	let offlineNotice = $state(false);
+	let savedTaxSnapshot = $state(taxRulesSnapshot(defaultTaxSettings()));
+	let taxDirty = $derived(taxRulesSnapshot(settings) !== savedTaxSnapshot);
 	let showAdvanced = $state(false);
 	let stateHydrated = $state(false);
 
@@ -255,6 +282,7 @@
 	async function load() {
 		loading = true;
 		offlineNotice = false;
+		notifError = '';
 		const [taxRes, notifRes, authRes, healthRes] = await Promise.all([
 			getTaxSettings(),
 			getNotificationSettings(),
@@ -279,22 +307,31 @@
 				issuedOtp = null;
 			}
 		}
-		if (!taxRes.ok || !notifRes.ok) {
+		if (taxRes.ok) {
+			settings = taxRes.data;
+			savedTaxSnapshot = taxRulesSnapshot(taxRes.data);
+			const dbCompany = taxRes.data.companyName.trim();
+			const localCompany = general.businessName.trim();
+			if (dbCompany && (dbCompany !== 'My Business' || !localCompany || localCompany === 'SVP')) {
+				general = { ...general, businessName: dbCompany };
+				saveGeneralPreferences(general);
+			} else if (localCompany && localCompany !== 'SVP' && dbCompany === 'My Business') {
+				settings.companyName = localCompany;
+			}
+		} else {
 			offlineNotice = true;
-			return;
+			const preview = loadPreviewTaxSettings();
+			settings = preview;
+			savedTaxSnapshot = taxRulesSnapshot(preview);
 		}
-		settings = taxRes.data;
-		const dbCompany = taxRes.data.companyName.trim();
-		const localCompany = general.businessName.trim();
-		if (dbCompany && (dbCompany !== 'My Business' || !localCompany || localCompany === 'SVP')) {
-			general = { ...general, businessName: dbCompany };
-			saveGeneralPreferences(general);
-		} else if (localCompany && localCompany !== 'SVP' && dbCompany === 'My Business') {
-			settings.companyName = localCompany;
-		}
-		notifications = notifRes.data;
 		const def = settings.slabs.find((s) => s.isDefault) ?? settings.slabs[0];
 		if (def) previewSlabId = def.id;
+
+		if (notifRes.ok) {
+			notifications = notifRes.data;
+		} else if (taxRes.ok) {
+			notifError = notifRes.error.message || 'Could not load notification settings.';
+		}
 	}
 
 	function updateGeneral<K extends keyof GeneralPreferences>(key: K, value: GeneralPreferences[K]) {
@@ -695,6 +732,23 @@
 			return;
 		}
 		if (offlineNotice) {
+			if (activeTab === 'tax' || activeTab === 'general') {
+				if (!formulasValid) {
+					saveError = 'Invalid custom formula in Tax & GST settings.';
+					return;
+				}
+				if (!savePreviewTaxSettings(settings)) {
+					saveError = 'Could not save preview GST settings locally.';
+					return;
+				}
+				savedTaxSnapshot = taxRulesSnapshot(settings);
+				window.dispatchEvent(new Event('desktop-billing:tax-changed'));
+				saveMessage =
+					activeTab === 'tax'
+						? 'GST & tax rules saved locally (preview mode).'
+						: 'General & store settings saved locally (preview mode).';
+				return;
+			}
 			saveMessage = 'Business name & display preferences saved locally.';
 			return;
 		}
@@ -727,6 +781,7 @@
 				const taxRes = await saveTaxSettings(settings);
 				if (taxRes.ok) {
 					settings = taxRes.data;
+					savedTaxSnapshot = taxRulesSnapshot(taxRes.data);
 					window.dispatchEvent(new Event('desktop-billing:tax-changed'));
 				}
 			}
@@ -747,6 +802,7 @@
 			return;
 		}
 		settings = taxRes.data;
+		savedTaxSnapshot = taxRulesSnapshot(taxRes.data);
 		window.dispatchEvent(new Event('desktop-billing:tax-changed'));
 		saveMessage = activeTab === 'general' ? 'General & store settings saved.' : 'GST & tax rules saved.';
 	}
@@ -881,7 +937,12 @@
 
 		{#if offlineNotice}
 			<div class="rounded-card border border-warning bg-warning-container p-gutter-md text-body-sm text-on-warning-container" role="status">
-				Preview mode: display preferences apply immediately; open the desktop app to save store, GST, and alert rules to SQLite.
+				Preview mode: display preferences apply immediately; GST &amp; store rules save locally in this browser until you open the desktop app (SQLite).
+			</div>
+		{/if}
+		{#if notifError}
+			<div class="rounded-card border border-error bg-error-container p-gutter-md text-body-sm text-on-error-container" role="alert">
+				Notification settings failed to load: {notifError}
 			</div>
 		{/if}
 		{#if saveError}
@@ -1553,6 +1614,24 @@
 			<div class="grid gap-gutter-lg lg:grid-cols-12">
 				<div class="space-y-gutter-lg lg:col-span-8">
 					<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+						<div class="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-outline-variant pb-gutter-sm">
+							<div class="flex flex-wrap items-center gap-gutter-sm">
+								<span class="text-label-lg font-semibold text-on-surface">Tax &amp; GST Mode</span>
+								{#if taxDirty}
+									<Badge class="bg-warning-container text-on-warning-container">Unsaved changes</Badge>
+								{/if}
+							</div>
+							<Button
+								type="button"
+								size="sm"
+								class="rounded-sm"
+								disabled={saving || loading}
+								onclick={handleSave}
+							>
+								<Save class="size-4" />
+								{saving ? 'Saving…' : 'Save Tax Settings'}
+							</Button>
+						</div>
 						<div class="grid gap-gutter-lg sm:grid-cols-2">
 							<div class="space-y-gutter-sm">
 								<h2 class="font-heading text-headline-md font-semibold text-on-surface">Pricing Mode</h2>

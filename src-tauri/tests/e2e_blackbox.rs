@@ -2,8 +2,8 @@ use desktop_billing_app_lib::{
     config::{DatabaseConfig, DbDriver},
     db::{sqlite::connect_sqlite_readonly, DbPool},
     domain::{
-        GstSlab, InvoiceStatus, InvoiceTaxMode, NewInvoice, NewInvoiceLine, NewParty, NewProduct,
-        PartyType,
+        GstScope, GstSlab, InvoiceStatus, InvoiceTaxMode, NewInvoice, NewInvoiceLine, NewParty,
+        NewProduct, PartyType,
     },
     error::AppError,
     services::{
@@ -35,8 +35,10 @@ async fn temp_file_db() -> (DbPool, String, std::path::PathBuf) {
 async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversal_and_readonly() {
     let (db, db_url, dir) = temp_file_db().await;
 
-    // 1. Settings: load defaults, customize store & add 15% slab, reject bad GSTIN / formula injection
+    // 1. Settings: load defaults, switch to PerProduct for mixed-slab test, add 15% slab, reject bad GSTIN / formula injection
     let mut settings = get_tax_settings(&db).await.expect("default settings");
+    assert_eq!(settings.gst_scope, GstScope::WholeBill);
+    settings.gst_scope = GstScope::PerProduct;
     settings.company_name = "Sri Murugan Medicals".to_string();
     settings.gstin = "33AABCU9603R1ZM".to_string();
     settings.slabs.push(GstSlab {

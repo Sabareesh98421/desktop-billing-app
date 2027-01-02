@@ -160,8 +160,8 @@ pub struct GstSlab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GstScope {
-    #[default]
     PerProduct,
+    #[default]
     WholeBill,
 }
 
