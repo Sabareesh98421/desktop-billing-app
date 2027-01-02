@@ -26,6 +26,30 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.png"]
+    "icon": ["icons/icon.png"],
+    "windows": {
+      "allowDowngrades": false,
+      "wix": {
+        "upgradeCode": "9a6e8d4c-3b2f-4c7a-9e1d-5f8b2a4c6e10"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "installer/windows-dedupe-hooks.nsh"
+      }
+    },
+    "linux": {
+      "deb": {
+        "provides": ["desktop-billing"],
+        "conflicts": ["desktop-billing"],
+        "replaces": ["desktop-billing"],
+        "postInstallScript": "installer/linux-dedupe-postinst.sh"
+      },
+      "rpm": {
+        "provides": ["desktop-billing"],
+        "conflicts": ["desktop-billing"],
+        "obsoletes": ["desktop-billing"],
+        "postInstallScript": "installer/linux-dedupe-postinst.sh"
+      }
+    }
   }
 }
