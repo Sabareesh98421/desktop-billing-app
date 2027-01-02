@@ -441,6 +441,11 @@
 	}
 
 	$effect(() => {
+		void currentPath;
+		mobileOpen = false;
+	});
+
+	$effect(() => {
 		if (!shellHydrated) return;
 		savePageState('shell', {
 			collapsed,

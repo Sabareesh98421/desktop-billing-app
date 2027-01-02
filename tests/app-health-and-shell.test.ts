@@ -109,15 +109,11 @@ describe('Backend health status resolution (Issue #76)', () => {
 });
 
 describe('Route metadata lookup (Issue #76)', () => {
-	it('returns exact titles and Stitch hideSidebar flags for all routes', () => {
-		expect(resolveRouteMeta('/billing')).toMatchObject({
-			title: 'Billing Counter',
-			hideSidebar: true
-		});
-
+	it('keeps sidebar state consistent (hideSidebar: false) across all routes including /billing', () => {
 		const sidebarRoutes: Array<[string, string]> = [
 			['/', 'Inventory'],
 			['/dashboard', 'Dashboard'],
+			['/billing', 'Billing Counter'],
 			['/inventory/import', 'Import Inventory'],
 			['/creditors', 'Creditors'],
 			['/debtors', 'Debtors'],
@@ -135,7 +131,7 @@ describe('Route metadata lookup (Issue #76)', () => {
 
 		expect(resolveRouteMeta('/billing?draft=1#top')).toMatchObject({
 			title: 'Billing Counter',
-			hideSidebar: true
+			hideSidebar: false
 		});
 		expect(resolveRouteMeta('/settings/#tax')).toMatchObject({
 			title: 'Settings',

@@ -66,7 +66,7 @@ const ROUTE_META: Record<string, RouteMeta> = {
 		id: 'billing',
 		title: 'Billing Counter',
 		subtitle: 'Fast GST & non-GST invoicing',
-		hideSidebar: true
+		hideSidebar: false
 	},
 	'/': {
 		id: 'inventory',
