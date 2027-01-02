@@ -72,6 +72,7 @@ async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversa
             cost_price_minor: 0,
             tax_rate_bps: 1_800,      // 18%
             reorder_level: 3,
+            ..Default::default()
         },
     )
     .await
@@ -88,6 +89,7 @@ async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversa
             cost_price_minor: 0,
             tax_rate_bps: 500,        // 5%
             reorder_level: 2,
+            ..Default::default()
         },
     )
     .await
@@ -104,6 +106,7 @@ async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversa
                 cost_price_minor: 0,
                 tax_rate_bps: 0,
                 reorder_level: 0,
+                ..Default::default()
             }
         )
         .await,

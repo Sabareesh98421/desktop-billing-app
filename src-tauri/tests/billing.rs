@@ -73,6 +73,7 @@ async fn create_invoice_atomically_deducts_stock_and_posts_ledger_and_reverses_c
             cost_price_minor: 0,
             tax_rate_bps: 1_800,      // 18%
             reorder_level: 2,
+            ..Default::default()
         },
     )
     .await
@@ -164,6 +165,7 @@ async fn create_invoice_rejects_insufficient_stock_atomically() {
             cost_price_minor: 0,
             tax_rate_bps: 1_200,
             reorder_level: 5,
+            ..Default::default()
         },
     )
     .await
@@ -214,6 +216,7 @@ async fn create_invoice_supports_igst_and_non_gst_modes() {
             cost_price_minor: 0,
             tax_rate_bps: 1_800,      // 18%
             reorder_level: 1,
+            ..Default::default()
         },
     )
     .await
@@ -295,6 +298,7 @@ async fn create_and_reverse_whole_bill_gst_and_rounded_non_gst_invoices() {
             cost_price_minor: 0,
             tax_rate_bps: 500,       // 5% (ignored in WholeBill mode)
             reorder_level: 1,
+            ..Default::default()
         },
     )
     .await
@@ -309,6 +313,7 @@ async fn create_and_reverse_whole_bill_gst_and_rounded_non_gst_invoices() {
             cost_price_minor: 0,
             tax_rate_bps: 1_200,     // 12% (ignored in WholeBill mode)
             reorder_level: 1,
+            ..Default::default()
         },
     )
     .await

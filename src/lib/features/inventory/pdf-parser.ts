@@ -1,9 +1,12 @@
 import { tryAsync } from '../../errors';
 import { cleanCellText, inferColumnRole } from './import-engine';
 import {
+	accumulateTaxSummaryLine,
 	extractBillMetadataFromLines,
+	finalizeTaxSummary,
 	parseTextToImportMatrix,
-	type BillMetadata
+	type BillMetadata,
+	type BillTaxSummary
 } from './text-parser';
 
 export interface ParsedPdfResult {
@@ -36,7 +39,7 @@ interface VisualBand {
 
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
 const FOOTER_LABEL_RE =
-	/^(?:gross\s+amount|total\s+discount|taxable\s+value|total\s+tax|grand\s+total|net\s+total|bill\s+total|sub\s*total|round\s*off|note\s*:)/i;
+	/^(?:gross\s+amount|total\s+discount|taxable\s+value|cgst|sgst|igst|utgst|total\s+tax|total\s+gst|grand\s+total|net\s+total|bill\s+total|sub\s*total|round\s*off|note\s*:)/i;
 const GRAND_TOTAL_RE = /^(?:grand\s+total|net\s+total|bill\s+total|total\s*\(?inr\)?$)/i;
 
 function isPdfBytes(bytes: Uint8Array): boolean {
@@ -120,6 +123,7 @@ function extractTableFromPositionedPages(pages: PositionedText[][]): {
 	const preambleRight: string[] = [];
 	const dataRows: string[][] = [];
 	let grandTotalAmount = '';
+	const taxSummary: BillTaxSummary = {};
 
 	for (let pIdx = 0; pIdx < pages.length; pIdx++) {
 		const bands = groupIntoBands(pages[pIdx]);
@@ -222,6 +226,8 @@ function extractTableFromPositionedPages(pages: PositionedText[][]): {
 				if (GRAND_TOTAL_RE.test(lineText)) {
 					const nums = lineText.match(/(?:₹|rs\.?)?\s*\d[\d,]*(?:\.\d{1,2})?/gi) ?? [];
 					if (nums.length > 0) grandTotalAmount = nums[nums.length - 1].trim();
+				} else {
+					accumulateTaxSummaryLine(taxSummary, lineText);
 				}
 				continue;
 			}
@@ -309,10 +315,12 @@ function extractTableFromPositionedPages(pages: PositionedText[][]): {
 
 	const leftMeta = extractBillMetadataFromLines(preambleLeft);
 	const rightMeta = extractBillMetadataFromLines(preambleRight);
+	const finalizedTaxSummary = finalizeTaxSummary(taxSummary);
 	const metadata: BillMetadata = {
 		supplierName: leftMeta.supplierName || rightMeta.supplierName,
 		billRef: rightMeta.billRef || leftMeta.billRef,
-		billDate: rightMeta.billDate || leftMeta.billDate
+		billDate: rightMeta.billDate || leftMeta.billDate,
+		...(finalizedTaxSummary ? { taxSummary: finalizedTaxSummary } : {})
 	};
 
 	return { matrix, metadata };

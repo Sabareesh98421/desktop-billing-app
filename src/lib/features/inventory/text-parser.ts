@@ -1,9 +1,18 @@
 import { cleanCellText, inferColumnRole, parseMoneyToMinor } from './import-engine';
 
+export interface BillTaxSummary {
+	taxableValueMinor?: number;
+	cgstMinor?: number;
+	sgstMinor?: number;
+	igstMinor?: number;
+	totalTaxMinor?: number;
+}
+
 export interface BillMetadata {
 	supplierName: string;
 	billRef: string;
 	billDate: string;
+	taxSummary?: BillTaxSummary;
 }
 
 const DATE_PATTERN =
@@ -13,8 +22,43 @@ const BILL_REF_PATTERN =
 const SUPPLIER_LABEL_PATTERN =
 	/(?:^|\s)(?:supplier|vendor|seller|party|from|billed\s+by)\s*(?:name)?\s*[:\-]\s*(.+?)(?=\s+(?:invoice|inv|bill|gstin|gst\s*no|date|payment|terms|currency|warehouse|phone|mob|address)\b|$)/i;
 const TOTAL_LINE_PATTERN = /^(?:grand\s+total|net\s+total|bill\s+total|sub\s*total|total)\b/i;
+const TAX_SUMMARY_LINE_PATTERN =
+	/^(?:cgst|sgst|igst|utgst|total\s+tax|total\s+gst|taxable\s+value)\b/i;
+
+/** Parse a tax summary line into `summary` (summing multiple slabs); returns true if matched. */
+export function accumulateTaxSummaryLine(summary: BillTaxSummary, line: string): boolean {
+	const trimmed = line.trim();
+	if (!TAX_SUMMARY_LINE_PATTERN.test(trimmed)) return false;
+	const nums = trimmed.match(/(?:₹|rs\.?)?\s*\d[\d,]*(?:\.\d{1,2})?/gi) ?? [];
+	const lastNum = nums.length > 0 ? nums[nums.length - 1].trim() : '';
+	const lastMinor = lastNum ? parseMoneyToMinor(lastNum) : null;
+	if (lastMinor === null) return true;
+	if (/^taxable\s+value\b/i.test(trimmed)) {
+		summary.taxableValueMinor = (summary.taxableValueMinor ?? 0) + lastMinor;
+	} else if (/^cgst\b/i.test(trimmed)) {
+		summary.cgstMinor = (summary.cgstMinor ?? 0) + lastMinor;
+	} else if (/^(?:sgst|utgst)\b/i.test(trimmed)) {
+		summary.sgstMinor = (summary.sgstMinor ?? 0) + lastMinor;
+	} else if (/^igst\b/i.test(trimmed)) {
+		summary.igstMinor = (summary.igstMinor ?? 0) + lastMinor;
+	} else if (/^total\s+(?:tax|gst)\b/i.test(trimmed)) {
+		summary.totalTaxMinor = lastMinor;
+	}
+	return true;
+}
+
+/** Finalize accumulated bill tax summary, filling totalTaxMinor from split slabs if absent. */
+export function finalizeTaxSummary(summary: BillTaxSummary): BillTaxSummary | undefined {
+	if (Object.keys(summary).length === 0) return undefined;
+	if (summary.totalTaxMinor === undefined) {
+		const partSum =
+			(summary.cgstMinor ?? 0) + (summary.sgstMinor ?? 0) + (summary.igstMinor ?? 0);
+		if (partSum > 0) summary.totalTaxMinor = partSum;
+	}
+	return summary;
+}
 const NOISE_LINE_PATTERN =
-	/^(?:gstin|gst\s*no|supplier\s+gstin|supplier\s+details|invoice\s+metadata|purchase\s+bill|inventory\s+purchase\s+bill|sample\s+inventory|payment\s+terms|warehouse|currency|phone|ph|mob|mobile|tel|email|address|state|code|pan|bank|ifsc|a\/c|account|page\s+\d|tax\s+invoice|invoice|bill\s+of\s+supply|cash\s+memo|e\.?\s*&?\s*o\.?\s*e|terms|thank\s+you|authorized|signatory|cgst|sgst|igst|round\s*off|note\s*:)/i;
+	/^(?:gstin|gst\s*no|supplier\s+gstin|supplier\s+details|invoice\s+metadata|purchase\s+bill|inventory\s+purchase\s+bill|sample\s+inventory|payment\s+terms|warehouse|currency|phone|ph|mob|mobile|tel|email|address|state|code|pan|bank|ifsc|a\/c|account|page\s+\d|tax\s+invoice|invoice|bill\s+of\s+supply|cash\s+memo|e\.?\s*&?\s*o\.?\s*e|terms|thank\s+you|authorized|signatory|round\s*off|note\s*:)/i;
 
 /** Extract supplier name, bill number, and date from structured spreadsheet preamble rows. */
 export function extractBillMetadataFromMatrix(rows: string[][]): BillMetadata {
@@ -89,6 +133,7 @@ export function extractBillMetadataFromLines(lines: string[]): BillMetadata {
 			line.length >= 3 &&
 			line.length <= 80 &&
 			!NOISE_LINE_PATTERN.test(line) &&
+			!TAX_SUMMARY_LINE_PATTERN.test(line) &&
 			!BILL_REF_PATTERN.test(line) &&
 			!DATE_PATTERN.test(line) &&
 			!/^\d+[,.\s]/.test(line) &&
@@ -148,6 +193,12 @@ const KNOWN_UNITS = new Set([
 	'pkt',
 	'pack',
 	'roll',
+	'coil',
+	'bundle',
+	'carton',
+	'ctn',
+	'ream',
+	'reams',
 	'bag',
 	'btl',
 	'tin',
@@ -164,12 +215,18 @@ interface ParsedFreeLine {
 	unit: string;
 	qty: string;
 	rate: string;
+	gstRate: string;
 	amount: string;
 }
 
 function parseFreeformInvoiceLine(line: string): ParsedFreeLine | null {
 	const cleaned = line.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
-	if (!cleaned || NOISE_LINE_PATTERN.test(cleaned) || TOTAL_LINE_PATTERN.test(cleaned)) {
+	if (
+		!cleaned ||
+		NOISE_LINE_PATTERN.test(cleaned) ||
+		TAX_SUMMARY_LINE_PATTERN.test(cleaned) ||
+		TOTAL_LINE_PATTERN.test(cleaned)
+	) {
 		return null;
 	}
 
@@ -180,12 +237,18 @@ function parseFreeformInvoiceLine(line: string): ParsedFreeLine | null {
 
 	// Scan trailing numeric/money tokens (rate, qty, amount, optional GST%)
 	const numericTail: string[] = [];
+	let gstRate = '';
 	let unit = 'pcs';
 	let idx = tokens.length - 1;
 	while (idx >= 1 && numericTail.length < 4) {
 		const tok = tokens[idx].replace(/,$/, '');
-		if (/^%$/.test(tok) || /^\d{1,2}(?:\.\d+)?%$/.test(tok)) {
-			// Skip inline tax percentage token when pulling qty/rate/amount
+		if (tok === '%' && idx - 1 >= 1 && /^\d{1,2}(?:\.\d+)?$/.test(tokens[idx - 1])) {
+			if (!gstRate) gstRate = `${tokens[idx - 1]}%`;
+			idx -= 2;
+			continue;
+		}
+		if (/^\d{1,2}(?:\.\d+)?%$/.test(tok)) {
+			if (!gstRate) gstRate = tok;
 			idx--;
 			continue;
 		}
@@ -263,7 +326,7 @@ function parseFreeformInvoiceLine(line: string): ParsedFreeLine | null {
 		}
 	}
 
-	return { sku, name, unit, qty, rate, amount };
+	return { sku, name, unit, qty, rate, gstRate, amount };
 }
 
 function parseTotalRowFromText(line: string): string[] | null {
@@ -278,7 +341,7 @@ function parseTotalRowFromText(line: string): string[] | null {
 		nums.length >= 2 && firstNum && /^\d+$/.test(firstNum.replace(/,/g, '').trim())
 			? firstNum.replace(/,/g, '').trim()
 			: '';
-	return ['', 'Grand Total', '', qty, '', amount];
+	return ['', 'Grand Total', '', qty, '', '', amount];
 }
 
 /**
@@ -316,20 +379,25 @@ export function parseTextToImportMatrix(rawText: string): {
 	}
 
 	const preamble = headerIdx > 0 ? lines.slice(0, headerIdx) : lines.slice(0, 8);
-	const metadata = extractBillMetadataFromLines(preamble);
+	const baseMetadata = extractBillMetadataFromLines(preamble);
+	const taxSummary: BillTaxSummary = {};
 
 	if (headerIdx >= 0) {
 		const headerCols = splitVisualColumns(lines[headerIdx]);
 		const tableRows: string[][] = [headerCols];
 		for (let i = headerIdx + 1; i < lines.length; i++) {
 			const line = lines[i];
-			if (NOISE_LINE_PATTERN.test(line.trim()) && !TOTAL_LINE_PATTERN.test(line.trim())) {
+			const trimmed = line.trim();
+			if (accumulateTaxSummaryLine(taxSummary, trimmed)) {
+				continue;
+			}
+			if (NOISE_LINE_PATTERN.test(trimmed) && !TOTAL_LINE_PATTERN.test(trimmed)) {
 				continue;
 			}
 			const cols = splitVisualColumns(line);
 			if (cols.length >= 2) {
 				tableRows.push(cols);
-			} else if (TOTAL_LINE_PATTERN.test(line.trim())) {
+			} else if (TOTAL_LINE_PATTERN.test(trimmed)) {
 				const nums = line.match(/(?:₹|rs\.?)?\s*\d[\d,]*(?:\.\d{1,2})?/gi) ?? [];
 				if (nums.length > 0) {
 					const row = new Array<string>(headerCols.length).fill('');
@@ -340,15 +408,22 @@ export function parseTextToImportMatrix(rawText: string): {
 			}
 		}
 		if (tableRows.length >= 2) {
-			return { matrix: tableRows, metadata };
+			const finalized = finalizeTaxSummary(taxSummary);
+			return {
+				matrix: tableRows,
+				metadata: finalized ? { ...baseMetadata, taxSummary: finalized } : baseMetadata
+			};
 		}
 	}
 
 	// Strategy 2: Parse unstructured/single-spaced OCR or receipt lines
-	const parsedRows: string[][] = [['SKU', 'Product', 'Unit', 'Qty', 'Rate', 'Amount']];
+	const parsedRows: string[][] = [['SKU', 'Product', 'Unit', 'Qty', 'Rate', 'GST %', 'Amount']];
 	let totalRow: string[] | null = null;
 
 	for (const line of lines) {
+		if (accumulateTaxSummaryLine(taxSummary, line)) {
+			continue;
+		}
 		const maybeTotal = parseTotalRowFromText(line);
 		if (maybeTotal) {
 			totalRow = maybeTotal;
@@ -356,7 +431,7 @@ export function parseTextToImportMatrix(rawText: string): {
 		}
 		const item = parseFreeformInvoiceLine(line);
 		if (item) {
-			parsedRows.push([item.sku, item.name, item.unit, item.qty, item.rate, item.amount]);
+			parsedRows.push([item.sku, item.name, item.unit, item.qty, item.rate, item.gstRate, item.amount]);
 		}
 	}
 
@@ -364,8 +439,9 @@ export function parseTextToImportMatrix(rawText: string): {
 		parsedRows.push(totalRow);
 	}
 
+	const finalized = finalizeTaxSummary(taxSummary);
 	return {
 		matrix: parsedRows.length > 1 ? parsedRows : [],
-		metadata
+		metadata: finalized ? { ...baseMetadata, taxSummary: finalized } : baseMetadata
 	};
 }

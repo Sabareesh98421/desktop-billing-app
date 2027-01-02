@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use sqlx::{Row, SqlitePool};
 
 use super::DbPool;
-use crate::domain::{Product, StockMovement, UpdateProduct};
+use crate::domain::{NewProduct, Product, StockAdjustment, StockMovement, UpdateProduct};
 use crate::error::{AppError, AppResult};
 
 const PRODUCT_SELECT: &str = "
@@ -14,17 +14,23 @@ const PRODUCT_SELECT: &str = "
 ";
 
 impl DbPool {
-    pub(crate) async fn insert_product(&self, product: &Product) -> AppResult<()> {
+    pub(crate) async fn insert_product(
+        &self,
+        product: &Product,
+        input: &NewProduct,
+    ) -> AppResult<()> {
         let pool = self.phase_one_sqlite()?;
+        let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
         let duplicate_sku = sqlx::query("SELECT 1 FROM products WHERE sku = ? COLLATE NOCASE")
             .bind(&product.sku)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *transaction)
             .await?
             .is_some();
         if duplicate_sku {
             return Err(AppError::Validation("SKU already exists".to_string()));
         }
 
+        let created_at = chrono::Utc::now().to_rfc3339();
         let result = sqlx::query(
             "INSERT INTO products \
              (id, sku, name, unit, unit_price_minor, cost_price_minor, tax_rate_bps, reorder_level, created_at) \
@@ -38,8 +44,8 @@ impl DbPool {
         .bind(product.cost_price_minor)
         .bind(product.tax_rate_bps)
         .bind(product.reorder_level)
-        .bind(chrono::Utc::now().to_rfc3339())
-        .execute(pool)
+        .bind(&created_at)
+        .execute(&mut *transaction)
         .await;
 
         if let Err(sqlx::Error::Database(error)) = &result {
@@ -48,6 +54,26 @@ impl DbPool {
             }
         }
         result?;
+
+        if input.initial_stock > 0 {
+            sqlx::query(
+                "INSERT INTO stock_movements \
+                 (id, product_id, quantity_delta, reason, unit_cost_minor, purchase_tax_rate_bps, purchase_tax_minor, tax_inclusive, created_by, created_at) \
+                 VALUES (?, ?, ?, 'Opening stock', ?, ?, ?, ?, 'local', ?)",
+            )
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(&product.id)
+            .bind(input.initial_stock)
+            .bind(product.cost_price_minor)
+            .bind(input.purchase_tax_rate_bps)
+            .bind(input.purchase_tax_minor)
+            .bind(i64::from(input.tax_inclusive))
+            .bind(&created_at)
+            .execute(&mut *transaction)
+            .await?;
+        }
+
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -106,9 +132,7 @@ impl DbPool {
     pub(crate) async fn insert_stock_movement(
         &self,
         movement_id: String,
-        product_id: &str,
-        quantity_delta: i64,
-        reason: &str,
+        input: &StockAdjustment,
         created_at: String,
     ) -> AppResult<Product> {
         let pool = self.phase_one_sqlite()?;
@@ -118,7 +142,7 @@ impl DbPool {
             "SELECT id, sku, name, unit, unit_price_minor, cost_price_minor, tax_rate_bps, reorder_level \
              FROM products WHERE id = ? AND deleted_at IS NULL",
         )
-        .bind(product_id)
+        .bind(&input.product_id)
         .fetch_optional(&mut *transaction)
         .await?
         .ok_or_else(|| AppError::Validation("Product not found".to_string()))?;
@@ -126,11 +150,11 @@ impl DbPool {
         let current_stock: i64 = sqlx::query(
             "SELECT COALESCE(SUM(quantity_delta), 0) FROM stock_movements WHERE product_id = ? AND deleted_at IS NULL",
         )
-        .bind(product_id)
+        .bind(&input.product_id)
         .fetch_one(&mut *transaction)
         .await?
         .get(0);
-        let new_stock = current_stock.checked_add(quantity_delta).ok_or_else(|| {
+        let new_stock = current_stock.checked_add(input.quantity_delta).ok_or_else(|| {
             AppError::Validation("Stock quantity is outside the supported range".to_string())
         })?;
         if new_stock < 0 {
@@ -139,13 +163,17 @@ impl DbPool {
 
         sqlx::query(
             "INSERT INTO stock_movements \
-             (id, product_id, quantity_delta, reason, created_by, created_at) \
-             VALUES (?, ?, ?, ?, 'local', ?)",
+             (id, product_id, quantity_delta, reason, unit_cost_minor, purchase_tax_rate_bps, purchase_tax_minor, tax_inclusive, created_by, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'local', ?)",
         )
         .bind(movement_id)
-        .bind(product_id)
-        .bind(quantity_delta)
-        .bind(reason)
+        .bind(&input.product_id)
+        .bind(input.quantity_delta)
+        .bind(&input.reason)
+        .bind(input.unit_cost_minor)
+        .bind(input.purchase_tax_rate_bps)
+        .bind(input.purchase_tax_minor)
+        .bind(i64::from(input.tax_inclusive))
         .bind(created_at)
         .execute(&mut *transaction)
         .await?;
@@ -171,7 +199,8 @@ impl DbPool {
     ) -> AppResult<Vec<StockMovement>> {
         let pool = self.phase_one_sqlite()?;
         let rows = sqlx::query(
-            "SELECT sm.id, sm.product_id, sm.quantity_delta, sm.reason, sm.ref_id, sm.created_at \
+            "SELECT sm.id, sm.product_id, sm.quantity_delta, sm.reason, sm.ref_id, sm.created_at, \
+                    sm.unit_cost_minor, sm.purchase_tax_rate_bps, sm.purchase_tax_minor, sm.tax_inclusive \
              FROM stock_movements sm \
              JOIN products p ON p.id = sm.product_id \
              WHERE sm.product_id = ? AND sm.deleted_at IS NULL AND p.deleted_at IS NULL \
@@ -186,15 +215,7 @@ impl DbPool {
         for row in rows {
             let delta: i64 = row.try_get("quantity_delta")?;
             running = running.saturating_add(delta);
-            movements.push(StockMovement {
-                id: row.try_get("id")?,
-                product_id: row.try_get("product_id")?,
-                quantity_delta: delta,
-                reason: row.try_get("reason")?,
-                ref_id: row.try_get("ref_id")?,
-                balance_after: running,
-                created_at: row.try_get("created_at")?,
-            });
+            movements.push(movement_from_row(&row, delta, running)?);
         }
         movements.reverse();
         Ok(movements)
@@ -203,7 +224,8 @@ impl DbPool {
     pub(crate) async fn select_all_stock_movements(&self) -> AppResult<Vec<StockMovement>> {
         let pool = self.phase_one_sqlite()?;
         let rows = sqlx::query(
-            "SELECT sm.id, sm.product_id, sm.quantity_delta, sm.reason, sm.ref_id, sm.created_at \
+            "SELECT sm.id, sm.product_id, sm.quantity_delta, sm.reason, sm.ref_id, sm.created_at, \
+                    sm.unit_cost_minor, sm.purchase_tax_rate_bps, sm.purchase_tax_minor, sm.tax_inclusive \
              FROM stock_movements sm \
              JOIN products p ON p.id = sm.product_id \
              WHERE sm.deleted_at IS NULL AND p.deleted_at IS NULL \
@@ -217,17 +239,9 @@ impl DbPool {
         for row in rows {
             let product_id: String = row.try_get("product_id")?;
             let delta: i64 = row.try_get("quantity_delta")?;
-            let entry = running_by_product.entry(product_id.clone()).or_insert(0);
+            let entry = running_by_product.entry(product_id).or_insert(0);
             *entry = entry.saturating_add(delta);
-            movements.push(StockMovement {
-                id: row.try_get("id")?,
-                product_id,
-                quantity_delta: delta,
-                reason: row.try_get("reason")?,
-                ref_id: row.try_get("ref_id")?,
-                balance_after: *entry,
-                created_at: row.try_get("created_at")?,
-            });
+            movements.push(movement_from_row(&row, delta, *entry)?);
         }
         movements.reverse();
         Ok(movements)
@@ -257,6 +271,26 @@ impl DbPool {
             )),
         }
     }
+}
+
+fn movement_from_row(
+    row: &sqlx::sqlite::SqliteRow,
+    quantity_delta: i64,
+    balance_after: i64,
+) -> AppResult<StockMovement> {
+    Ok(StockMovement {
+        id: row.try_get("id")?,
+        product_id: row.try_get("product_id")?,
+        quantity_delta,
+        reason: row.try_get("reason")?,
+        ref_id: row.try_get("ref_id")?,
+        balance_after,
+        created_at: row.try_get("created_at")?,
+        unit_cost_minor: row.try_get("unit_cost_minor")?,
+        purchase_tax_rate_bps: row.try_get("purchase_tax_rate_bps")?,
+        purchase_tax_minor: row.try_get("purchase_tax_minor")?,
+        tax_inclusive: row.try_get::<i64, _>("tax_inclusive")? != 0,
+    })
 }
 
 fn product_from_row(row: &sqlx::sqlite::SqliteRow) -> AppResult<Product> {

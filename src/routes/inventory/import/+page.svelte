@@ -53,11 +53,14 @@
 	import {
 		analyzeImportMatrix,
 		cleanupImportRows,
+		computePurchaseLineAmounts,
 		parseMoneyToMinor,
 		parseSpreadsheetWorkbook,
+		parseTaxRateToBps,
 		type CanonicalColumn,
 		type ExtractedImportRow,
-		type ImportAnalysis
+		type ImportAnalysis,
+		type PurchaseGstMode
 	} from '$lib/features/inventory/import-engine';
 	import { extractImageText } from '$lib/features/inventory/ocr-client';
 	import { parsePdfDocument } from '$lib/features/inventory/pdf-parser';
@@ -73,11 +76,17 @@
 		{ value: 'sellPrice', label: 'Sell Price' },
 		{ value: 'discountRate', label: 'Discount %' },
 		{ value: 'taxRate', label: 'GST %' },
+		{ value: 'cgstRate', label: 'CGST %' },
+		{ value: 'sgstRate', label: 'SGST %' },
+		{ value: 'igstRate', label: 'IGST %' },
+		{ value: 'taxableAmount', label: 'Taxable Value' },
+		{ value: 'gstAmount', label: 'GST Amount' },
 		{ value: 'reorderLevel', label: 'Reorder Level' },
 		{ value: 'lineTotal', label: 'Line Total' },
 		{ value: 'ignore', label: 'Ignore' }
 	];
 
+	const BULK_GST_RATES_BPS = [0, 500, 1200, 1800, 2800] as const;
 	const PAGE_SIZE = 8;
 
 	let existingProducts = $state<Product[]>([]);
@@ -86,6 +95,7 @@
 	let rawMatrices = new Map<string, string[][]>();
 	let columnOverridesByFile = new Map<string, Record<number, CanonicalColumn>>();
 	let rows = $state<ExtractedImportRow[]>([]);
+	let purchaseGstMode = $state<PurchaseGstMode>('exclusive');
 	let expandedRowId = $state<string | null>(null);
 	let showSchemaMapper = $state(false);
 	let showRawTextEditor = $state(false);
@@ -132,7 +142,30 @@
 	let matchedCount = $derived(activeRows.filter((r) => r.dbMatch === 'matched').length);
 	let newCount = $derived(activeRows.filter((r) => r.dbMatch === 'new').length);
 	let reviewCount = $derived(activeRows.filter((r) => r.dbMatch === 'review').length);
+	let rowsWithoutGstCount = $derived(activeRows.filter((r) => r.taxRateBps === 0).length);
+	let totalTaxableMinor = $derived(activeRows.reduce((sum, r) => sum + r.taxableAmountMinor, 0));
+	let totalGstMinor = $derived(activeRows.reduce((sum, r) => sum + r.purchaseGstMinor, 0));
 	let billTotalMinor = $derived(activeRows.reduce((sum, r) => sum + r.lineTotalMinor, 0));
+	let liveTotalCheck = $derived.by(() => {
+		const base = analysis?.totalCheck;
+		if (!base || base.status === 'not-found' || !activeFile) return null;
+		const fileRows = activeRows.filter((r) => r.sourceFile === activeFile.id);
+		const computedQty = fileRows.reduce((sum, r) => sum + r.qty, 0);
+		const computedAmountMinor = fileRows.reduce((sum, r) => sum + r.lineTotalMinor, 0);
+		const qtyMatched = base.sheetQty !== null ? base.sheetQty === computedQty : null;
+		const amountDeltaMinor =
+			base.sheetAmountMinor !== null ? base.sheetAmountMinor - computedAmountMinor : null;
+		const amountOk = amountDeltaMinor === null || Math.abs(amountDeltaMinor) <= 100;
+		const qtyOk = qtyMatched === null || qtyMatched;
+		return {
+			...base,
+			computedQty,
+			qtyMatched,
+			computedAmountMinor,
+			amountDeltaMinor,
+			status: qtyOk && amountOk ? ('verified' as const) : ('mismatch' as const)
+		};
+	});
 
 	let totalPages = $derived(Math.max(1, Math.ceil(activeRows.length / PAGE_SIZE)));
 	let pagedRows = $derived(
@@ -184,6 +217,7 @@
 				})
 			),
 			rows,
+			purchaseGstMode,
 			pageIndex
 		});
 	});
@@ -197,6 +231,7 @@
 			activeFileId: string | null;
 			files: PersistedFileSummary[];
 			rows: ExtractedImportRow[];
+			purchaseGstMode?: PurchaseGstMode;
 			pageIndex: number;
 		}>('import', {
 			supplierName: '',
@@ -206,12 +241,14 @@
 			activeFileId: null,
 			files: [],
 			rows: [],
+			purchaseGstMode: 'exclusive',
 			pageIndex: 0
 		});
 		supplierName = saved.supplierName;
 		billRef = saved.billRef;
 		if (saved.billDate) billDate = saved.billDate;
 		showSchemaMapper = saved.showSchemaMapper;
+		purchaseGstMode = saved.purchaseGstMode === 'inclusive' ? 'inclusive' : 'exclusive';
 		uploadedFiles = Array.isArray(saved.files)
 			? saved.files.map((f) => ({
 					...f,
@@ -222,7 +259,28 @@
 				}))
 			: [];
 		activeFileId = saved.activeFileId ?? uploadedFiles[uploadedFiles.length - 1]?.id ?? null;
-		rows = Array.isArray(saved.rows) ? saved.rows : [];
+		// Normalize legacy persisted rows lacking purchase GST breakdown fields.
+		rows = Array.isArray(saved.rows)
+			? saved.rows.map((r) => {
+					const mode = r.purchaseGstMode === 'inclusive' ? 'inclusive' : purchaseGstMode;
+					if (
+						typeof r.taxableAmountMinor === 'number' &&
+						typeof r.purchaseGstMinor === 'number' &&
+						typeof r.landedUnitCostMinor === 'number' &&
+						r.purchaseGstMode
+					) {
+						return r;
+					}
+					const amounts = computePurchaseLineAmounts({
+						unitCostMinor: r.unitCostMinor > 0 ? r.unitCostMinor : r.sellPriceMinor,
+						quantity: r.qty,
+						discountBps: r.discountBps ?? 0,
+						taxRateBps: r.taxRateBps ?? 0,
+						gstMode: mode
+					});
+					return { ...r, purchaseGstMode: mode, ...amounts };
+				})
+			: [];
 		pageIndex = saved.pageIndex;
 		stateHydrated = true;
 		void loadExistingProducts();
@@ -261,7 +319,7 @@
 		const matrix = rawMatrices.get(fileId);
 		if (!matrix || matrix.length === 0) return;
 		const overrides = columnOverridesByFile.get(fileId);
-		const next = analyzeImportMatrix(matrix, existingProducts, overrides);
+		const next = analyzeImportMatrix(matrix, existingProducts, overrides, purchaseGstMode);
 		const taggedRows = next.rows.map((r) => ({
 			...r,
 			id: `${fileId}-${r.id}`,
@@ -696,9 +754,40 @@
 		}
 	}
 
+	function recomputeRowAmounts(
+		row: ExtractedImportRow,
+		overrides: { qty?: number; unitCostMinor?: number; taxRateBps?: number; mode?: PurchaseGstMode }
+	): ExtractedImportRow {
+		const qty = overrides.qty ?? row.qty;
+		const unitCostMinor = overrides.unitCostMinor ?? row.unitCostMinor;
+		const taxRateBps = overrides.taxRateBps ?? row.taxRateBps;
+		const mode = overrides.mode ?? row.purchaseGstMode;
+		const baseCost = unitCostMinor > 0 ? unitCostMinor : row.sellPriceMinor;
+		const amounts = computePurchaseLineAmounts({
+			unitCostMinor: baseCost,
+			quantity: qty,
+			discountBps: row.discountBps,
+			taxRateBps,
+			gstMode: mode
+		});
+		return { ...row, qty, unitCostMinor, taxRateBps, purchaseGstMode: mode, ...amounts };
+	}
+
+	function setPurchaseGstMode(mode: PurchaseGstMode) {
+		if (purchaseGstMode === mode) return;
+		purchaseGstMode = mode;
+		rows = rows.map((r) => (r.skipped ? r : recomputeRowAmounts(r, { mode })));
+	}
+
+	function applyBulkGstRate(bps: number) {
+		rows = rows.map((r) =>
+			r.skipped || r.taxRateBps !== 0 ? r : recomputeRowAmounts(r, { taxRateBps: bps })
+		);
+	}
+
 	function updateRowField(
 		id: string,
-		field: 'name' | 'qty' | 'unitCost' | 'sellPrice' | 'unit',
+		field: 'name' | 'qty' | 'unitCost' | 'sellPrice' | 'unit' | 'taxRate',
 		raw: string
 	) {
 		clearRowCommitError(id);
@@ -723,13 +812,15 @@
 			}
 			if (field === 'qty') {
 				const qty = Math.max(0, Math.min(1_000_000, Math.trunc(Number(raw) || 0)));
-				const base = r.unitCostMinor > 0 ? r.unitCostMinor : r.sellPriceMinor;
-				return { ...r, qty, lineTotalMinor: base * qty };
+				return recomputeRowAmounts(r, { qty });
+			}
+			if (field === 'taxRate') {
+				return recomputeRowAmounts(r, { taxRateBps: parseTaxRateToBps(raw) });
 			}
 			const minor = parseMoneyToMinor(raw);
 			if (minor === null) return r;
 			if (field === 'unitCost') {
-				return { ...r, unitCostMinor: minor, lineTotalMinor: minor * Math.max(r.qty, 1) };
+				return recomputeRowAmounts(r, { unitCostMinor: minor });
 			}
 			const warning = !r.name.trim()
 				? 'Missing product name'
@@ -795,7 +886,11 @@
 					{
 						productId: existingId,
 						quantityDelta: row.qty,
-						reason
+						reason,
+						unitCostMinor: row.unitCostMinor,
+						purchaseTaxRateBps: row.taxRateBps,
+						purchaseTaxMinor: row.purchaseGstMinor,
+						taxInclusive: row.purchaseGstMode === 'inclusive'
 					},
 					transport,
 					{ bulkImport: true }
@@ -820,7 +915,10 @@
 					unitPriceMinor: row.sellPriceMinor,
 					costPriceMinor: row.unitCostMinor,
 					taxRateBps: row.taxRateBps,
-					reorderLevel: row.reorderLevel
+					reorderLevel: row.reorderLevel,
+					purchaseTaxRateBps: row.taxRateBps,
+					purchaseTaxMinor: row.purchaseGstMinor,
+					taxInclusive: row.purchaseGstMode === 'inclusive'
 				},
 				transport,
 				{ bulkImport: true }
@@ -841,7 +939,11 @@
 				{
 					productId: createdRes.data.id,
 					quantityDelta: row.qty,
-					reason
+					reason,
+					unitCostMinor: row.unitCostMinor,
+					purchaseTaxRateBps: row.taxRateBps,
+					purchaseTaxMinor: row.purchaseGstMinor,
+					taxInclusive: row.purchaseGstMode === 'inclusive'
 				},
 				transport,
 				{ bulkImport: true }
@@ -1198,8 +1300,8 @@
 		</section>
 
 		<!-- Total-Row Self-Verification Banner -->
-		{#if analysis && analysis.totalCheck.status !== 'not-found'}
-			{@const tc = analysis.totalCheck}
+		{#if liveTotalCheck}
+			{@const tc = liveTotalCheck}
 			<section
 				role="status"
 				class="flex flex-wrap items-center justify-between gap-gutter-md rounded-card border p-gutter-md text-body-sm {tc.status ===
@@ -1331,6 +1433,51 @@
 				</div>
 			</div>
 
+			<div class="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-outline-variant bg-surface-container-low px-gutter-lg py-gutter-sm">
+				<div class="flex items-center gap-1" role="group" aria-label="Purchase GST Mode">
+					<span class="mr-1 text-label-sm font-semibold text-on-surface-variant uppercase">Purchase GST:</span>
+					<Button
+						type="button"
+						size="sm"
+						variant={purchaseGstMode === 'exclusive' ? 'default' : 'outline'}
+						aria-pressed={purchaseGstMode === 'exclusive'}
+						class="h-7 rounded-sm px-2.5 text-label-sm"
+						onclick={() => setPurchaseGstMode('exclusive')}
+					>
+						GST Exclusive
+					</Button>
+					<Button
+						type="button"
+						size="sm"
+						variant={purchaseGstMode === 'inclusive' ? 'default' : 'outline'}
+						aria-pressed={purchaseGstMode === 'inclusive'}
+						class="h-7 rounded-sm px-2.5 text-label-sm"
+						onclick={() => setPurchaseGstMode('inclusive')}
+					>
+						GST Inclusive
+					</Button>
+				</div>
+				{#if activeRows.length > 0}
+					<div class="flex flex-wrap items-center gap-1" role="group" aria-label="Apply GST rate to rows without tax">
+						<span class="mr-1 text-label-sm text-on-surface-variant">
+							Apply to 0% rows ({rowsWithoutGstCount}):
+						</span>
+						{#each BULK_GST_RATES_BPS as bps (bps)}
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class="tabular-mono h-7 rounded-sm bg-surface px-2 text-mono-sm"
+								disabled={rowsWithoutGstCount === 0}
+								onclick={() => applyBulkGstRate(bps)}
+							>
+								{bps / 100}%
+							</Button>
+						{/each}
+					</div>
+				{/if}
+			</div>
+
 			<div class="overflow-x-auto">
 				<table class="w-full border-collapse text-left">
 					<thead class="border-b border-outline-variant bg-surface-container-low">
@@ -1340,6 +1487,8 @@
 							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.category')}</th>
 							<th scope="col" class="w-24 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.qty')}</th>
 							<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.unitCost')}</th>
+							<th scope="col" class="w-20 px-gutter-sm py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">GST %</th>
+							<th scope="col" class="w-24 px-gutter-sm py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">GST ₹</th>
 							<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.sellPrice')}</th>
 							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.dbMatch')}</th>
 							<th scope="col" class="w-12 px-gutter-sm py-2"><span class="sr-only">Skip</span></th>
@@ -1348,7 +1497,7 @@
 					<tbody class="divide-y divide-outline-variant">
 						{#if pagedRows.length === 0}
 							<tr>
-								<td colspan={8} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
+								<td colspan={10} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
 									{tr('import.emptyTable')}
 								</td>
 							</tr>
@@ -1423,6 +1572,21 @@
 											class="tabular-mono w-24 rounded-sm border border-outline-variant bg-surface px-2 py-1 text-right text-mono-sm"
 										/>
 									</td>
+									<td class="px-gutter-sm py-2.5 text-right">
+										<input
+											type="number"
+											min={0}
+											max={100}
+											step="0.5"
+											value={row.taxRateBps / 100}
+											aria-label={`GST rate for ${row.sku}`}
+											onchange={(e) => updateRowField(row.id, 'taxRate', e.currentTarget.value)}
+											class="tabular-mono w-16 rounded-sm border border-outline-variant bg-surface px-1.5 py-1 text-right text-mono-sm"
+										/>
+									</td>
+									<td class="tabular-mono px-gutter-sm py-2.5 text-right text-mono-sm text-on-surface-variant">
+										₹{formatMinorUnits(row.purchaseGstMinor)}
+									</td>
 									<td class="px-gutter-md py-2.5 text-right">
 										<input
 											type="text"
@@ -1458,9 +1622,10 @@
 								</tr>
 								{#if isOpen}
 									<tr class="bg-surface-container-low">
-										<td colspan={8} class="px-gutter-xl py-2.5 text-body-sm text-on-surface-variant">
+										<td colspan={10} class="px-gutter-xl py-2.5 text-body-sm text-on-surface-variant">
 											Raw row #{row.rowNumber}:
 											<span class="tabular-mono text-mono-sm text-on-surface">"{row.rawLine}"</span>
+											· <span class="tabular-mono text-mono-sm">Taxable: ₹{formatMinorUnits(row.taxableAmountMinor)} · GST ({row.taxRateBps / 100}%): ₹{formatMinorUnits(row.purchaseGstMinor)} · Landed/unit: ₹{formatMinorUnits(row.landedUnitCostMinor)}</span>
 											{#if row.existingStock !== null}
 												· Current stock: <span class="tabular-mono font-semibold">{row.existingStock}</span> →
 												New stock: <span class="tabular-mono font-semibold text-success">{row.existingStock + row.qty}</span>
@@ -1528,10 +1693,14 @@
 	<!-- Stitch Sticky Bottom Commit Footer -->
 	{#snippet pageFooter()}
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
-			<div class="flex items-center gap-gutter-md text-body-sm">
+			<div class="flex flex-wrap items-center gap-gutter-sm text-body-sm">
 				<span><strong class="tabular-mono text-mono-md">{activeRows.length}</strong> items extracted</span>
 				<span class="text-on-surface-variant">·</span>
-				<span>Bill Total: <strong class="tabular-mono text-mono-md text-on-surface">₹{formatMinorUnits(billTotalMinor)}</strong></span>
+				<span class="tabular-mono text-mono-sm text-on-surface-variant">
+					Taxable: <strong class="text-on-surface">₹{formatMinorUnits(totalTaxableMinor)}</strong>
+					· Input GST: <strong class="text-on-surface">₹{formatMinorUnits(totalGstMinor)}</strong>
+					· Bill Total: <strong class="text-on-surface">₹{formatMinorUnits(billTotalMinor)}</strong>
+				</span>
 			</div>
 			<div class="flex items-center gap-gutter-sm">
 				<Button type="button" variant="outline" size="sm" class="min-h-9 rounded-sm" onclick={requestCancel}>{tr('common.cancel')}</Button>

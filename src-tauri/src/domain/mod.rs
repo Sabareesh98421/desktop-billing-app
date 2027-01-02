@@ -76,7 +76,7 @@ pub struct IssuedOtp {
     pub expires_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewProduct {
     pub sku: String,
@@ -87,6 +87,14 @@ pub struct NewProduct {
     pub cost_price_minor: MinorUnits,
     pub tax_rate_bps: i64,
     pub reorder_level: i64,
+    #[serde(default)]
+    pub initial_stock: i64,
+    #[serde(default)]
+    pub purchase_tax_rate_bps: i64,
+    #[serde(default)]
+    pub purchase_tax_minor: MinorUnits,
+    #[serde(default)]
+    pub tax_inclusive: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,12 +126,20 @@ pub struct Product {
     pub stock_on_hand: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StockAdjustment {
     pub product_id: String,
     pub quantity_delta: i64,
     pub reason: String,
+    #[serde(default)]
+    pub unit_cost_minor: MinorUnits,
+    #[serde(default)]
+    pub purchase_tax_rate_bps: i64,
+    #[serde(default)]
+    pub purchase_tax_minor: MinorUnits,
+    #[serde(default)]
+    pub tax_inclusive: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +152,14 @@ pub struct StockMovement {
     pub ref_id: Option<String>,
     pub balance_after: i64,
     pub created_at: String,
+    #[serde(default)]
+    pub unit_cost_minor: MinorUnits,
+    #[serde(default)]
+    pub purchase_tax_rate_bps: i64,
+    #[serde(default)]
+    pub purchase_tax_minor: MinorUnits,
+    #[serde(default)]
+    pub tax_inclusive: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

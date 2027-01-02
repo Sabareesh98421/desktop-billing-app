@@ -1,10 +1,11 @@
 use desktop_billing_app_lib::{
     config::{DatabaseConfig, DbDriver},
     db::DbPool,
-    domain::{NewProduct, UpdateProduct},
+    domain::{NewProduct, StockAdjustment, UpdateProduct},
     error::AppError,
     services::inventory::{
-        adjust_stock, create_product, list_all_stock_movements, list_products, update_product,
+        adjust_stock, adjust_stock_with_metadata, create_product, list_all_stock_movements,
+        list_products, list_stock_movements, update_product,
     },
 };
 use sqlx::Row;
@@ -49,6 +50,7 @@ fn product_input() -> NewProduct {
         cost_price_minor: 9_000,
         tax_rate_bps: 1_800,
         reorder_level: 5,
+        ..Default::default()
     }
 }
 
@@ -401,4 +403,93 @@ async fn update_product_enforces_discipline_units_and_preserves_stock() {
     assert_eq!(updated.unit_price_minor, 145000);
     assert_eq!(updated.cost_price_minor, 120000);
     assert_eq!(updated.stock_on_hand, 12);
+}
+
+#[tokio::test]
+async fn migration_0007_and_purchase_gst_metadata_persist_on_create_and_adjust() {
+    let db = database().await;
+
+    let mut input = product_input();
+    input.sku = "GST-PUR-1".to_string();
+    input.cost_price_minor = 50_000;
+    input.initial_stock = 10;
+    input.purchase_tax_rate_bps = 1_800;
+    input.purchase_tax_minor = 90_000;
+    input.tax_inclusive = false;
+
+    let created = create_product(&db, input)
+        .await
+        .expect("product with opening stock and purchase GST should be created");
+    assert_eq!(created.stock_on_hand, 10);
+
+    let after_create = list_stock_movements(&db, &created.id)
+        .await
+        .expect("movements should load");
+    assert_eq!(after_create.len(), 1);
+    assert_eq!(after_create[0].quantity_delta, 10);
+    assert_eq!(after_create[0].unit_cost_minor, 50_000);
+    assert_eq!(after_create[0].purchase_tax_rate_bps, 1_800);
+    assert_eq!(after_create[0].purchase_tax_minor, 90_000);
+    assert!(!after_create[0].tax_inclusive);
+
+    let restocked = adjust_stock_with_metadata(
+        &db,
+        StockAdjustment {
+            product_id: created.id.clone(),
+            quantity_delta: 5,
+            reason: "Bill import (INV-63)".to_string(),
+            unit_cost_minor: 11_800,
+            purchase_tax_rate_bps: 1_800,
+            purchase_tax_minor: 9_000,
+            tax_inclusive: true,
+        },
+    )
+    .await
+    .expect("purchase GST stock adjustment should succeed");
+    assert_eq!(restocked.stock_on_hand, 15);
+
+    let all = list_all_stock_movements(&db)
+        .await
+        .expect("all movements should load");
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].balance_after, 15);
+    assert_eq!(all[0].unit_cost_minor, 11_800);
+    assert_eq!(all[0].purchase_tax_rate_bps, 1_800);
+    assert_eq!(all[0].purchase_tax_minor, 9_000);
+    assert!(all[0].tax_inclusive);
+
+    // Reject negative / out-of-range purchase GST fields
+    let mut bad_product = product_input();
+    bad_product.sku = "BAD-INIT".to_string();
+    bad_product.initial_stock = -1;
+    assert!(matches!(
+        create_product(&db, bad_product).await,
+        Err(AppError::Validation(_))
+    ));
+
+    for (cost, bps, tax) in [(-1, 1800, 0), (100, -1, 0), (100, 10_001, 0), (100, 1800, -1)] {
+        let err = adjust_stock_with_metadata(
+            &db,
+            StockAdjustment {
+                product_id: created.id.clone(),
+                quantity_delta: 1,
+                reason: "Bad GST".to_string(),
+                unit_cost_minor: cost,
+                purchase_tax_rate_bps: bps,
+                purchase_tax_minor: tax,
+                tax_inclusive: false,
+            },
+        )
+        .await;
+        assert!(matches!(err, Err(AppError::Validation(_))));
+    }
+
+    // Legacy JSON without purchase GST fields deserializes with defaults
+    let legacy_adj = r#"{"productId":"p1","quantityDelta":3,"reason":"Opening"}"#;
+    let parsed_adj: StockAdjustment =
+        serde_json::from_str(legacy_adj).expect("legacy StockAdjustment must deserialize");
+    assert_eq!(parsed_adj.unit_cost_minor, 0);
+    assert_eq!(parsed_adj.purchase_tax_rate_bps, 0);
+    assert_eq!(parsed_adj.purchase_tax_minor, 0);
+    assert!(!parsed_adj.tax_inclusive);
 }

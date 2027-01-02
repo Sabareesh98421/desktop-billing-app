@@ -2,7 +2,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::db::DbPool;
-use crate::domain::{NewProduct, Product, StockMovement, UpdateProduct};
+use crate::domain::{NewProduct, Product, StockAdjustment, StockMovement, UpdateProduct};
 use crate::error::{AppError, AppResult};
 
 const MAX_SKU_CHARS: usize = 64;
@@ -55,16 +55,16 @@ pub async fn create_product(db: &DbPool, input: NewProduct) -> AppResult<Product
 
     let product = Product {
         id: Uuid::new_v4().to_string(),
-        sku: input.sku,
-        name: input.name,
-        unit: input.unit,
+        sku: input.sku.clone(),
+        name: input.name.clone(),
+        unit: input.unit.clone(),
         unit_price_minor: input.unit_price_minor,
         cost_price_minor: input.cost_price_minor,
         tax_rate_bps: input.tax_rate_bps,
         reorder_level: input.reorder_level,
-        stock_on_hand: 0,
+        stock_on_hand: input.initial_stock,
     };
-    db.insert_product(&product).await?;
+    db.insert_product(&product, &input).await?;
     Ok(product)
 }
 
@@ -86,6 +86,7 @@ pub async fn update_product(db: &DbPool, input: UpdateProduct) -> AppResult<Prod
         cost_price_minor: input.cost_price_minor,
         tax_rate_bps: input.tax_rate_bps,
         reorder_level: input.reorder_level,
+        ..Default::default()
     };
     validate_new_product(&normalized)?;
 
@@ -127,20 +128,36 @@ pub async fn adjust_stock(
     quantity_delta: i64,
     reason: &str,
 ) -> AppResult<Product> {
-    let product_id = product_id.trim();
+    adjust_stock_with_metadata(
+        db,
+        StockAdjustment {
+            product_id: product_id.to_string(),
+            quantity_delta,
+            reason: reason.to_string(),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+pub async fn adjust_stock_with_metadata(
+    db: &DbPool,
+    input: StockAdjustment,
+) -> AppResult<Product> {
+    let product_id = input.product_id.trim();
     if product_id.is_empty() {
         return Err(AppError::Validation("Product ID is required".to_string()));
     }
-    if quantity_delta == 0 {
+    if input.quantity_delta == 0 {
         return Err(AppError::Validation(
             "Stock adjustment cannot be zero".to_string(),
         ));
     }
-    if quantity_delta < 0 {
+    if input.quantity_delta < 0 {
         crate::services::auth::ensure_not_safe_mode(db, "Removing stock").await?;
     }
 
-    let reason = reason.trim();
+    let reason = input.reason.trim();
     if reason.is_empty() {
         return Err(AppError::Validation(
             "Adjustment reason is required".to_string(),
@@ -151,15 +168,19 @@ pub async fn adjust_stock(
             "Adjustment reason cannot exceed 500 characters".to_string(),
         ));
     }
+    validate_purchase_gst(
+        input.unit_cost_minor,
+        input.purchase_tax_rate_bps,
+        input.purchase_tax_minor,
+    )?;
 
-    db.insert_stock_movement(
-        Uuid::new_v4().to_string(),
-        product_id,
-        quantity_delta,
-        reason,
-        Utc::now().to_rfc3339(),
-    )
-    .await
+    let normalized = StockAdjustment {
+        product_id: product_id.to_string(),
+        reason: reason.to_string(),
+        ..input
+    };
+    db.insert_stock_movement(Uuid::new_v4().to_string(), &normalized, Utc::now().to_rfc3339())
+        .await
 }
 
 pub async fn soft_delete_product(db: &DbPool, product_id: &str) -> AppResult<()> {
@@ -208,9 +229,14 @@ fn validate_new_product(input: &NewProduct) -> AppResult<()> {
             "Unit price cannot be negative".to_string(),
         ));
     }
-    if input.cost_price_minor < 0 {
+    validate_purchase_gst(
+        input.cost_price_minor,
+        input.purchase_tax_rate_bps,
+        input.purchase_tax_minor,
+    )?;
+    if input.initial_stock < 0 {
         return Err(AppError::Validation(
-            "Purchase price cannot be negative".to_string(),
+            "Initial stock cannot be negative".to_string(),
         ));
     }
     if input.tax_rate_bps < 0 {
@@ -226,6 +252,34 @@ fn validate_new_product(input: &NewProduct) -> AppResult<()> {
     if input.reorder_level < 0 {
         return Err(AppError::Validation(
             "Reorder level cannot be negative".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_purchase_gst(
+    unit_cost_minor: i64,
+    purchase_tax_rate_bps: i64,
+    purchase_tax_minor: i64,
+) -> AppResult<()> {
+    if unit_cost_minor < 0 {
+        return Err(AppError::Validation(
+            "Purchase price cannot be negative".to_string(),
+        ));
+    }
+    if purchase_tax_rate_bps < 0 {
+        return Err(AppError::Validation(
+            "Purchase tax rate cannot be negative".to_string(),
+        ));
+    }
+    if purchase_tax_rate_bps > MAX_TAX_RATE_BPS {
+        return Err(AppError::Validation(
+            "Purchase tax rate cannot exceed 100%".to_string(),
+        ));
+    }
+    if purchase_tax_minor < 0 {
+        return Err(AppError::Validation(
+            "Purchase tax amount cannot be negative".to_string(),
         ));
     }
     Ok(())

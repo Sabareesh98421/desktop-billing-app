@@ -110,13 +110,7 @@ pub async fn adjust_stock(
     state.guard.check_rate_limit(RateBucket::StandardWrite, "adjust_stock")?;
     auth::ensure_authenticated(&state.db).await?;
     let idem = claim_write_idempotency(&state.guard, "adjust_stock", idempotency_key.as_deref())?;
-    let res = inventory::adjust_stock(
-        &state.db,
-        &input.product_id,
-        input.quantity_delta,
-        &input.reason,
-    )
-    .await;
+    let res = inventory::adjust_stock_with_metadata(&state.db, input).await;
     commit_if_ok(&res, idem);
     res
 }

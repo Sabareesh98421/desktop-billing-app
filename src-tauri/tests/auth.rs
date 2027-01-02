@@ -66,6 +66,7 @@ async fn superadmin_and_safe_mode_otp_seed_hashed_and_enforce_data_entry_only() 
             cost_price_minor: 0,
             tax_rate_bps: 1800,
             reorder_level: 2,
+            ..Default::default()
         },
     )
     .await

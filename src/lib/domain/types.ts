@@ -119,6 +119,10 @@ export interface NewProduct {
 	costPriceMinor?: MinorUnits;
 	taxRateBps: number;
 	reorderLevel: number;
+	initialStock?: number;
+	purchaseTaxRateBps?: number;
+	purchaseTaxMinor?: MinorUnits;
+	taxInclusive?: boolean;
 }
 
 export interface UpdateProduct extends NewProduct {
@@ -129,6 +133,10 @@ export interface StockAdjustment {
 	productId: string;
 	quantityDelta: number;
 	reason: string;
+	unitCostMinor?: MinorUnits;
+	purchaseTaxRateBps?: number;
+	purchaseTaxMinor?: MinorUnits;
+	taxInclusive?: boolean;
 }
 
 export interface Product {
@@ -152,6 +160,10 @@ export interface StockMovement {
 	refId: string | null;
 	balanceAfter: number;
 	createdAt: string;
+	unitCostMinor?: MinorUnits;
+	purchaseTaxRateBps?: number;
+	purchaseTaxMinor?: MinorUnits;
+	taxInclusive?: boolean;
 }
 
 export interface GstSlab {
