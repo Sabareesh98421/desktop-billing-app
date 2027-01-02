@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	calculateGstBreakdown,
 	calculateInvoiceTotals,
 	defaultTaxSettings,
-	validateFormulaExpression
+	loadPreviewTaxSettings,
+	savePreviewTaxSettings,
+	validateFormulaExpression,
+	validateTaxSettings
 } from '../src/lib/features/settings';
 
 describe('GST Tax Settings & Formula Calculator', () => {
@@ -61,6 +64,21 @@ describe('GST Tax Settings & Formula Calculator', () => {
 		expect(calculateGstBreakdown(Infinity, 1_800, false, rounded).totalMinor).toBe(0);
 	});
 
+	it('defaults to whole-bill GST scope', () => {
+		const defaults = defaultTaxSettings();
+		expect(defaults.gstScope).toBe('whole-bill');
+
+		const lines = [
+			{ unitPriceMinor: 10_000, quantity: 1, taxRateBps: 500 },
+			{ unitPriceMinor: 10_000, quantity: 1, taxRateBps: 1_200 }
+		];
+		const totals = calculateInvoiceTotals(lines, 'intra-state', defaults);
+		expect(totals.taxable).toBe(20_000);
+		expect(totals.sgst).toBe(1_800);
+		expect(totals.cgst).toBe(1_800);
+		expect(totals.total).toBe(23_600);
+	});
+
 	it('calculates per-product vs whole-bill GST accurately', () => {
 		const lines = [
 			{ unitPriceMinor: 10_000, quantity: 1, taxRateBps: 500 },
@@ -84,5 +102,40 @@ describe('GST Tax Settings & Formula Calculator', () => {
 		expect(wholeBill.sgst).toBe(1_800);
 		expect(wholeBill.cgst).toBe(1_800);
 		expect(wholeBill.total).toBe(23_600);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('persists and validates preview tax settings via validated storage fallback', () => {
+		const store = new Map<string, string>();
+		const mockWindow = {
+			localStorage: {
+				getItem: (key: string) => store.get(key) ?? null,
+				setItem: (key: string, value: string) => {
+					store.set(key, value);
+				},
+				removeItem: (key: string) => {
+					store.delete(key);
+				}
+			}
+		};
+		vi.stubGlobal('window', mockWindow);
+
+		const custom = { ...defaultTaxSettings(), gstScope: 'per-product' as const, companyName: 'Test Shop' };
+		expect(savePreviewTaxSettings(custom)).toBe(true);
+		expect(loadPreviewTaxSettings()).toEqual(custom);
+
+		// Missing gstScope in legacy snapshot defaults cleanly to whole-bill
+		const legacy: Record<string, unknown> = { ...custom };
+		delete legacy.gstScope;
+		expect(validateTaxSettings(legacy)?.gstScope).toBe('whole-bill');
+
+		// Corrupt or invalid scope/formula falls back cleanly to defaultTaxSettings()
+		store.set('desktop-billing:preview:tax-settings:v1', JSON.stringify({ ...custom, gstScope: 'invalid' }));
+		expect(loadPreviewTaxSettings().gstScope).toBe('whole-bill');
+		expect(savePreviewTaxSettings({ ...custom, sgstFormula: 'alert(1)' })).toBe(false);
+		expect(validateTaxSettings({ ...custom, slabs: [] })).toBeNull();
 	});
 });

@@ -1,6 +1,15 @@
-<script lang="ts">
+<script lang="ts" module>
 	import type { Snippet } from 'svelte';
-	import { onMount, tick } from 'svelte';
+
+	export interface ShellFooterContext {
+		setFooter(snippet: Snippet | null): void;
+	}
+
+	export const SHELL_FOOTER_KEY = Symbol('shell-footer');
+</script>
+
+<script lang="ts">
+	import { onMount, setContext, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
@@ -15,6 +24,7 @@
 	import Search from '@lucide/svelte/icons/search';
 	import X from '@lucide/svelte/icons/x';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import Plus from '@lucide/svelte/icons/plus';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import GripHorizontal from '@lucide/svelte/icons/grip-horizontal';
 	import LogOut from '@lucide/svelte/icons/log-out';
@@ -23,16 +33,31 @@
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import { appConfig } from '$lib/config';
 	import { Button } from '$lib/components/ui/button';
+	import {
+		Dialog,
+		DialogContent,
+		DialogDescription,
+		DialogHeader,
+		DialogTitle
+	} from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import type { AuthStatus, Invoice, Party, Product } from '$lib/domain';
-	import { runAgentQuery, type AgentQueryResult } from '$lib/features/agent/engine';
+	import { runExecutedSqlAgentQuery } from '$lib/features/agent/engine';
 	import { getAuthStatus, loginWithOtp, logout } from '$lib/features/auth';
-	import { listInvoices, listParties } from '$lib/features/billing';
+	import { clearActiveDraft, listInvoices, listParties } from '$lib/features/billing';
 	import { listProducts } from '$lib/features/inventory';
 	import { getTaxSettings, isSafeBrandLogoDataUrl, loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
 	import { navLabel, t } from '$lib/i18n';
+	import { agentHistoryStore } from '$lib/state/agent-history.svelte';
 	import { loadPageState, savePageState } from '$lib/state/persist';
+	import { tabStore, type WorkspaceTab } from '$lib/state/tabs.svelte';
+	import {
+		checkBackendHealth,
+		healthStore,
+		reportTransportFailure,
+		type BackendHealthStatus
+	} from '$lib/state/health.svelte';
 	import {
 		APP_VERSION,
 		UpdateBanner,
@@ -40,19 +65,72 @@
 		type UpdateState
 	} from '$lib/features/updater';
 	import { buildGlobalSearchItems, type GlobalSearchItem } from './global-search';
-	import { navigationItems } from './navigation';
+	import { navigationItems, normalizePath } from './navigation';
+	import TabBar from './TabBar.svelte';
 
 	let {
 		children,
 		footer,
-		currentPath = '/'
+		currentPath = '/',
+		hideSidebar = false
 	}: {
 		children: Snippet;
 		footer?: Snippet;
 		title?: string;
 		subtitle?: string;
 		currentPath?: string;
+		hideSidebar?: boolean;
 	} = $props();
+
+	let activeFooter = $state<Snippet | null>(null);
+	let effectiveFooter = $derived(activeFooter ?? footer ?? null);
+	setContext<ShellFooterContext>(SHELL_FOOTER_KEY, {
+		setFooter(snippet) {
+			activeFooter = snippet;
+		}
+	});
+
+	interface HealthBadgeConfig {
+		label: string;
+		dotClass: string;
+		buttonClass: string;
+		title: string;
+	}
+
+	const HEALTH_BADGE_MAP: Record<BackendHealthStatus, HealthBadgeConfig> = {
+		checking: {
+			label: 'Checking…',
+			dotClass: 'bg-outline animate-pulse',
+			buttonClass: 'border-outline-variant bg-surface-container-low text-on-surface-variant',
+			title: 'Checking local SQLite backend health — click to recheck'
+		},
+		connected: {
+			label: 'Connected',
+			dotClass: 'bg-success',
+			buttonClass:
+				'border-outline-variant bg-surface-container-low text-on-surface-variant hover:bg-surface hover:text-on-surface',
+			title: 'Local SQLite workspace connected — click to recheck'
+		},
+		offline: {
+			label: 'Offline',
+			dotClass: 'bg-warning',
+			buttonClass: 'border-warning bg-warning-container text-on-warning-container',
+			title: 'Desktop runtime offline — click to recheck'
+		},
+		degraded: {
+			label: 'Degraded',
+			dotClass: 'bg-error',
+			buttonClass: 'border-error bg-error-container text-on-error-container',
+			title: 'Backend health check reported an error — click to recheck'
+		},
+		'safe-mode': {
+			label: 'Safe Mode',
+			dotClass: 'bg-warning',
+			buttonClass: 'border-warning bg-warning-container text-on-warning-container',
+			title:
+				'Signed in with Default Safe-Mode OTP: data entry only, deletions & reversals are blocked — click to recheck'
+		}
+	};
 
 	let collapsed = $state(false);
 	let shellHydrated = $state(false);
@@ -78,13 +156,15 @@
 	let aiEnabled = $state(false);
 	let lang = $state<AppLanguage>('en');
 	let businessName = $state('SVP');
+	let shopPhone = $state('');
+	let shopAddress = $state('');
 	let brandLogoSrc = $state('/company-logo.svg');
 	let topbarUpdate = $state<UpdateState>(initialUpdateState());
 	let agentQuery = $state('');
 	let agentRunning = $state(false);
 	let agentPendingPrompt = $state('');
 	let agentError = $state('');
-	let agentHistory = $state<AgentQueryResult[]>([]);
+	let agentHistory = $derived([...agentHistoryStore.entries].reverse());
 	let agentScrollEl = $state<HTMLElement | null>(null);
 	let agentPos = $state<{ x: number; y: number } | null>(null);
 	let dragState = $state<{ startX: number; startY: number; origX: number; origY: number } | null>(
@@ -101,6 +181,19 @@
 		buildGlobalSearchItems(globalSearch, searchProducts, searchInvoices, searchParties, quickLinks)
 	);
 	let showSearchDropdown = $derived(searchOpen || globalSearch.trim().length > 0);
+	let effectiveHealthStatus = $derived<BackendHealthStatus>(
+		authStatus?.session?.safeMode && healthStore.status === 'connected'
+			? 'safe-mode'
+			: healthStore.status
+	);
+	let healthBadge = $derived(HEALTH_BADGE_MAP[effectiveHealthStatus]);
+	let healthTitle = $derived(
+		healthStore.errorMessage
+			? `${healthBadge.title} (${healthStore.errorMessage})`
+			: healthStore.lastCheckedAt
+				? `${healthBadge.title} (Last checked: ${healthStore.lastCheckedAt})`
+				: healthBadge.title
+	);
 
 	async function ensureSearchIndex(force = false) {
 		if (searchFetching) return;
@@ -116,6 +209,14 @@
 		if (pRes.ok) searchProducts = pRes.data;
 		if (iRes.ok) searchInvoices = iRes.data;
 		if (partyRes.ok) searchParties = partyRes.data;
+		const firstError = !pRes.ok
+			? pRes.error
+			: !iRes.ok
+				? iRes.error
+				: !partyRes.ok
+					? partyRes.error
+					: null;
+		if (firstError) reportTransportFailure(firstError);
 	}
 
 	function selectGlobalSearchItem(item: GlobalSearchItem) {
@@ -145,18 +246,127 @@
 		}
 	}
 
+	let lastSyncedPath = '';
+	let tabBootstrapped = false;
+	let pendingCloseTab = $state<WorkspaceTab | null>(null);
+
+	function navigateToPath(href: string) {
+		lastSyncedPath = normalizePath(href);
+		void goto(href);
+	}
+
+	function openInNewTab(href: string) {
+		const created = tabStore.openTab(href);
+		if (!created) return;
+		navigateToPath(href);
+	}
+
+	function handleSelectTab(tab: WorkspaceTab) {
+		const target = tabStore.activateTab(tab.id);
+		if (!target) return;
+		navigateToPath(target.path);
+	}
+
+	function finalizeCloseTab(tab: WorkspaceTab) {
+		const { nextActiveTab, closedTabId } = tabStore.closeTab(tab.id);
+		clearActiveDraft(closedTabId);
+		pendingCloseTab = null;
+		if (normalizePath(currentPath) !== nextActiveTab.path) navigateToPath(nextActiveTab.path);
+	}
+
+	function handleCloseTab(tab: WorkspaceTab) {
+		if (tab.dirty) {
+			pendingCloseTab = tab;
+			return;
+		}
+		finalizeCloseTab(tab);
+	}
+
+	function handleCycleTab(delta: 1 | -1) {
+		const next = tabStore.cycleTab(delta);
+		navigateToPath(next.path);
+	}
+
+	function handleNavClick(
+		event: MouseEvent,
+		href: string,
+		closeMobile = false,
+		isHashLink = false,
+		hashPart = ''
+	) {
+		if (event.ctrlKey || event.metaKey) {
+			event.preventDefault();
+			openInNewTab(href);
+			if (closeMobile) mobileOpen = false;
+			return;
+		}
+		if (isHashLink) currentHash = hashPart;
+		if (closeMobile) mobileOpen = false;
+	}
+
+	function handleNavAuxClick(event: MouseEvent, href: string) {
+		if (event.button === 1) {
+			event.preventDefault();
+			openInNewTab(href);
+		}
+	}
+
 	function handleGlobalKeydown(event: KeyboardEvent) {
+		const key = event.key.toLowerCase();
+		const target = event.target as HTMLElement | null;
+		const isEditable = Boolean(
+			target?.closest('input, textarea, select, [contenteditable="true"]')
+		);
+		const hasDialog = Boolean(document.querySelector('[role="dialog"]'));
+		if (!hasDialog && event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Tab') {
+			event.preventDefault();
+			handleCycleTab(event.shiftKey ? -1 : 1);
+			return;
+		}
+		if (!hasDialog && !isEditable && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+			if (key === 't') {
+				event.preventDefault();
+				openInNewTab('/billing');
+				return;
+			}
+			if (key === 'w') {
+				event.preventDefault();
+				handleCloseTab(tabStore.activeTab);
+				return;
+			}
+		}
+		if (
+			!hasDialog &&
+			(event.ctrlKey || event.metaKey) &&
+			!event.altKey &&
+			event.shiftKey &&
+			key === 't' &&
+			!isEditable
+		) {
+			event.preventDefault();
+			openInNewTab('/billing');
+			return;
+		}
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
-			const key = event.key.toLowerCase();
 			if (key === 'k' && globalSearchInput && globalSearchInput.offsetParent !== null) {
 				event.preventDefault();
 				globalSearchInput.focus();
 				searchOpen = true;
 				return;
 			}
-			if (key === 'b' && currentPath !== '/billing' && !document.querySelector('[role="dialog"]')) {
+			if (key === 'b' && currentPath !== '/billing' && !hasDialog) {
 				event.preventDefault();
 				void goto('/billing');
+				return;
+			}
+			if (!hasDialog && key === 't' && !isEditable) {
+				event.preventDefault();
+				openInNewTab('/billing');
+				return;
+			}
+			if (!hasDialog && key === 'w' && !isEditable) {
+				event.preventDefault();
+				handleCloseTab(tabStore.activeTab);
 				return;
 			}
 		}
@@ -184,7 +394,7 @@
 		const width = agentPanelEl?.offsetWidth ?? 384;
 		const height = agentPanelEl?.offsetHeight ?? 320;
 		const margin = 8;
-		const topMin = 64;
+		const topMin = 100;
 		return {
 			x: Math.min(Math.max(margin, x), Math.max(margin, window.innerWidth - width - margin)),
 			y: Math.min(Math.max(topMin, y), Math.max(topMin, window.innerHeight - height - margin))
@@ -235,18 +445,13 @@
 		agentRunning = true;
 		agentError = '';
 		await scrollAgentToBottom();
-		const [pRes, iRes] = await Promise.all([listProducts(), listInvoices()]);
+		const res = await runExecutedSqlAgentQuery(q, { lang });
 		agentRunning = false;
 		agentPendingPrompt = '';
-		if (!pRes.ok || !iRes.ok) {
+		if (res.mode === 'offline-preview' && !res.sqlPreview.startsWith('-- No SQL generated')) {
 			agentError = t(lang, 'agent.offlineError');
-			await scrollAgentToBottom();
-			return;
 		}
-		searchProducts = pRes.data;
-		searchInvoices = iRes.data;
-		const res = runAgentQuery(q, pRes.data, iRes.data, lang);
-		agentHistory = [...agentHistory.slice(-19), res];
+		agentHistoryStore.add(res);
 		await scrollAgentToBottom();
 	}
 
@@ -291,9 +496,19 @@
 		}
 	}
 
+	let shopMetaLine = $derived(
+		[shopPhone ? `Ph: ${shopPhone}` : '', shopAddress].filter(Boolean).join(' · ')
+	);
+
 	async function syncBusinessNameFromDb() {
 		const taxRes = await getTaxSettings();
-		if (taxRes.ok && taxRes.data.companyName.trim()) {
+		if (!taxRes.ok) {
+			reportTransportFailure(taxRes.error);
+			return;
+		}
+		shopPhone = (taxRes.data.phone ?? '').trim();
+		shopAddress = (taxRes.data.address ?? '').trim();
+		if (taxRes.data.companyName.trim()) {
 			const dbName = taxRes.data.companyName.trim();
 			const localName = loadGeneralPreferences().businessName.trim();
 			// Avoid overwriting a freshly saved custom local brand name with the factory default "My Business"
@@ -305,7 +520,11 @@
 
 	async function refreshAuthStatus() {
 		const res = await getAuthStatus();
-		if (res.ok) authStatus = res.data;
+		if (!res.ok) {
+			reportTransportFailure(res.error);
+			return;
+		}
+		authStatus = res.data;
 	}
 
 	async function handleOtpLogin(event: SubmitEvent) {
@@ -325,21 +544,42 @@
 		}
 		loginOtp = '';
 		await refreshAuthStatus();
+		void checkBackendHealth({ safeMode: Boolean(authStatus?.session?.safeMode) });
 		window.dispatchEvent(new Event('desktop-billing:auth-changed'));
 	}
 
 	async function handleLogout() {
 		await logout();
 		await refreshAuthStatus();
+		void checkBackendHealth({ safeMode: false });
 		window.dispatchEvent(new Event('desktop-billing:auth-changed'));
 	}
+
+	$effect(() => {
+		const next = normalizePath(currentPath);
+		mobileOpen = false;
+		if (!tabBootstrapped) {
+			tabBootstrapped = true;
+			const activePath = tabStore.activeTab.path;
+			if (next === '/' && activePath !== '/') {
+				lastSyncedPath = activePath;
+				void goto(activePath, { replaceState: true });
+				return;
+			}
+			lastSyncedPath = next;
+			tabStore.updateActiveTabPath(next);
+			return;
+		}
+		if (next === lastSyncedPath) return;
+		lastSyncedPath = next;
+		tabStore.updateActiveTabPath(next);
+	});
 
 	$effect(() => {
 		if (!shellHydrated) return;
 		savePageState('shell', {
 			collapsed,
-			agentOpen,
-			agentHistory: agentHistory.slice(-20)
+			agentOpen
 		});
 	});
 
@@ -347,16 +587,17 @@
 		const savedShell = loadPageState<{
 			collapsed: boolean;
 			agentOpen: boolean;
-			agentHistory: AgentQueryResult[];
-		}>('shell', { collapsed: false, agentOpen: false, agentHistory: [] });
+		}>('shell', { collapsed: false, agentOpen: false });
 		collapsed = savedShell.collapsed;
-		agentHistory = Array.isArray(savedShell.agentHistory) ? savedShell.agentHistory : [];
+		agentHistoryStore.hydrate();
 		syncAiPreference();
 		if (aiEnabled) agentOpen = savedShell.agentOpen;
 		shellHydrated = true;
-		void refreshAuthStatus();
-		void syncBusinessNameFromDb();
-		void ensureSearchIndex(true);
+		void (async () => {
+			await refreshAuthStatus();
+			await checkBackendHealth({ safeMode: Boolean(authStatus?.session?.safeMode) });
+			void syncBusinessNameFromDb();
+		})();
 		currentHash = window.location.hash;
 		const syncHash = () => {
 			currentHash = window.location.hash;
@@ -402,20 +643,34 @@
 			<Button
 				variant="ghost"
 				size="icon-sm"
-				class="rounded-sm lg:hidden"
+				class="rounded-sm {hideSidebar ? '' : 'lg:hidden'}"
 				aria-label="Open navigation"
 				onclick={() => (mobileOpen = true)}
 			>
 				<Menu />
 			</Button>
-			<a href="/dashboard" aria-label={businessName} class="flex items-center gap-2">
+			<a
+				href="/dashboard"
+				aria-label={businessName}
+				title={shopMetaLine ? `${businessName} · ${shopMetaLine}` : businessName}
+				onclick={(e) => handleNavClick(e, '/dashboard')}
+				onauxclick={(e) => handleNavAuxClick(e, '/dashboard')}
+				class="flex min-w-0 items-center gap-2"
+			>
 				<img
 					src={brandLogoSrc}
 					alt={businessName}
 					class="h-9 max-w-28 w-auto shrink-0 rounded-xs object-contain"
 				/>
-				<span class="hidden max-w-48 truncate font-heading text-body-md font-bold text-on-surface sm:inline">
-					{businessName}
+				<span class="hidden min-w-0 sm:flex sm:flex-col">
+					<span class="max-w-52 truncate font-heading text-body-md leading-tight font-bold text-on-surface">
+						{businessName}
+					</span>
+					{#if shopMetaLine}
+						<span class="max-w-56 truncate text-[11px] leading-tight text-on-surface-variant">
+							{shopMetaLine}
+						</span>
+					{/if}
 				</span>
 			</a>
 		</div>
@@ -508,6 +763,8 @@
 			{#if currentPath !== '/billing'}
 				<a
 					href="/billing"
+					onclick={(e) => handleNavClick(e, '/billing')}
+					onauxclick={(e) => handleNavAuxClick(e, '/billing')}
 					class="inline-flex h-9 items-center gap-gutter-xs rounded-sm bg-primary px-gutter-md text-label-lg font-semibold text-on-primary transition-colors hover:bg-primary-container"
 				>
 					<ReceiptText class="size-4" aria-hidden="true" />
@@ -547,24 +804,23 @@
 				</span>
 			</button>
 
-			{#if authStatus?.session?.safeMode}
-				<div
-					class="flex items-center gap-1.5 rounded-sm border border-warning bg-warning-container px-gutter-sm py-1 text-label-sm font-semibold text-on-warning-container"
-					title="Signed in with Default Safe-Mode OTP: data entry only, deletions & reversals are blocked"
-				>
+			<button
+				type="button"
+				aria-live="polite"
+				onclick={() =>
+					void checkBackendHealth({ safeMode: Boolean(authStatus?.session?.safeMode) })}
+				title={healthTitle}
+				class="flex cursor-pointer items-center gap-1.5 rounded-sm border px-gutter-sm py-1 text-label-sm font-semibold transition-colors {healthBadge.buttonClass}"
+			>
+				{#if effectiveHealthStatus === 'safe-mode'}
 					<ShieldAlert class="size-3.5" aria-hidden="true" />
 					<span class="hidden sm:inline">{t(lang, 'topbar.safeMode')}</span>
-					<span class="sm:hidden">Safe Mode</span>
-				</div>
-			{:else}
-				<div
-					class="flex items-center gap-1.5 rounded-sm border border-outline-variant bg-surface-container-low px-gutter-sm py-1"
-					title="Offline-first local SQLite workspace"
-				>
-					<span class="size-2 rounded-full bg-success" aria-hidden="true"></span>
-					<span class="text-label-sm font-semibold text-on-surface-variant">{t(lang, 'topbar.synced')}</span>
-				</div>
-			{/if}
+					<span class="sm:hidden">{healthBadge.label}</span>
+				{:else}
+					<span class="size-2 rounded-full {healthBadge.dotClass}" aria-hidden="true"></span>
+					<span>{healthBadge.label}</span>
+				{/if}
+			</button>
 
 			{#if authStatus?.session}
 				<div class="hidden items-center gap-gutter-xs sm:flex">
@@ -611,10 +867,18 @@
 		</div>
 	</header>
 
+	<TabBar
+		onSelectTab={handleSelectTab}
+		onNewTab={() => openInNewTab('/billing')}
+		onCloseTab={handleCloseTab}
+	/>
+
 	{#if mobileOpen}
 		<button
 			type="button"
-			class="fixed inset-0 top-[var(--layout-topbar-height)] z-40 bg-inverse-surface/40 lg:hidden"
+			class="fixed inset-0 top-[var(--layout-header-offset)] z-40 bg-inverse-surface/40 {hideSidebar
+				? ''
+				: 'lg:hidden'}"
 			aria-label="Close navigation"
 			onclick={() => (mobileOpen = false)}
 		></button>
@@ -622,12 +886,18 @@
 
 	<!-- Stitch Left Sidebar (240px collapsible to 64px) -->
 	<aside
-		class="fixed bottom-0 left-0 top-[var(--layout-topbar-height)] z-50 w-[var(--layout-sidebar-width)] flex-col border-r border-outline-variant bg-surface lg:z-30 lg:flex {mobileOpen
-			? 'flex'
-			: 'hidden'} {collapsed ? 'lg:w-[var(--layout-sidebar-rail)]' : ''}"
+		class="fixed bottom-0 left-0 top-[var(--layout-header-offset)] z-50 w-[var(--layout-sidebar-width)] flex-col border-r border-outline-variant bg-surface {hideSidebar
+			? ''
+			: 'lg:z-30 lg:flex'} {mobileOpen ? 'flex' : 'hidden'} {!hideSidebar && collapsed
+			? 'lg:w-[var(--layout-sidebar-rail)]'
+			: ''}"
 		aria-label="Primary navigation"
 	>
-		<div class="flex items-center justify-between border-b border-outline-variant p-gutter-sm lg:hidden">
+		<div
+			class="flex items-center justify-between border-b border-outline-variant p-gutter-sm {hideSidebar
+				? ''
+				: 'lg:hidden'}"
+		>
 			<div class="flex items-center gap-2 px-gutter-xs">
 				<img src={brandLogoSrc} alt={businessName} class="h-7 max-w-20 w-auto shrink-0 rounded-xs object-contain" />
 				<span class="max-w-36 truncate font-heading text-body-sm font-bold text-on-surface">{businessName}</span>
@@ -649,21 +919,40 @@
 				{@const hasActiveChild = item.children?.some((c) => c.href === currentPath) ?? false}
 				{@const isCurrent = currentPath === item.href || hasActiveChild}
 				<div>
-					<a
-						href={item.href}
-						aria-current={currentPath === item.href && !item.children ? 'page' : undefined}
-						title={item.label}
-						class="flex items-center gap-gutter-sm rounded-sm border-l-4 px-gutter-sm py-2 transition-colors {isCurrent
-							? 'border-primary bg-primary-tint text-label-lg font-semibold text-on-primary-tint'
-							: 'border-transparent text-body-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'} {collapsed
-							? 'lg:justify-center lg:border-l-0 lg:px-gutter-xs'
-							: ''}"
-						onclick={() => (mobileOpen = false)}
-					>
-						<Icon class="size-4 shrink-0" aria-hidden="true" />
-						<span class={collapsed ? 'lg:hidden' : ''}>{navLabel(lang, item.id, item.label)}</span>
-					</a>
-					{#if item.children && isCurrent && !collapsed}
+					<div class="group flex items-center gap-0.5">
+						<a
+							href={item.href}
+							aria-current={currentPath === item.href && !item.children ? 'page' : undefined}
+							title={item.label}
+							class="flex min-w-0 flex-1 items-center gap-gutter-sm rounded-sm border-l-4 px-gutter-sm py-2 transition-colors {isCurrent
+								? 'border-primary bg-primary-tint text-label-lg font-semibold text-on-primary-tint'
+								: 'border-transparent text-body-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'} {!hideSidebar &&
+							collapsed
+								? 'lg:justify-center lg:border-l-0 lg:px-gutter-xs'
+								: ''}"
+							onclick={(e) => handleNavClick(e, item.href, true)}
+							onauxclick={(e) => handleNavAuxClick(e, item.href)}
+						>
+							<Icon class="size-4 shrink-0" aria-hidden="true" />
+							<span class={!hideSidebar && collapsed ? 'lg:hidden' : ''}>{navLabel(lang, item.id, item.label)}</span>
+						</a>
+						<button
+							type="button"
+							aria-label={`Open ${item.label} in new tab`}
+							title={`Open ${item.label} in new tab (Ctrl+Click)`}
+							onclick={() => {
+								openInNewTab(item.href);
+								mobileOpen = false;
+							}}
+							class="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant opacity-0 transition-opacity hover:bg-surface-container-high hover:text-primary focus-visible:opacity-100 group-hover:opacity-100 {!hideSidebar &&
+							collapsed
+								? 'lg:hidden'
+								: ''}"
+						>
+							<Plus class="size-3.5" aria-hidden="true" />
+						</button>
+					</div>
+					{#if item.children && isCurrent && (hideSidebar || !collapsed)}
 						<div class="mt-0.5 flex flex-col">
 							{#each item.children as child, idx (child.href)}
 								{@const isHashLink = child.href.includes('#')}
@@ -689,10 +978,8 @@
 										class="block rounded-sm px-2.5 py-1.5 text-body-sm transition-colors {childActive
 											? 'bg-primary-tint/60 font-semibold text-primary'
 											: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-										onclick={() => {
-											if (isHashLink) currentHash = hashPart;
-											mobileOpen = false;
-										}}
+										onclick={(e) => handleNavClick(e, child.href, true, isHashLink, hashPart)}
+										onauxclick={(e) => handleNavAuxClick(e, child.href)}
 									>
 										{navLabel(lang, child.label, child.label)}
 									</a>
@@ -705,22 +992,24 @@
 		</nav>
 
 		<div class="border-t border-outline-variant p-gutter-sm text-body-sm text-on-surface-variant">
-			<button
-				type="button"
-				aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-				class="hidden w-full cursor-pointer items-center gap-gutter-sm rounded-sm px-gutter-sm py-2 text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface lg:flex {collapsed
-					? 'justify-center px-0'
-					: ''}"
-				onclick={() => (collapsed = !collapsed)}
-			>
-				{#if collapsed}
-					<PanelLeftOpen class="size-4 shrink-0" aria-hidden="true" />
-				{:else}
-					<PanelLeftClose class="size-4 shrink-0" aria-hidden="true" />
-					<span>{t(lang, 'nav.collapseRail')}</span>
-				{/if}
-			</button>
-			<div class="flex items-center justify-between px-gutter-sm lg:hidden">
+			{#if !hideSidebar}
+				<button
+					type="button"
+					aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+					class="hidden w-full cursor-pointer items-center gap-gutter-sm rounded-sm px-gutter-sm py-2 text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface lg:flex {collapsed
+						? 'justify-center px-0'
+						: ''}"
+					onclick={() => (collapsed = !collapsed)}
+				>
+					{#if collapsed}
+						<PanelLeftOpen class="size-4 shrink-0" aria-hidden="true" />
+					{:else}
+						<PanelLeftClose class="size-4 shrink-0" aria-hidden="true" />
+						<span>{t(lang, 'nav.collapseRail')}</span>
+					{/if}
+				</button>
+			{/if}
+			<div class="flex items-center justify-between px-gutter-sm {hideSidebar ? '' : 'lg:hidden'}">
 				<span class="text-label-sm">Offline workspace · SQLite</span>
 				{#if authStatus?.session}
 					<button
@@ -736,20 +1025,22 @@
 	</aside>
 
 	<div
-		class="flex min-h-dvh flex-col pt-[var(--layout-topbar-height)] {collapsed
-			? 'lg:pl-[var(--layout-sidebar-rail)]'
-			: 'lg:pl-[var(--layout-sidebar-width)]'}"
+		class="flex min-h-dvh flex-col pt-[var(--layout-header-offset)] {hideSidebar
+			? ''
+			: collapsed
+				? 'lg:pl-[var(--layout-sidebar-rail)]'
+				: 'lg:pl-[var(--layout-sidebar-width)]'}"
 	>
 		<UpdateBanner />
 		<main class="flex-1">
-			<div class="mx-auto max-w-[var(--layout-content-max)] p-page-margin {footer ? 'pb-gutter-lg' : 'pb-24'}">
+			<div class="mx-auto max-w-[var(--layout-content-max)] p-page-margin {effectiveFooter ? 'pb-gutter-lg' : 'pb-24'}">
 				{@render children()}
 			</div>
 		</main>
-		{#if footer}
+		{#if effectiveFooter}
 			<div class="sticky bottom-0 z-20 border-t border-outline-variant bg-surface px-gutter-lg py-gutter-sm">
 				<div class="mx-auto max-w-[var(--layout-content-max)]">
-					{@render footer()}
+					{@render effectiveFooter()}
 				</div>
 			</div>
 		{/if}
@@ -763,7 +1054,7 @@
 				onclick={() => (agentOpen = true)}
 				aria-label="Open Quick Query Agent (Tamil & SQL)"
 				title="Agent (தமிழ் / SQL)"
-				class="fixed right-gutter-lg z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full bg-primary text-on-primary shadow-sm transition-colors hover:bg-primary-container {footer
+				class="fixed right-gutter-lg z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full bg-primary text-on-primary shadow-sm transition-colors hover:bg-primary-container {effectiveFooter
 					? 'bottom-24'
 					: 'bottom-gutter-lg'}"
 			>
@@ -774,7 +1065,7 @@
 				bind:this={agentPanelEl}
 				aria-label="Quick Query Agent"
 				style={agentPos ? `left:${agentPos.x}px;top:${agentPos.y}px;right:auto;bottom:auto;` : undefined}
-				class="fixed right-3 z-50 flex max-h-[min(32rem,calc(100dvh-6rem))] w-[min(25rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-card border border-outline-variant bg-surface shadow-sm sm:right-gutter-lg {footer
+				class="fixed right-3 z-50 flex max-h-[min(32rem,calc(100dvh-6rem))] w-[min(25rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-card border border-outline-variant bg-surface shadow-sm sm:right-gutter-lg {effectiveFooter
 					? 'bottom-24'
 					: 'bottom-gutter-lg'}"
 			>
@@ -794,7 +1085,7 @@
 							<button
 								type="button"
 								onclick={() => {
-									agentHistory = [];
+									agentHistoryStore.clear();
 									agentError = '';
 								}}
 								class="cursor-pointer rounded-sm px-1.5 py-0.5 text-label-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
@@ -859,14 +1150,28 @@
 									: 'border-outline-variant bg-surface-container-low text-on-surface'}"
 							>
 								<div class="flex items-center justify-between gap-gutter-xs">
-									<span class="text-label-sm font-semibold text-on-surface-variant">{t(lang, 'agent.answer')}</span>
+									<span class="text-label-sm font-semibold text-on-surface-variant">
+										{entry.mode === 'deterministic-sql'
+											? 'Executed SQL'
+											: entry.mode === 'local-llm-sql'
+												? 'Local AI SQL'
+												: entry.mode === 'blocked'
+													? 'Blocked'
+													: 'Offline Preview'}
+									</span>
 									<span
 										class="tabular-mono rounded-sm px-1.5 py-0.5 text-label-sm font-semibold {entry
-											.evalReport.status === 'pass'
+											.evalReport.status === 'verified'
 											? 'bg-success-container text-on-success-container'
-											: 'bg-error-container text-on-error-container'}"
+											: entry.evalReport.status === 'failed'
+												? 'bg-error-container text-on-error-container'
+												: 'bg-warning-container text-on-warning-container'}"
 									>
-										Eval {entry.evalReport.passedCount}/{entry.evalReport.totalCount}
+										{entry.evalReport.status === 'verified'
+											? `Verified ${entry.evalReport.passedCount}/${entry.evalReport.totalCount}`
+											: entry.evalReport.status === 'failed'
+												? `Failed ${entry.evalReport.passedCount}/${entry.evalReport.totalCount}`
+												: 'Unverified'}
 									</span>
 								</div>
 								<p>{entry.summary}</p>
@@ -988,4 +1293,39 @@
 			</div>
 		</div>
 	{/if}
+	<Dialog
+		open={Boolean(pendingCloseTab)}
+		onOpenChange={(open) => {
+			if (!open) pendingCloseTab = null;
+		}}
+	>
+		<DialogContent class="gap-gutter-md rounded-card sm:max-w-md">
+			<DialogHeader>
+				<DialogTitle class="font-heading text-headline-md">Discard unsaved draft?</DialogTitle>
+				<DialogDescription class="text-body-sm text-on-surface-variant">
+					{pendingCloseTab ? `"${pendingCloseTab.title}"` : 'This tab'} has unsaved items. Discard
+					and close?
+				</DialogDescription>
+			</DialogHeader>
+			<div class="flex justify-end gap-gutter-sm">
+				<Button
+					type="button"
+					variant="outline"
+					class="rounded-sm"
+					onclick={() => (pendingCloseTab = null)}
+				>
+					Keep tab
+				</Button>
+				<Button
+					type="button"
+					class="rounded-sm bg-error text-on-error hover:bg-error/90"
+					onclick={() => {
+						if (pendingCloseTab) finalizeCloseTab(pendingCloseTab);
+					}}
+				>
+					Discard and close
+				</Button>
+			</div>
+		</DialogContent>
+	</Dialog>
 </div>

@@ -74,8 +74,12 @@ export function buildEbillText(ctx: InvoiceDocumentContext): string {
 			: 'E-BILL / TAX INVOICE';
 	const { sgstMinor, cgstMinor } = splitTaxMinor(invoice.taxTotalMinor, taxSettings);
 
+	const shopAddress = (taxSettings.address ?? '').trim();
+	const shopPhone = (taxSettings.phone ?? '').trim();
 	const lines: string[] = [
 		`*${store}*`,
+		shopAddress,
+		shopPhone ? `Ph: ${shopPhone}` : '',
 		taxSettings.gstin ? `GSTIN: ${taxSettings.gstin}` : '',
 		taxSettings.homeState ? `State: ${taxSettings.homeState}` : '',
 		'--------------------------------',
@@ -147,6 +151,8 @@ export function buildInvoiceHtmlDocument(
 	const isThermal = format === 'thermal80' || format === 'thermal58';
 	const isThermal58 = format === 'thermal58';
 	const isA5 = format === 'a5';
+	const shopAddress = (taxSettings.address ?? '').trim();
+	const shopPhone = (taxSettings.phone ?? '').trim();
 	const logoSvg = renderSvpLogoSvg(isThermal58 ? 24 : isThermal ? 30 : isA5 ? 36 : 42);
 	const pageSizeCss =
 		format === 'thermal58'
@@ -212,53 +218,53 @@ export function buildInvoiceHtmlDocument(
 		display: flex;
 		flex-direction: ${isThermal ? 'column' : 'row'};
 		justify-content: space-between;
-		gap: ${isThermal ? '6px' : '16px'};
+		gap: ${isThermal ? '6px' : isA5 ? '10px' : '16px'};
 		border-bottom: 2px solid #00288e;
-		padding-bottom: 10px;
-		margin-bottom: 12px;
+		padding-bottom: ${isA5 ? '7px' : '10px'};
+		margin-bottom: ${isA5 ? '8px' : '12px'};
 		text-align: ${isThermal ? 'center' : 'left'};
 	}
 	.brand-row {
 		display: flex;
 		align-items: center;
 		justify-content: ${isThermal ? 'center' : 'flex-start'};
-		gap: ${isThermal ? '6px' : '10px'};
+		gap: ${isThermal ? '6px' : isA5 ? '8px' : '10px'};
 	}
-	.store-name { font-size: ${isThermal ? '15px' : '20px'}; font-weight: 700; color: #00288e; margin: 0; }
-	.doc-kind { font-size: ${isThermal ? '11px' : '12px'}; font-weight: 700; letter-spacing: 0.06em; color: #374151; text-transform: uppercase; }
-	.meta { color: #4b5563; font-size: ${isThermal ? '10px' : '12px'}; }
+	.store-name { font-size: ${isThermal ? '15px' : isA5 ? '16px' : '20px'}; font-weight: 700; color: #00288e; margin: 0; }
+	.doc-kind { font-size: ${isThermal || isA5 ? '10.5px' : '12px'}; font-weight: 700; letter-spacing: 0.06em; color: #374151; text-transform: uppercase; }
+	.meta { color: #4b5563; font-size: ${isThermal ? '10px' : isA5 ? '10.5px' : '12px'}; }
 	.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
 	.party-box {
 		display: flex;
 		flex-direction: ${isThermal ? 'column' : 'row'};
 		justify-content: space-between;
-		gap: 8px;
+		gap: ${isA5 ? '6px' : '8px'};
 		background: #f8f7fc;
 		border: 1px solid #d1d5db;
 		border-radius: 4px;
-		padding: 8px 10px;
-		margin-bottom: 12px;
+		padding: ${isA5 ? '6px 8px' : '8px 10px'};
+		margin-bottom: ${isA5 ? '8px' : '12px'};
 	}
-	table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-	th, td { padding: ${isThermal ? '5px 3px' : '8px 6px'}; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
-	th { background: #f3f4f6; font-size: ${isThermal ? '10px' : '11px'}; text-transform: uppercase; letter-spacing: 0.03em; color: #374151; text-align: left; }
+	table { width: 100%; border-collapse: collapse; margin-bottom: ${isA5 ? '8px' : '12px'}; }
+	th, td { padding: ${isThermal ? '5px 3px' : isA5 ? '5px 4px' : '8px 6px'}; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+	th { background: #f3f4f6; font-size: ${isThermal || isA5 ? '10px' : '11px'}; text-transform: uppercase; letter-spacing: 0.03em; color: #374151; text-align: left; }
 	.num { text-align: right; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
 	.strong { font-weight: 600; }
 	.item-name { font-weight: 600; color: #111827; }
-	.item-meta { font-size: ${isThermal ? '9.5px' : '11px'}; color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+	.item-meta { font-size: ${isThermal ? '9.5px' : isA5 ? '10px' : '11px'}; color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 	.totals {
 		margin-left: auto;
-		width: ${isThermal ? '100%' : '280px'};
+		width: ${isThermal ? '100%' : isA5 ? '220px' : '280px'};
 		border: 1px solid #d1d5db;
 		border-radius: 4px;
-		padding: 8px 10px;
+		padding: ${isA5 ? '6px 8px' : '8px 10px'};
 	}
-	.tot-row { display: flex; justify-content: space-between; padding: 3px 0; }
+	.tot-row { display: flex; justify-content: space-between; padding: ${isA5 ? '2px 0' : '3px 0'}; }
 	.tot-grand {
 		border-top: 2px solid #00288e;
-		margin-top: 6px;
-		padding-top: 6px;
-		font-size: ${isThermal ? '13px' : '15px'};
+		margin-top: ${isA5 ? '4px' : '6px'};
+		padding-top: ${isA5 ? '4px' : '6px'};
+		font-size: ${isThermal || isA5 ? '13px' : '15px'};
 		font-weight: 700;
 		color: #00288e;
 	}
@@ -282,6 +288,8 @@ export function buildInvoiceHtmlDocument(
 			${logoSvg}
 			<div>
 				<h1 class="store-name">${escapeHtml(store)}</h1>
+				${shopAddress ? `<div class="meta">${escapeHtml(shopAddress)}</div>` : ''}
+				${shopPhone ? `<div class="meta mono">Ph: ${escapeHtml(shopPhone)}</div>` : ''}
 				${taxSettings.gstin ? `<div class="meta mono">GSTIN: ${escapeHtml(taxSettings.gstin)}</div>` : ''}
 				${taxSettings.homeState ? `<div class="meta">${escapeHtml(taxSettings.homeState)}</div>` : ''}
 			</div>
@@ -377,15 +385,161 @@ function truncateText(s: string, maxLen: number): string {
 	return s.length <= maxLen ? s : `${s.slice(0, Math.max(1, maxLen - 3))}...`;
 }
 
+function wrapTextLines(raw: string, maxChars: number, maxLines: number): string[] {
+	const words = raw.trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return [];
+	const lines: string[] = [];
+	let current = '';
+	for (let i = 0; i < words.length; i++) {
+		const word = words[i];
+		const candidate = current ? `${current} ${word}` : word;
+		if (candidate.length <= maxChars) {
+			current = candidate;
+			continue;
+		}
+		if (current) {
+			lines.push(current);
+			if (lines.length === maxLines) {
+				lines[maxLines - 1] = truncateText(`${lines[maxLines - 1]} ${words.slice(i).join(' ')}`, maxChars);
+				return lines;
+			}
+			current = word.length <= maxChars ? word : word.slice(0, maxChars);
+		} else {
+			lines.push(word.slice(0, maxChars));
+			if (lines.length === maxLines) {
+				const tail = word.slice(maxChars) + (i + 1 < words.length ? ` ${words.slice(i + 1).join(' ')}` : '');
+				if (tail) lines[maxLines - 1] = truncateText(lines[maxLines - 1] + tail, maxChars);
+				return lines;
+			}
+			current = word.slice(maxChars);
+			while (current.length > maxChars) {
+				lines.push(current.slice(0, maxChars));
+				if (lines.length === maxLines) {
+					lines[maxLines - 1] = truncateText(current, maxChars);
+					return lines;
+				}
+				current = current.slice(maxChars);
+			}
+		}
+	}
+	if (current) lines.push(current);
+	return lines.slice(0, maxLines);
+}
+
+interface PdfPageSpec {
+	width: number;
+	height: number;
+	marginX: number;
+	topY: number;
+	bottomRuleY: number;
+	footerY: number;
+	pageBreakItemY: number;
+	pageBreakTotalY: number;
+	storeX: number;
+	storeSize: number;
+	storeMaxChars: number;
+	addrMaxChars: number;
+	titleSize: number;
+	metaSize: number;
+	lineGap: number;
+	partyValueX: number;
+	partyMaxChars: number;
+	itemX: number;
+	qtyX: number;
+	rateX: number;
+	gstX: number;
+	itemSize: number;
+	itemMaxChars: number;
+	totalsLabelX: number;
+	totalsSize: number;
+	grandSize: number;
+	footerSize: number;
+}
+
+const A4_PDF_SPEC: PdfPageSpec = {
+	width: 595,
+	height: 842,
+	marginX: 40,
+	topY: 800,
+	bottomRuleY: 58,
+	footerY: 44,
+	pageBreakItemY: 140,
+	pageBreakTotalY: 130,
+	storeX: 94,
+	storeSize: 16,
+	storeMaxChars: 38,
+	addrMaxChars: 56,
+	titleSize: 11,
+	metaSize: 9,
+	lineGap: 13,
+	partyValueX: 104,
+	partyMaxChars: 55,
+	itemX: 64,
+	qtyX: 330,
+	rateX: 410,
+	gstX: 462,
+	itemSize: 9.5,
+	itemMaxChars: 40,
+	totalsLabelX: 360,
+	totalsSize: 9.5,
+	grandSize: 11,
+	footerSize: 8.5
+};
+
+const A5_PDF_SPEC: PdfPageSpec = {
+	width: 420,
+	height: 595,
+	marginX: 24,
+	topY: 564,
+	bottomRuleY: 46,
+	footerY: 34,
+	pageBreakItemY: 112,
+	pageBreakTotalY: 104,
+	storeX: 78,
+	storeSize: 11,
+	storeMaxChars: 18,
+	addrMaxChars: 34,
+	titleSize: 7.5,
+	metaSize: 7.5,
+	lineGap: 11,
+	partyValueX: 82,
+	partyMaxChars: 36,
+	itemX: 42,
+	qtyX: 232,
+	rateX: 292,
+	gstX: 330,
+	itemSize: 8,
+	itemMaxChars: 26,
+	totalsLabelX: 230,
+	totalsSize: 8.5,
+	grandSize: 9.5,
+	footerSize: 7.5
+};
+
+const PDF_PAGE_SPECS: Record<PrintPaperFormat, PdfPageSpec> = {
+	a4: A4_PDF_SPEC,
+	a5: A5_PDF_SPEC,
+	thermal80: A5_PDF_SPEC,
+	thermal58: A5_PDF_SPEC
+};
+
 /**
  * Pure offline PDF 1.4 generator for GST Tax Invoices / Bills of Supply / Credit Notes.
  * Produces a standards-compliant multi-page PDF without any external service or cloud dependency.
  */
-export function buildInvoicePdfBytes(ctx: InvoiceDocumentContext): Uint8Array {
+export function buildInvoicePdfBytes(
+	ctx: InvoiceDocumentContext,
+	format: PrintPaperFormat = 'a4'
+): Uint8Array {
 	const { invoice, taxSettings, customerContact, documentKind = 'invoice', validDays = 7 } = ctx;
+	const spec = PDF_PAGE_SPECS[format];
+	const rightX = spec.width - spec.marginX;
+	const amountX = rightX - 2;
 	const isEstimation = documentKind === 'estimation';
 	const invNo = formatInvoiceNumber(invoice, documentKind);
 	const store = taxSettings.companyName.trim() || 'SVP';
+	const shopAddress = (taxSettings.address ?? '').trim();
+	const shopPhone = (taxSettings.phone ?? '').trim();
 	const docTitle = isEstimation
 		? 'ESTIMATION BILL / QUOTATION'
 		: invoice.reversalOfId
@@ -395,10 +549,9 @@ export function buildInvoicePdfBytes(ctx: InvoiceDocumentContext): Uint8Array {
 				: 'BILL OF SUPPLY';
 	const { sgstMinor, cgstMinor } = splitTaxMinor(invoice.taxTotalMinor, taxSettings);
 
-	// A4 page dimensions in PDF points (595 x 842)
 	const pagesOps: string[][] = [];
 	let ops: string[] = [];
-	let y = 800;
+	let y = spec.topY;
 
 	const drawText = (
 		text: string,
@@ -412,127 +565,164 @@ export function buildInvoicePdfBytes(ctx: InvoiceDocumentContext): Uint8Array {
 
 	const drawRightText = (
 		text: string,
-		rightX: number,
+		rightEdge: number,
 		yPos: number,
 		size = 10,
 		font: 'F1' | 'F2' | 'F3' = 'F3'
 	) => {
 		const safe = pdfSafeAscii(text);
 		const charWidth = font === 'F3' ? size * 0.6 : size * 0.52;
-		const x = Math.max(40, Math.round(rightX - safe.length * charWidth));
+		const x = Math.max(spec.marginX, Math.round(rightEdge - safe.length * charWidth));
 		ops.push(`BT /${font} ${size} Tf 1 0 0 1 ${x} ${yPos} Tm (${safe}) Tj ET`);
 	};
 
 	const drawRule = (yPos: number, width = 0.7) => {
-		ops.push(`${width} w 40 ${yPos} m 555 ${yPos} l S`);
+		ops.push(`${width} w ${spec.marginX} ${yPos} m ${rightX} ${yPos} l S`);
 	};
 
 	const startNewPage = (continued: boolean) => {
 		ops = [];
-		y = 800;
-		ops.push(...buildSvpPdfBadgeOps(40, y - 10));
-		drawText(truncateText(store, 38), 94, y, 16, 'F2');
-		drawRightText(continued ? `${docTitle} (Cont.)` : docTitle, 555, y, 11, 'F2');
-		y -= 16;
+		y = spec.topY;
+		ops.push(...buildSvpPdfBadgeOps(spec.marginX, y - 10));
+		drawText(truncateText(store, spec.storeMaxChars), spec.storeX, y, spec.storeSize, 'F2');
+		drawRightText(
+			continued ? `${docTitle} (Cont.)` : docTitle,
+			rightX,
+			y,
+			spec.titleSize,
+			'F2'
+		);
+
+		const leftLines: Array<{ text: string; font: 'F1' | 'F3' }> = [];
+		if (shopAddress) {
+			for (const addrLine of wrapTextLines(shopAddress, spec.addrMaxChars, 3)) {
+				leftLines.push({ text: addrLine, font: 'F1' });
+			}
+		}
+		if (shopPhone) {
+			leftLines.push({ text: truncateText(`Ph: ${shopPhone}`, spec.addrMaxChars), font: 'F3' });
+		}
 		if (taxSettings.gstin) {
-			drawText(`GSTIN: ${taxSettings.gstin}`, 94, y, 9, 'F3');
+			leftLines.push({ text: `GSTIN: ${taxSettings.gstin}`, font: 'F3' });
 		}
-		drawRightText(`Bill No: ${invNo}`, 555, y, 9, 'F3');
-		y -= 13;
 		if (taxSettings.homeState) {
-			drawText(taxSettings.homeState, 94, y, 9, 'F1');
+			leftLines.push({ text: taxSettings.homeState, font: 'F1' });
 		}
-		drawRightText(`Date: ${formatInvoiceDate(invoice.createdAt)}`, 555, y, 9, 'F3');
-		y -= 10;
+		const rightLines = [
+			`Bill No: ${invNo}`,
+			`Date: ${formatInvoiceDate(invoice.createdAt)}`
+		];
+		const headerRows = Math.max(leftLines.length, rightLines.length);
+		y -= spec.lineGap + 3;
+		for (let i = 0; i < headerRows; i++) {
+			const left = leftLines[i];
+			const right = rightLines[i];
+			if (left) drawText(left.text, spec.storeX, y, spec.metaSize, left.font);
+			if (right) drawRightText(right, rightX, y, spec.metaSize, 'F3');
+			y -= spec.lineGap;
+		}
+		y += 3;
 		drawRule(y, 1.4);
-		y -= 18;
+		y -= spec.lineGap + 5;
 
 		if (!continued) {
-			drawText(isEstimation ? 'Prepared For:' : 'Billed To:', 40, y, 9, 'F2');
-			drawText(truncateText(invoice.partyName, 55), 104, y, 10, 'F1');
+			drawText(isEstimation ? 'Prepared For:' : 'Billed To:', spec.marginX, y, spec.metaSize, 'F2');
+			drawText(
+				truncateText(invoice.partyName, spec.partyMaxChars),
+				spec.partyValueX,
+				y,
+				spec.totalsSize,
+				'F1'
+			);
 			drawRightText(
 				isEstimation ? `Valid: ${validDays} days` : `Status: ${invoice.status.toUpperCase()}`,
-				555,
+				rightX,
 				y,
-				9,
+				spec.metaSize,
 				'F2'
 			);
-			y -= 14;
+			y -= spec.lineGap + 1;
 			if (customerContact) {
-				drawText(`Phone: ${customerContact}`, 104, y, 9, 'F3');
-				y -= 14;
+				drawText(`Phone: ${customerContact}`, spec.partyValueX, y, spec.metaSize, 'F3');
+				y -= spec.lineGap + 1;
 			}
-			y -= 6;
+			y -= 5;
 		}
 
 		// Table header
-		drawRule(y + 12, 0.8);
-		drawText('#', 42, y, 9, 'F2');
-		drawText('Item / SKU', 64, y, 9, 'F2');
-		drawRightText('Qty', 330, y, 9, 'F2');
-		drawRightText('Rate', 410, y, 9, 'F2');
-		drawRightText('GST', 462, y, 9, 'F2');
-		drawRightText('Amount', 553, y, 9, 'F2');
+		drawRule(y + 11, 0.8);
+		drawText('#', spec.marginX + 2, y, spec.metaSize, 'F2');
+		drawText('Item / SKU', spec.itemX, y, spec.metaSize, 'F2');
+		drawRightText('Qty', spec.qtyX, y, spec.metaSize, 'F2');
+		drawRightText('Rate', spec.rateX, y, spec.metaSize, 'F2');
+		drawRightText('GST', spec.gstX, y, spec.metaSize, 'F2');
+		drawRightText('Amount', amountX, y, spec.metaSize, 'F2');
 		y -= 6;
 		drawRule(y, 0.8);
-		y -= 16;
+		y -= spec.lineGap + 3;
 		pagesOps.push(ops);
 	};
 
 	startNewPage(false);
 
 	invoice.lines.forEach((line, idx) => {
-		if (y < 140) {
+		if (y < spec.pageBreakItemY) {
 			startNewPage(true);
 		}
-		drawText(String(idx + 1), 42, y, 9, 'F3');
-		drawText(truncateText(line.name, 40), 64, y, 9.5, 'F2');
-		drawRightText(`${line.quantity} ${truncateText(line.unit, 6)}`, 330, y, 9, 'F3');
-		drawRightText(`Rs.${formatMinorUnits(line.unitPriceMinor)}`, 410, y, 9, 'F3');
-		drawRightText(formatTaxRate(line.taxRateBps), 462, y, 9, 'F3');
-		drawRightText(`Rs.${formatMinorUnits(line.lineTotalMinor)}`, 553, y, 9, 'F3');
-		y -= 12;
-		drawText(`SKU: ${line.sku}`, 64, y, 8, 'F3');
-		y -= 14;
+		drawText(String(idx + 1), spec.marginX + 2, y, spec.metaSize, 'F3');
+		drawText(truncateText(line.name, spec.itemMaxChars), spec.itemX, y, spec.itemSize, 'F2');
+		drawRightText(
+			`${line.quantity} ${truncateText(line.unit, 6)}`,
+			spec.qtyX,
+			y,
+			spec.metaSize,
+			'F3'
+		);
+		drawRightText(`Rs.${formatMinorUnits(line.unitPriceMinor)}`, spec.rateX, y, spec.metaSize, 'F3');
+		drawRightText(formatTaxRate(line.taxRateBps), spec.gstX, y, spec.metaSize, 'F3');
+		drawRightText(`Rs.${formatMinorUnits(line.lineTotalMinor)}`, amountX, y, spec.metaSize, 'F3');
+		y -= spec.lineGap - 1;
+		drawText(`SKU: ${line.sku}`, spec.itemX, y, Math.max(7, spec.metaSize - 1), 'F3');
+		y -= spec.lineGap + 1;
 	});
 
-	if (y < 130) {
+	if (y < spec.pageBreakTotalY) {
 		startNewPage(true);
 	}
 
 	drawRule(y + 6, 0.8);
-	y -= 12;
-	drawText('Taxable Subtotal', 360, y, 9.5, 'F1');
-	drawRightText(`Rs.${formatMinorUnits(invoice.subtotalMinor)}`, 553, y, 9.5, 'F3');
-	y -= 15;
+	y -= spec.lineGap - 1;
+	drawText('Taxable Subtotal', spec.totalsLabelX, y, spec.totalsSize, 'F1');
+	drawRightText(`Rs.${formatMinorUnits(invoice.subtotalMinor)}`, amountX, y, spec.totalsSize, 'F3');
+	y -= spec.lineGap + 2;
 
 	if (invoice.taxTotalMinor !== 0) {
-		drawText('SGST', 360, y, 9.5, 'F1');
-		drawRightText(`Rs.${formatMinorUnits(sgstMinor)}`, 553, y, 9.5, 'F3');
-		y -= 15;
-		drawText('CGST', 360, y, 9.5, 'F1');
-		drawRightText(`Rs.${formatMinorUnits(cgstMinor)}`, 553, y, 9.5, 'F3');
-		y -= 15;
+		drawText('SGST', spec.totalsLabelX, y, spec.totalsSize, 'F1');
+		drawRightText(`Rs.${formatMinorUnits(sgstMinor)}`, amountX, y, spec.totalsSize, 'F3');
+		y -= spec.lineGap + 2;
+		drawText('CGST', spec.totalsLabelX, y, spec.totalsSize, 'F1');
+		drawRightText(`Rs.${formatMinorUnits(cgstMinor)}`, amountX, y, spec.totalsSize, 'F3');
+		y -= spec.lineGap + 2;
 	} else {
-		drawText('Tax (Non-GST)', 360, y, 9.5, 'F1');
-		drawRightText('Rs.0.00', 553, y, 9.5, 'F3');
-		y -= 15;
+		drawText('Tax (Non-GST)', spec.totalsLabelX, y, spec.totalsSize, 'F1');
+		drawRightText('Rs.0.00', amountX, y, spec.totalsSize, 'F3');
+		y -= spec.lineGap + 2;
 	}
 
 	drawRule(y + 8, 1.2);
 	y -= 6;
-	drawText('GRAND TOTAL', 360, y, 11, 'F2');
-	drawRightText(`Rs.${formatMinorUnits(invoice.grandTotalMinor)}`, 553, y, 11, 'F2');
+	drawText('GRAND TOTAL', spec.totalsLabelX, y, spec.grandSize, 'F2');
+	drawRightText(`Rs.${formatMinorUnits(invoice.grandTotalMinor)}`, amountX, y, spec.grandSize, 'F2');
 
 	// Footer
-	drawRule(58, 0.5);
+	drawRule(spec.bottomRuleY, 0.5);
 	drawText(
 		isEstimation
 			? `Estimate only - not a Tax Invoice. Valid for ${validDays} days; prices subject to change.`
 			: 'Computer-generated invoice. Thank you for your business!',
-		40,
-		44,
-		8.5,
+		spec.marginX,
+		spec.footerY,
+		spec.footerSize,
 		'F1'
 	);
 
@@ -553,7 +743,7 @@ export function buildInvoicePdfBytes(ctx: InvoiceDocumentContext): Uint8Array {
 		const stream = pageStreamOps.join('\n');
 		pageIds.push(pageObjId);
 		objects.push(
-			`${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`
+			`${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${spec.width} ${spec.height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`
 		);
 		objects.push(
 			`${contentObjId} 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`

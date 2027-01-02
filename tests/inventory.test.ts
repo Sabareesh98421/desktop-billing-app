@@ -10,6 +10,7 @@ const product: Product = {
 	name: 'Surgical gloves',
 	unit: 'box',
 	unitPriceMinor: 12_500,
+	costPriceMinor: 0,
 	taxRateBps: 1_800,
 	reorderLevel: 5,
 	stockOnHand: 0

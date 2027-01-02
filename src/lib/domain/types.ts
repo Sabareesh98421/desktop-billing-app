@@ -116,8 +116,13 @@ export interface NewProduct {
 	name: string;
 	unit: string;
 	unitPriceMinor: MinorUnits;
+	costPriceMinor?: MinorUnits;
 	taxRateBps: number;
 	reorderLevel: number;
+	initialStock?: number;
+	purchaseTaxRateBps?: number;
+	purchaseTaxMinor?: MinorUnits;
+	taxInclusive?: boolean;
 }
 
 export interface UpdateProduct extends NewProduct {
@@ -128,6 +133,10 @@ export interface StockAdjustment {
 	productId: string;
 	quantityDelta: number;
 	reason: string;
+	unitCostMinor?: MinorUnits;
+	purchaseTaxRateBps?: number;
+	purchaseTaxMinor?: MinorUnits;
+	taxInclusive?: boolean;
 }
 
 export interface Product {
@@ -136,6 +145,7 @@ export interface Product {
 	name: string;
 	unit: string;
 	unitPriceMinor: MinorUnits;
+	costPriceMinor: MinorUnits;
 	taxRateBps: number; // basis points (e.g., 1800 = 18.00%)
 	reorderLevel: number;
 	stockOnHand: number;
@@ -150,6 +160,10 @@ export interface StockMovement {
 	refId: string | null;
 	balanceAfter: number;
 	createdAt: string;
+	unitCostMinor?: MinorUnits;
+	purchaseTaxRateBps?: number;
+	purchaseTaxMinor?: MinorUnits;
+	taxInclusive?: boolean;
 }
 
 export interface GstSlab {
@@ -165,6 +179,8 @@ export type GstScope = 'per-product' | 'whole-bill';
 
 export interface TaxSettings {
 	companyName: string;
+	phone: string;
+	address: string;
 	homeState: string;
 	gstin: string;
 	pricingMode: TaxPricingMode;

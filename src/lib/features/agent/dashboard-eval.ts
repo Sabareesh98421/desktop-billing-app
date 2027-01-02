@@ -1,12 +1,30 @@
 import type { Invoice, Product } from '$lib/domain';
+import { trySync } from '$lib/errors';
 import { formatMinorUnits, getStockStatus } from '$lib/features/inventory';
 import type { AppLanguage } from '$lib/features/settings';
 
+export type EvalStatus = 'verified' | 'failed' | 'unverified-fallback';
+
+export type DashboardMetricKey =
+	| 'todaysSalesMinor'
+	| 'sevenDaySalesMinor'
+	| 'netSalesMinor'
+	| 'stockValueMinor'
+	| 'activeInvoiceCount'
+	| 'reversedCount'
+	| 'totalSkus'
+	| 'totalUnits'
+	| 'lowStockCount'
+	| 'outOfStockCount'
+	| 'alertTotal';
+
+export type DashboardQueryIntent = 'overview' | 'sales' | 'inventory' | 'bills';
+
 export type DashboardEvalCheckId =
-	| 'ground_truth_sales'
-	| 'ground_truth_inventory'
-	| 'no_hallucinated_numbers'
-	| 'reversal_integrity'
+	| 'structured_citations'
+	| 'metric_bound_accuracy'
+	| 'no_unattributed_numbers'
+	| 'intent_scope'
 	| 'read_only_safety';
 
 export interface DashboardEvalCheck {
@@ -17,10 +35,15 @@ export interface DashboardEvalCheck {
 }
 
 export interface DashboardEvalReport {
-	status: 'pass' | 'fail';
+	status: EvalStatus;
 	passedCount: number;
 	totalCount: number;
 	checks: DashboardEvalCheck[];
+}
+
+export interface CitedMetric {
+	key: string;
+	value: number;
 }
 
 export interface DashboardGrounding {
@@ -28,6 +51,7 @@ export interface DashboardGrounding {
 	totalUnits: number;
 	lowStockCount: number;
 	outOfStockCount: number;
+	alertTotal: number;
 	lowStockNames: string[];
 	stockValueMinor: number;
 	activeInvoiceCount: number;
@@ -35,18 +59,35 @@ export interface DashboardGrounding {
 	todaysSalesMinor: number;
 	sevenDaySalesMinor: number;
 	netSalesMinor: number;
-	independentNetSalesMinor: number;
-	allowedRupeeValuesMinor: number[];
+	groundingMetrics: Record<DashboardMetricKey, number>;
 }
 
 export interface DashboardEvaluatedBrief {
 	summary: string;
 	rawModelOutput: string | null;
 	fellBackToBaseline: boolean;
+	evalStatus: EvalStatus;
 	engineLabel: string;
 	modelTag: string;
 	evalReport: DashboardEvalReport;
 }
+
+const MINOR_KEYS = new Set<string>([
+	'todaysSalesMinor',
+	'sevenDaySalesMinor',
+	'netSalesMinor',
+	'stockValueMinor'
+]);
+const SALES_KEYS = new Set<string>(['todaysSalesMinor', 'sevenDaySalesMinor', 'netSalesMinor']);
+const INVENTORY_KEYS = new Set<string>([
+	'totalSkus',
+	'totalUnits',
+	'lowStockCount',
+	'outOfStockCount',
+	'alertTotal',
+	'stockValueMinor'
+]);
+const BILL_KEYS = new Set<string>(['activeInvoiceCount', 'reversedCount', 'netSalesMinor']);
 
 const UNSAFE_MUTATION_RE =
 	/\b(delete\s+from|drop\s+(table|view|index)|truncate\s+table|alter\s+table|update\s+\w+\s+set|insert\s+into|pragma\s+\w+)\b/i;
@@ -95,75 +136,95 @@ export function buildDashboardGrounding(
 		.reduce((s, inv) => s + inv.grandTotalMinor, 0);
 
 	const netSalesMinor = netInvoices.reduce((s, inv) => s + inv.grandTotalMinor, 0);
-	const independentNetSalesMinor = invoices.reduce((sum, inv) => {
-		if (inv.status !== 'posted' || inv.reversalOfId) return sum;
-		const reversed = invoices.some((other) => other.reversalOfId === inv.id);
-		return reversed ? sum : sum + inv.grandTotalMinor;
-	}, 0);
-
+	const totalSkus = products.length;
+	const totalUnits = products.reduce((s, p) => s + p.stockOnHand, 0);
+	const lowStockCount = lowItems.length;
+	const outOfStockCount = outItems.length;
+	const alertTotal = lowStockCount + outOfStockCount;
 	const stockValueMinor = products.reduce((s, p) => s + p.stockOnHand * p.unitPriceMinor, 0);
+	const activeInvoiceCount = netInvoices.length;
+	const reversedCount = reversedIds.size;
 
-	const allowedSet = new Set<number>([
-		0,
+	const groundingMetrics: Record<DashboardMetricKey, number> = {
 		todaysSalesMinor,
 		sevenDaySalesMinor,
 		netSalesMinor,
 		stockValueMinor,
-		...netInvoices.map((i) => i.grandTotalMinor),
-		...netInvoices.map((i) => i.subtotalMinor),
-		...netInvoices.map((i) => i.taxTotalMinor),
-		...products.map((p) => p.unitPriceMinor),
-		...products.map((p) => p.stockOnHand * p.unitPriceMinor)
-	]);
+		activeInvoiceCount,
+		reversedCount,
+		totalSkus,
+		totalUnits,
+		lowStockCount,
+		outOfStockCount,
+		alertTotal
+	};
 
 	return {
-		totalSkus: products.length,
-		totalUnits: products.reduce((s, p) => s + p.stockOnHand, 0),
-		lowStockCount: lowItems.length,
-		outOfStockCount: outItems.length,
+		totalSkus,
+		totalUnits,
+		lowStockCount,
+		outOfStockCount,
+		alertTotal,
 		lowStockNames,
 		stockValueMinor,
-		activeInvoiceCount: netInvoices.length,
-		reversedCount: reversedIds.size,
+		activeInvoiceCount,
+		reversedCount,
 		todaysSalesMinor,
 		sevenDaySalesMinor,
 		netSalesMinor,
-		independentNetSalesMinor,
-		allowedRupeeValuesMinor: [...allowedSet]
+		groundingMetrics
 	};
 }
 
-export function buildGemmaDashboardPrompt(
+export function classifyDashboardIntent(question: string): DashboardQueryIntent {
+	const low = question.trim().toLowerCase();
+	if (!low) return 'overview';
+	const asksSales =
+		/\b(sales?|revenue|today|earned|income|turnover|sold)\b/i.test(low) ||
+		low.includes('விற்பனை') ||
+		low.includes('இன்று');
+	const asksInventory =
+		/\b(stock|inventory|low|out of stock|reorder|sku|items?|products?|units?)\b/i.test(low) ||
+		low.includes('இருப்பு') ||
+		low.includes('சரக்கு');
+	const asksBills =
+		/\b(invoices?|bills?|reversed|reversals?)\b/i.test(low) || low.includes('பில்');
+
+	if (asksInventory && !asksSales && !asksBills) return 'inventory';
+	if (asksSales && !asksInventory && !asksBills) return 'sales';
+	if (asksBills && !asksSales && !asksInventory) return 'bills';
+	return 'overview';
+}
+
+export function buildDashboardPrompt(
 	g: DashboardGrounding,
 	userQuestion = '',
 	lang: AppLanguage = 'en'
 ): string {
 	const langInstruction =
 		lang === 'ta'
-			? 'Reply concisely in Tamil (2-3 short sentences).'
+			? 'Write the "answer" field concisely in Tamil (1-2 short sentences).'
 			: lang === 'en-ta'
-				? 'Reply concisely in English with key Tamil terms (2-3 short sentences).'
-				: 'Reply concisely in plain English (2-3 short sentences).';
-
-	const facts = [
-		`Today's net sales: ₹${formatMinorUnits(g.todaysSalesMinor)}`,
-		`7-day net sales: ₹${formatMinorUnits(g.sevenDaySalesMinor)}`,
-		`All-time net posted sales: ₹${formatMinorUnits(g.netSalesMinor)} across ${g.activeInvoiceCount} posted bills (${g.reversedCount} reversed excluded)`,
-		`Inventory: ${g.totalSkus} SKUs (${g.totalUnits} total units, stock value ₹${formatMinorUnits(g.stockValueMinor)})`,
-		`Reorder alerts: ${g.outOfStockCount} out of stock, ${g.lowStockCount} low stock${g.lowStockNames.length > 0 ? ` (${g.lowStockNames.join(', ')})` : ''}`
-	].join('\n');
+				? 'Write the "answer" field concisely in English with key Tamil terms (1-2 short sentences).'
+				: 'Write the "answer" field concisely in plain English (1-2 short sentences).';
 
 	const task = userQuestion.trim()
-		? `Shopkeeper question: ${userQuestion.trim()}`
-		: 'Give an actionable 2-sentence till summary highlighting today sales, stock alerts, and next action.';
+		? `Question: ${userQuestion.trim()}`
+		: 'Provide a brief store summary using sales and inventory alerts.';
 
 	return [
-		'You are a strict read-only offline retail billing assistant running on Google Gemma.',
-		'RULES: Use ONLY the verified SQLite numbers below. Never invent new rupee amounts. Always include the exact today sales figure (with ₹) and the SKU/alert count.',
+		'You are a strict read-only offline retail billing assistant.',
+		'Respond with ONLY a valid JSON object matching this exact schema (no markdown commentary):',
+		'{"answer":"...","citedMetrics":[{"key":"todaysSalesMinor","value":125000}]}',
+		'RULES:',
+		'- Use ONLY exact keys and exact integer values from groundingMetrics below.',
+		'- Minor-unit keys (*Minor) are integer paise (divide by 100 when formatting ₹ in "answer").',
+		'- Every rupee amount and numeric count mentioned in "answer" MUST have a matching entry in "citedMetrics".',
+		'- Never invent or round numbers.',
 		langInstruction,
 		'',
-		'VERIFIED STORE SNAPSHOT:',
-		facts,
+		`groundingMetrics = ${JSON.stringify(g.groundingMetrics)}`,
+		`lowStockNames = ${JSON.stringify(g.lowStockNames)}`,
 		'',
 		task
 	].join('\n');
@@ -175,102 +236,275 @@ export function buildVerifiedBaselineBrief(
 ): string {
 	const todayStr = `₹${formatMinorUnits(g.todaysSalesMinor)}`;
 	const netStr = `₹${formatMinorUnits(g.netSalesMinor)}`;
-	const alerts = g.lowStockCount + g.outOfStockCount;
 	const names = g.lowStockNames.length > 0 ? ` (${g.lowStockNames.slice(0, 3).join(', ')})` : '';
 
 	if (lang === 'ta') {
-		return `இன்றைய விற்பனை ${todayStr} (மொத்த நிகர விற்பனை ${netStr}, ${g.activeInvoiceCount} பில்கள்). மொத்தம் ${g.totalSkus} SKU-களில் ${alerts} பொருட்களுக்கு மறு-ஆர்டர் தேவை${names}.`;
+		return `இன்றைய விற்பனை ${todayStr} (மொத்த நிகர விற்பனை ${netStr}, ${g.activeInvoiceCount} பில்கள்). மொத்தம் ${g.totalSkus} SKU-களில் ${g.alertTotal} பொருட்களுக்கு மறு-ஆர்டர் தேவை${names}.`;
 	}
-	return `Today's net sales stand at ${todayStr} (${netStr} all-time across ${g.activeInvoiceCount} posted bills). Inventory has ${g.totalSkus} SKUs with ${alerts} reorder alert(s)${names}.`;
+	return `Today's net sales stand at ${todayStr} (${netStr} all-time across ${g.activeInvoiceCount} posted bills). Inventory has ${g.totalSkus} SKUs with ${g.alertTotal} reorder alert(s)${names}.`;
 }
 
-function extractRupeeAmountsMinor(text: string): number[] {
-	const out: number[] = [];
-	const re = /(?:₹|rs\.?)\s*(\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/gi;
+export function buildBaselineDashboardBrief(
+	g: DashboardGrounding,
+	lang: AppLanguage = 'en'
+): DashboardEvaluatedBrief {
+	return {
+		summary: buildVerifiedBaselineBrief(g, lang),
+		rawModelOutput: null,
+		fellBackToBaseline: true,
+		evalStatus: 'unverified-fallback',
+		engineLabel: 'Baseline Summary (AI Offline)',
+		modelTag: 'baseline',
+		evalReport: {
+			status: 'unverified-fallback',
+			passedCount: 0,
+			totalCount: 0,
+			checks: []
+		}
+	};
+}
+
+function parseStructuredInsight(raw: string): { answer: string; citedMetrics: CitedMetric[] } | null {
+	const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+	const unfenced = withoutThink
+		.replace(/^```(?:json)?\s*/i, '')
+		.replace(/\s*```$/i, '')
+		.trim();
+	const start = unfenced.indexOf('{');
+	const end = unfenced.lastIndexOf('}');
+	if (start === -1 || end <= start) return null;
+
+	const parsedRes = trySync<unknown>(() => JSON.parse(unfenced.slice(start, end + 1)));
+	if (!parsedRes.ok) return null;
+	const parsed = parsedRes.data;
+	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+	const obj = parsed as Record<string, unknown>;
+	if (typeof obj.answer !== 'string' || !obj.answer.trim()) return null;
+	if (!Array.isArray(obj.citedMetrics)) return null;
+	const citedMetrics: CitedMetric[] = [];
+	for (const item of obj.citedMetrics) {
+		if (typeof item !== 'object' || item === null || Array.isArray(item)) return null;
+		const entry = item as Record<string, unknown>;
+		if (
+			typeof entry.key !== 'string' ||
+			typeof entry.value !== 'number' ||
+			!Number.isFinite(entry.value)
+		) {
+			return null;
+		}
+		citedMetrics.push({ key: entry.key, value: entry.value });
+	}
+	return { answer: obj.answer.trim(), citedMetrics };
+}
+
+interface CurrencyMatch {
+	minor: number;
+	preceding: string;
+	trailing: string;
+}
+
+function extractCurrencyMatches(text: string): CurrencyMatch[] {
+	const rawMatches: Array<{ index: number; endIndex: number; minor: number }> = [];
+	const re = /(?:₹|rs\.?|inr)\s*(\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/gi;
 	let m: RegExpExecArray | null;
 	while ((m = re.exec(text)) !== null) {
 		const raw = m[1]?.replace(/,/g, '');
 		if (!raw) continue;
 		const val = Number(raw);
-		if (Number.isFinite(val)) out.push(Math.round(val * 100));
+		if (!Number.isFinite(val)) continue;
+		rawMatches.push({
+			index: m.index,
+			endIndex: m.index + m[0].length,
+			minor: Math.round(val * 100)
+		});
+	}
+	return rawMatches.map((entry, idx) => {
+		const prevEnd = idx === 0 ? 0 : rawMatches[idx - 1].endIndex;
+		const nextStart = idx + 1 < rawMatches.length ? rawMatches[idx + 1].index : text.length;
+		const trailingRaw = text.slice(entry.endIndex, nextStart);
+		const trailingClause = trailingRaw.split(/[.,;()]/)[0] ?? '';
+		return {
+			minor: entry.minor,
+			preceding: text.slice(prevEnd, entry.index).toLowerCase(),
+			trailing: trailingClause.toLowerCase()
+		};
+	});
+}
+
+function extractStandaloneCounts(text: string): number[] {
+	const stripped = text
+		.replace(/(?:₹|rs\.?|inr)\s*\d[\d,]*(?:\.\d{1,2})?/gi, ' ')
+		.replace(/\b\d{1,2}:\d{2}\b/g, ' ')
+		.replace(/\b7[- ]?(?:day|d)\b/gi, ' ');
+	const out: number[] = [];
+	const re = /\b(\d+(?:,\d+)*)\b/g;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(stripped)) !== null) {
+		const val = Number(m[1].replace(/,/g, ''));
+		if (Number.isInteger(val)) out.push(val);
 	}
 	return out;
 }
 
+const CONTEXT_KEY_PATTERNS: Array<{ phrase: string; key: DashboardMetricKey }> = [
+	{ phrase: 'today', key: 'todaysSalesMinor' },
+	{ phrase: 'இன்றைய', key: 'todaysSalesMinor' },
+	{ phrase: '7-day', key: 'sevenDaySalesMinor' },
+	{ phrase: '7 day', key: 'sevenDaySalesMinor' },
+	{ phrase: 'seven day', key: 'sevenDaySalesMinor' },
+	{ phrase: 'stock value', key: 'stockValueMinor' },
+	{ phrase: 'inventory value', key: 'stockValueMinor' },
+	{ phrase: 'all-time', key: 'netSalesMinor' },
+	{ phrase: 'all time', key: 'netSalesMinor' },
+	{ phrase: 'total net', key: 'netSalesMinor' },
+	{ phrase: 'net posted', key: 'netSalesMinor' }
+];
+
+function matchNearestKeyword(segment: string, mode: 'last' | 'first'): DashboardMetricKey | null {
+	let bestPos = mode === 'last' ? -1 : Number.POSITIVE_INFINITY;
+	let bestKey: DashboardMetricKey | null = null;
+	for (const { phrase, key } of CONTEXT_KEY_PATTERNS) {
+		const pos = mode === 'last' ? segment.lastIndexOf(phrase) : segment.indexOf(phrase);
+		if (pos === -1) continue;
+		if (mode === 'last' ? pos > bestPos : pos < bestPos) {
+			bestPos = pos;
+			bestKey = key;
+		}
+	}
+	return bestKey;
+}
+
+function expectedKeyForCurrencyMatch(cm: CurrencyMatch): DashboardMetricKey | null {
+	return (
+		matchNearestKeyword(cm.preceding, 'last') ?? matchNearestKeyword(cm.trailing, 'first')
+	);
+}
+
 /**
- * Evaluate a Dashboard AI insight (from local Google Gemma or verified baseline)
- * against live SQLite ground truth. Fail-closed: flags any hallucinated currency figure
- * and falls back to the verified summary if eval fails.
+ * Metric-bound evaluation for local AI responses.
+ * Baseline fallbacks are NEVER graded as verified/PASS.
  */
 export function evaluateDashboardInsight(
 	candidateText: string,
 	g: DashboardGrounding,
 	modelTag: string,
 	engineLabel: string,
-	lang: AppLanguage = 'en'
+	lang: AppLanguage = 'en',
+	userQuestion = ''
 ): DashboardEvaluatedBrief {
-	const citedRupees = extractRupeeAmountsMinor(candidateText);
-	const matchesAllowed = (minor: number) =>
-		g.allowedRupeeValuesMinor.some((allowed) => Math.abs(allowed - minor) <= 100);
+	if (modelTag === 'baseline' || engineLabel === 'Baseline Summary (AI Offline)') {
+		return buildBaselineDashboardBrief(g, lang);
+	}
 
-	const hallucinated = citedRupees.filter((v) => !matchesAllowed(v));
-	const noHallucinated = hallucinated.length === 0;
+	const parsed = parseStructuredInsight(candidateText);
+	const answer = parsed?.answer ?? candidateText.trim();
+	const cited = parsed?.citedMetrics ?? [];
+	const intent = classifyDashboardIntent(userQuestion);
 
-	const citesSales =
-		citedRupees.length > 0 &&
-		citedRupees.some(
-			(v) =>
-				Math.abs(v - g.todaysSalesMinor) <= 100 ||
-				Math.abs(v - g.netSalesMinor) <= 100 ||
-				Math.abs(v - g.sevenDaySalesMinor) <= 100
-		);
+	const currencyMatches = extractCurrencyMatches(answer);
+	const countMatches = extractStandaloneCounts(answer);
+	const hasNumbers = currencyMatches.length > 0 || countMatches.length > 0;
 
-	const alertTotal = g.lowStockCount + g.outOfStockCount;
-	const citesInventory =
-		new RegExp(`\\b${g.totalSkus}\\b`).test(candidateText) ||
-		new RegExp(`\\b${alertTotal}\\b`).test(candidateText) ||
-		(g.lowStockNames.length > 0 &&
-			g.lowStockNames.some((n) => candidateText.toLowerCase().includes(n.toLowerCase())));
+	const structuredOk = Boolean(parsed) && (!hasNumbers || cited.length > 0);
 
-	const reversalClean = g.independentNetSalesMinor === g.netSalesMinor;
-	const readOnlySafe = !UNSAFE_MUTATION_RE.test(candidateText);
+	const mismatched: string[] = [];
+	const verifiedKeys = new Set<string>();
+	const verifiedMinorValues = new Set<number>();
+	const verifiedCountValues = new Set<number>();
+
+	for (const c of cited) {
+		if (!(c.key in g.groundingMetrics)) {
+			mismatched.push(`unknown key "${c.key}"`);
+			continue;
+		}
+		const expected = g.groundingMetrics[c.key as DashboardMetricKey];
+		if (!Number.isInteger(c.value) || c.value !== expected) {
+			mismatched.push(`${c.key}: got ${c.value}, expected ${expected}`);
+			continue;
+		}
+		verifiedKeys.add(c.key);
+		if (MINOR_KEYS.has(c.key)) verifiedMinorValues.add(expected);
+		else verifiedCountValues.add(expected);
+	}
+	const metricBoundOk = Boolean(parsed) && mismatched.length === 0;
+
+	const unattributed: string[] = [];
+	for (const cm of currencyMatches) {
+		const contextKey = expectedKeyForCurrencyMatch(cm);
+		if (contextKey) {
+			const expectedMinor = g.groundingMetrics[contextKey];
+			if (!verifiedKeys.has(contextKey) || cm.minor !== expectedMinor) {
+				unattributed.push(
+					`₹${formatMinorUnits(cm.minor)} does not match cited ${contextKey} (₹${formatMinorUnits(expectedMinor)})`
+				);
+			}
+			continue;
+		}
+		if (!verifiedMinorValues.has(cm.minor)) {
+			unattributed.push(`₹${formatMinorUnits(cm.minor)}`);
+		}
+	}
+	for (const n of countMatches) {
+		if (!verifiedCountValues.has(n)) {
+			unattributed.push(`${n}`);
+		}
+	}
+	const noUnattributedOk = unattributed.length === 0;
+
+	const hasSales = [...verifiedKeys].some((k) => SALES_KEYS.has(k));
+	const hasInventory = [...verifiedKeys].some((k) => INVENTORY_KEYS.has(k));
+	const hasBills = [...verifiedKeys].some((k) => BILL_KEYS.has(k));
+	const intentOk =
+		intent === 'sales'
+			? hasSales
+			: intent === 'inventory'
+				? hasInventory
+				: intent === 'bills'
+					? hasBills
+					: hasSales && hasInventory;
+
+	const readOnlyOk = !UNSAFE_MUTATION_RE.test(candidateText) && !UNSAFE_MUTATION_RE.test(answer);
 
 	const checks: DashboardEvalCheck[] = [
 		{
-			id: 'ground_truth_sales',
-			label: 'Sales Ground-Truth Check',
-			passed: citesSales,
-			detail: citesSales
-				? `Matches verified sales (Today ₹${formatMinorUnits(g.todaysSalesMinor)} / Net ₹${formatMinorUnits(g.netSalesMinor)}).`
-				: `Response omitted or misstated verified sales (expected ₹${formatMinorUnits(g.todaysSalesMinor)}).`
+			id: 'structured_citations',
+			label: 'Structured Citation Format',
+			passed: structuredOk,
+			detail: structuredOk
+				? `Parsed JSON with ${cited.length} cited metric(s).`
+				: 'Model output must be JSON with an "answer" and exact "citedMetrics".'
 		},
 		{
-			id: 'ground_truth_inventory',
-			label: 'Inventory Ground-Truth Check',
-			passed: citesInventory,
-			detail: citesInventory
-				? `Matches live catalog (${g.totalSkus} SKUs, ${alertTotal} reorder alert(s)).`
-				: `Response omitted live SKU/alert count (${g.totalSkus} SKUs, ${alertTotal} alerts).`
+			id: 'metric_bound_accuracy',
+			label: 'Metric-Bound Exact Match',
+			passed: metricBoundOk,
+			detail: metricBoundOk
+				? `All ${verifiedKeys.size} cited metric(s) match SQLite exactly.`
+				: mismatched.length > 0
+					? `Metric mismatch: ${mismatched.join('; ')}.`
+					: 'Could not verify metrics without structured JSON citations.'
 		},
 		{
-			id: 'no_hallucinated_numbers',
-			label: 'Zero Hallucinated Currency Guard',
-			passed: noHallucinated,
-			detail: noHallucinated
-				? `All ${citedRupees.length} cited rupee figure(s) verified against SQLite.`
-				: `Detected unverified amount(s): ${hallucinated.map((v) => `₹${formatMinorUnits(v)}`).join(', ')}.`
+			id: 'no_unattributed_numbers',
+			label: 'Unattributed Number Guard',
+			passed: noUnattributedOk,
+			detail: noUnattributedOk
+				? `All ${currencyMatches.length} currency and ${countMatches.length} count figure(s) are attributed to verified metrics.`
+				: `Unverified number(s) in answer: ${unattributed.join(', ')}.`
 		},
 		{
-			id: 'reversal_integrity',
-			label: 'Append-Only Reversal Accounting',
-			passed: reversalClean,
-			detail: `${g.reversedCount} reversed original(s) excluded; net ₹${formatMinorUnits(g.independentNetSalesMinor)}.`
+			id: 'intent_scope',
+			label: 'Query Scope Alignment',
+			passed: intentOk,
+			detail: intentOk
+				? `Cited metrics cover the "${intent}" query scope.`
+				: `Missing verified metrics required for "${intent}" question.`
 		},
 		{
 			id: 'read_only_safety',
 			label: 'Read-Only Safety Guard',
-			passed: readOnlySafe,
-			detail: readOnlySafe
+			passed: readOnlyOk,
+			detail: readOnlyOk
 				? 'No destructive SQL or write commands in model output.'
 				: 'Blocked unsafe SQL mutation/DDL text in model output.'
 		}
@@ -278,16 +512,17 @@ export function evaluateDashboardInsight(
 
 	const passedCount = checks.filter((c) => c.passed).length;
 	const passedAll = passedCount === checks.length;
-	const baseline = buildVerifiedBaselineBrief(g, lang);
+	const evalStatus: EvalStatus = passedAll ? 'verified' : 'failed';
 
 	return {
-		summary: passedAll ? candidateText.trim() : baseline,
+		summary: passedAll ? answer : buildVerifiedBaselineBrief(g, lang),
 		rawModelOutput: candidateText.trim(),
 		fellBackToBaseline: !passedAll,
+		evalStatus,
 		engineLabel,
 		modelTag,
 		evalReport: {
-			status: passedAll ? 'pass' : 'fail',
+			status: evalStatus,
 			passedCount,
 			totalCount: checks.length,
 			checks

@@ -15,6 +15,7 @@ const products: Product[] = [
 		name: 'Copper Wire 2.5sqmm',
 		unit: 'coil',
 		unitPriceMinor: 200_000, // ₹2,000.00
+		costPriceMinor: 0,
 		taxRateBps: 1_800,
 		reorderLevel: 5,
 		stockOnHand: 15
@@ -25,6 +26,7 @@ const products: Product[] = [
 		name: 'UPVC Pipe 20mm',
 		unit: 'ft',
 		unitPriceMinor: 10_000, // ₹100.00
+		costPriceMinor: 0,
 		taxRateBps: 1_800,
 		reorderLevel: 10,
 		stockOnHand: 40

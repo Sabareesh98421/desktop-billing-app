@@ -2,27 +2,26 @@ import { transport, type TransportClient } from '../../adapters';
 import type { Result } from '../../errors';
 
 export const ALLOWED_LOCAL_AI_MODELS = [
+	'qwen2.5:1.5b',
+	'llama3.2:1b',
 	'gemma3:1b',
 	'gemma2:2b',
-	'gemma3:4b',
-	'qwen2.5:1.5b',
 	'qwen2.5:3b',
-	'qwen2.5:7b',
-	'llama3.2:1b',
-	'llama3.2:3b'
+	'llama3.2:3b',
+	'gemma3:4b',
+	'qwen2.5:7b'
 ] as const;
 
-export const DEFAULT_DASHBOARD_GEMMA_MODEL = 'gemma3:1b' as const;
-export const DASHBOARD_GEMMA_MODELS = ['gemma3:1b', 'gemma2:2b', 'gemma3:4b'] as const;
+export type AllowedLocalAiModel = string;
+
+const SAFE_LOCAL_MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,63}$/;
 
 export interface LocalAiInsightResponse {
-	status: 'ok' | 'ollama_unavailable' | 'model_missing' | 'ollama_error';
+	status: 'ok' | 'ollama_not_installed' | 'ollama_stopped' | 'model_missing' | 'ollama_error';
 	model: string;
 	response: string;
 	note: string;
 }
-
-export type AllowedLocalAiModel = (typeof ALLOWED_LOCAL_AI_MODELS)[number];
 
 export interface SystemSpecs {
 	totalRamMb: number;
@@ -32,7 +31,7 @@ export interface SystemSpecs {
 
 export interface LocalAiRecommendation {
 	canRunLocalAi: boolean;
-	model: AllowedLocalAiModel | null;
+	model: string | null;
 	tierLabel: string;
 	estimatedRamMb: number;
 	safeAiRamMb: number;
@@ -40,8 +39,12 @@ export interface LocalAiRecommendation {
 	reason: string;
 }
 
+export type LocalAiEnvironmentStatus = 'ready' | 'ollama_stopped' | 'ollama_not_installed';
+
 export interface LocalAiEnvironment {
+	status: LocalAiEnvironmentStatus;
 	ollamaInstalled: boolean;
+	ollamaRunning: boolean;
 	ollamaVersion: string | null;
 	installedModels: string[];
 	safeModels: string[];
@@ -59,8 +62,38 @@ export interface LocalAiEnvironment {
 	installerModel: string | null;
 }
 
-export function isAllowedLocalAiModel(model: string): model is AllowedLocalAiModel {
-	return (ALLOWED_LOCAL_AI_MODELS as readonly string[]).includes(model);
+export function isAllowedLocalAiModel(model: string): boolean {
+	return SAFE_LOCAL_MODEL_RE.test(model) && !model.includes('..');
+}
+
+export function isEmbeddingModel(name: string): boolean {
+	const low = name.toLowerCase();
+	return (
+		low.includes('embed') ||
+		low.includes('all-minilm') ||
+		low.includes('minilm') ||
+		low.startsWith('bge-') ||
+		low.startsWith('bge:') ||
+		low.includes('/bge-')
+	);
+}
+
+/**
+ * Picks (1) preferredModel if installed, else (2) first installed completion model, else null.
+ * Filters out embedding-only models and invalid model tags.
+ */
+export function resolveActiveLocalModel(
+	preferredModel: string,
+	installedModels: readonly string[]
+): string | null {
+	const usable = installedModels.filter((m) => isAllowedLocalAiModel(m) && !isEmbeddingModel(m));
+	if (usable.length === 0) return null;
+	const pref = preferredModel.trim();
+	if (pref && isAllowedLocalAiModel(pref)) {
+		const exact = usable.find((m) => m === pref || (!pref.includes(':') && m === `${pref}:latest`));
+		if (exact) return exact;
+	}
+	return usable[0] ?? null;
 }
 
 /**
@@ -110,7 +143,7 @@ export function recommendLocalAiModel(specs: SystemSpecs): LocalAiRecommendation
 			safeAiRamMb,
 			multitaskingHeadroomMb,
 			reason:
-				'Strong Tamil & SQL accuracy while leaving over 60% of system RAM free for multitasking.'
+				'Strong multilingual & SQL accuracy while leaving over 60% of system RAM free for multitasking.'
 		};
 	}
 
@@ -123,7 +156,7 @@ export function recommendLocalAiModel(specs: SystemSpecs): LocalAiRecommendation
 			safeAiRamMb,
 			multitaskingHeadroomMb,
 			reason:
-				'Fast billing & Tamil queries (~2.2 GB RAM) with plenty of headroom for other desktop apps.'
+				'Fast local billing queries (~2.2 GB RAM) with plenty of headroom for other desktop apps.'
 		};
 	}
 
@@ -150,7 +183,6 @@ export function assessLocalAiCompatibility(
 	env: Pick<LocalAiEnvironment, 'totalRamMb' | 'freeDiskMb' | 'cpuCores' | 'ollamaInstalled'>,
 	isMobilePlatform = false
 ): LocalAiCompatibility {
-	// Mobile platforms (Android/iOS) or sub-4GB / single-core hardware cannot run local LLMs safely
 	if (isMobilePlatform || env.totalRamMb < 4096 || env.cpuCores < 2) {
 		return { status: 'unsupported', gaps: [] };
 	}
@@ -170,14 +202,14 @@ export async function checkLocalAiEnvironment(
 }
 
 export async function pullLocalAiModel(
-	model: AllowedLocalAiModel,
+	model: string,
 	client: TransportClient = transport
 ): Promise<Result<string>> {
 	return client.call<string>('pull_ollama_model', { model });
 }
 
 export async function generateLocalAiInsight(
-	model: AllowedLocalAiModel,
+	model: string,
 	prompt: string,
 	client: TransportClient = transport
 ): Promise<Result<LocalAiInsightResponse>> {

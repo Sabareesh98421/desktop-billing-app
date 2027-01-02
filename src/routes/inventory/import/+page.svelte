@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { getContext, onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -12,16 +13,26 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import X from '@lucide/svelte/icons/x';
-	import AppShell from '$lib/components/app-shell.svelte';
+	import { SHELL_FOOTER_KEY, type ShellFooterContext } from '$lib/components/app-shell.svelte';
+	import { reportTransportFailure } from '$lib/state/health.svelte';
 	import { appConfig } from '$lib/config';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
+	import {
+		Dialog,
+		DialogContent,
+		DialogDescription,
+		DialogFooter,
+		DialogHeader,
+		DialogTitle
+	} from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import type { Product } from '$lib/domain';
 	import { tr } from '$lib/i18n/state.svelte';
-	import { clearPageState, loadPageState, savePageState } from '$lib/state/persist';
+	import { clearPageState, loadPageState, savePageStateDebounced } from '$lib/state/persist';
 	import { tryAsync } from '$lib/errors';
+	import { transport } from '$lib/adapters';
 	import {
 		PRODUCT_UNIT_GROUPS,
 		adjustStock,
@@ -31,19 +42,25 @@
 	} from '$lib/features/inventory';
 	import {
 		clearImportBatch,
+		countUncommittedRowsForFile,
 		detectValidatedImportKind,
 		formatFileSize,
+		hasUncommittedImportRows,
+		pruneCommittedRows,
 		removeFileFromBatch,
 		type UploadedImportFile
 	} from '$lib/features/inventory/import-batch';
 	import {
 		analyzeImportMatrix,
 		cleanupImportRows,
+		computePurchaseLineAmounts,
 		parseMoneyToMinor,
 		parseSpreadsheetWorkbook,
+		parseTaxRateToBps,
 		type CanonicalColumn,
 		type ExtractedImportRow,
-		type ImportAnalysis
+		type ImportAnalysis,
+		type PurchaseGstMode
 	} from '$lib/features/inventory/import-engine';
 	import { extractImageText } from '$lib/features/inventory/ocr-client';
 	import { parsePdfDocument } from '$lib/features/inventory/pdf-parser';
@@ -59,11 +76,17 @@
 		{ value: 'sellPrice', label: 'Sell Price' },
 		{ value: 'discountRate', label: 'Discount %' },
 		{ value: 'taxRate', label: 'GST %' },
+		{ value: 'cgstRate', label: 'CGST %' },
+		{ value: 'sgstRate', label: 'SGST %' },
+		{ value: 'igstRate', label: 'IGST %' },
+		{ value: 'taxableAmount', label: 'Taxable Value' },
+		{ value: 'gstAmount', label: 'GST Amount' },
 		{ value: 'reorderLevel', label: 'Reorder Level' },
 		{ value: 'lineTotal', label: 'Line Total' },
 		{ value: 'ignore', label: 'Ignore' }
 	];
 
+	const BULK_GST_RATES_BPS = [0, 500, 1200, 1800, 2800] as const;
 	const PAGE_SIZE = 8;
 
 	let existingProducts = $state<Product[]>([]);
@@ -72,6 +95,7 @@
 	let rawMatrices = new Map<string, string[][]>();
 	let columnOverridesByFile = new Map<string, Record<number, CanonicalColumn>>();
 	let rows = $state<ExtractedImportRow[]>([]);
+	let purchaseGstMode = $state<PurchaseGstMode>('exclusive');
 	let expandedRowId = $state<string | null>(null);
 	let showSchemaMapper = $state(false);
 	let showRawTextEditor = $state(false);
@@ -87,6 +111,15 @@
 	let parsing = $state(false);
 	let importing = $state(false);
 	let importResult = $state('');
+	let importPartial = $state(false);
+	let rowCommitErrors = $state<Record<string, string>>({});
+
+	type PendingDiscardAction =
+		| { kind: 'clear-all' }
+		| { kind: 'cancel' }
+		| { kind: 'remove-file'; fileId: string; fileName: string };
+
+	let pendingDiscard = $state<PendingDiscardAction | null>(null);
 
 	let supplierName = $state('');
 	let billRef = $state('');
@@ -109,11 +142,41 @@
 	let matchedCount = $derived(activeRows.filter((r) => r.dbMatch === 'matched').length);
 	let newCount = $derived(activeRows.filter((r) => r.dbMatch === 'new').length);
 	let reviewCount = $derived(activeRows.filter((r) => r.dbMatch === 'review').length);
+	let rowsWithoutGstCount = $derived(activeRows.filter((r) => r.taxRateBps === 0).length);
+	let totalTaxableMinor = $derived(activeRows.reduce((sum, r) => sum + r.taxableAmountMinor, 0));
+	let totalGstMinor = $derived(activeRows.reduce((sum, r) => sum + r.purchaseGstMinor, 0));
 	let billTotalMinor = $derived(activeRows.reduce((sum, r) => sum + r.lineTotalMinor, 0));
+	let liveTotalCheck = $derived.by(() => {
+		const base = analysis?.totalCheck;
+		if (!base || base.status === 'not-found' || !activeFile) return null;
+		const fileRows = activeRows.filter((r) => r.sourceFile === activeFile.id);
+		const computedQty = fileRows.reduce((sum, r) => sum + r.qty, 0);
+		const computedAmountMinor = fileRows.reduce((sum, r) => sum + r.lineTotalMinor, 0);
+		const qtyMatched = base.sheetQty !== null ? base.sheetQty === computedQty : null;
+		const amountDeltaMinor =
+			base.sheetAmountMinor !== null ? base.sheetAmountMinor - computedAmountMinor : null;
+		const amountOk = amountDeltaMinor === null || Math.abs(amountDeltaMinor) <= 100;
+		const qtyOk = qtyMatched === null || qtyMatched;
+		return {
+			...base,
+			computedQty,
+			qtyMatched,
+			computedAmountMinor,
+			amountDeltaMinor,
+			status: qtyOk && amountOk ? ('verified' as const) : ('mismatch' as const)
+		};
+	});
 
 	let totalPages = $derived(Math.max(1, Math.ceil(activeRows.length / PAGE_SIZE)));
 	let pagedRows = $derived(
 		activeRows.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE)
+	);
+	let discardCount = $derived(
+		pendingDiscard === null
+			? 0
+			: pendingDiscard.kind === 'remove-file'
+				? countUncommittedRowsForFile(activeRows, pendingDiscard.fileId)
+				: activeRows.length
 	);
 
 	interface PersistedFileSummary {
@@ -134,7 +197,7 @@
 			clearPageState('import');
 			return;
 		}
-		savePageState('import', {
+		savePageStateDebounced('import', {
 			supplierName,
 			billRef,
 			billDate,
@@ -154,6 +217,7 @@
 				})
 			),
 			rows,
+			purchaseGstMode,
 			pageIndex
 		});
 	});
@@ -167,6 +231,7 @@
 			activeFileId: string | null;
 			files: PersistedFileSummary[];
 			rows: ExtractedImportRow[];
+			purchaseGstMode?: PurchaseGstMode;
 			pageIndex: number;
 		}>('import', {
 			supplierName: '',
@@ -176,12 +241,14 @@
 			activeFileId: null,
 			files: [],
 			rows: [],
+			purchaseGstMode: 'exclusive',
 			pageIndex: 0
 		});
 		supplierName = saved.supplierName;
 		billRef = saved.billRef;
 		if (saved.billDate) billDate = saved.billDate;
 		showSchemaMapper = saved.showSchemaMapper;
+		purchaseGstMode = saved.purchaseGstMode === 'inclusive' ? 'inclusive' : 'exclusive';
 		uploadedFiles = Array.isArray(saved.files)
 			? saved.files.map((f) => ({
 					...f,
@@ -192,7 +259,28 @@
 				}))
 			: [];
 		activeFileId = saved.activeFileId ?? uploadedFiles[uploadedFiles.length - 1]?.id ?? null;
-		rows = Array.isArray(saved.rows) ? saved.rows : [];
+		// Normalize legacy persisted rows lacking purchase GST breakdown fields.
+		rows = Array.isArray(saved.rows)
+			? saved.rows.map((r) => {
+					const mode = r.purchaseGstMode === 'inclusive' ? 'inclusive' : purchaseGstMode;
+					if (
+						typeof r.taxableAmountMinor === 'number' &&
+						typeof r.purchaseGstMinor === 'number' &&
+						typeof r.landedUnitCostMinor === 'number' &&
+						r.purchaseGstMode
+					) {
+						return r;
+					}
+					const amounts = computePurchaseLineAmounts({
+						unitCostMinor: r.unitCostMinor > 0 ? r.unitCostMinor : r.sellPriceMinor,
+						quantity: r.qty,
+						discountBps: r.discountBps ?? 0,
+						taxRateBps: r.taxRateBps ?? 0,
+						gstMode: mode
+					});
+					return { ...r, purchaseGstMode: mode, ...amounts };
+				})
+			: [];
 		pageIndex = saved.pageIndex;
 		stateHydrated = true;
 		void loadExistingProducts();
@@ -200,7 +288,12 @@
 
 	async function loadExistingProducts() {
 		const res = await listProducts();
-		if (res.ok) existingProducts = res.data;
+		if (!res.ok) {
+			reportTransportFailure(res.error);
+			fileError = res.error.message;
+			return;
+		}
+		existingProducts = res.data;
 	}
 
 	function clearAutoMetadata() {
@@ -226,7 +319,7 @@
 		const matrix = rawMatrices.get(fileId);
 		if (!matrix || matrix.length === 0) return;
 		const overrides = columnOverridesByFile.get(fileId);
-		const next = analyzeImportMatrix(matrix, existingProducts, overrides);
+		const next = analyzeImportMatrix(matrix, existingProducts, overrides, purchaseGstMode);
 		const taggedRows = next.rows.map((r) => ({
 			...r,
 			id: `${fileId}-${r.id}`,
@@ -290,18 +383,32 @@
 	}
 
 	function updateColumnMapping(colIdx: number, mapped: CanonicalColumn) {
-		if (!activeFile) return;
+		if (!activeFile || !rawMatrices.has(activeFile.id)) return;
 		const prev = columnOverridesByFile.get(activeFile.id) ?? {};
 		columnOverridesByFile.set(activeFile.id, { ...prev, [colIdx]: mapped });
 		rebuildAnalysisForFile(activeFile.id);
 	}
 
+	function clearRowCommitError(id: string) {
+		if (!(id in rowCommitErrors)) return;
+		const next = { ...rowCommitErrors };
+		delete next[id];
+		rowCommitErrors = next;
+	}
+
 	function removeUploadedFile(fileId: string) {
+		const removedRowIds = new Set(rows.filter((r) => r.sourceFile === fileId).map((r) => r.id));
 		const next = removeFileFromBatch(uploadedFiles, rows, fileId);
 		uploadedFiles = next.files;
 		rows = next.rows;
 		rawMatrices.delete(fileId);
 		columnOverridesByFile.delete(fileId);
+		if (expandedRowId && removedRowIds.has(expandedRowId)) expandedRowId = null;
+		if (removedRowIds.size > 0) {
+			rowCommitErrors = Object.fromEntries(
+				Object.entries(rowCommitErrors).filter(([id]) => !removedRowIds.has(id))
+			);
+		}
 		fileError = '';
 		cleanupNotice = '';
 
@@ -312,6 +419,10 @@
 			previewZoomed = false;
 			showSchemaMapper = false;
 			showRawTextEditor = false;
+			expandedRowId = null;
+			rowCommitErrors = {};
+			importResult = '';
+			importPartial = false;
 			clearAutoMetadata();
 			clearPageState('import');
 		} else if (activeFileId === fileId) {
@@ -322,7 +433,7 @@
 		if (pageIndex > maxPage) pageIndex = maxPage;
 	}
 
-	function clearAllFiles() {
+	function clearAllFiles(resetMetadata = false) {
 		const cleared = clearImportBatch();
 		uploadedFiles = cleared.files;
 		rows = cleared.rows;
@@ -334,11 +445,68 @@
 		previewZoomed = false;
 		showSchemaMapper = false;
 		showRawTextEditor = false;
+		expandedRowId = null;
+		rowCommitErrors = {};
+		pendingDiscard = null;
 		fileError = '';
 		cleanupNotice = '';
+		importResult = '';
+		importPartial = false;
 		pageIndex = 0;
-		clearAutoMetadata();
+		if (resetMetadata) {
+			supplierName = '';
+			billRef = '';
+			autoSupplier = '';
+			autoBillRef = '';
+		} else {
+			clearAutoMetadata();
+		}
 		clearPageState('import');
+	}
+
+	function requestClearAll() {
+		if (!hasUncommittedImportRows(activeRows)) {
+			clearAllFiles(true);
+			return;
+		}
+		pendingDiscard = { kind: 'clear-all' };
+	}
+
+	function requestRemoveFile(fileId: string, fileName: string) {
+		if (countUncommittedRowsForFile(activeRows, fileId) === 0) {
+			removeUploadedFile(fileId);
+			return;
+		}
+		pendingDiscard = { kind: 'remove-file', fileId, fileName };
+	}
+
+	function requestCancel() {
+		if (!hasUncommittedImportRows(activeRows)) {
+			clearAllFiles(true);
+			void goto('/');
+			return;
+		}
+		pendingDiscard = { kind: 'cancel' };
+	}
+
+	function confirmDiscard() {
+		const action = pendingDiscard;
+		pendingDiscard = null;
+		if (!action) return;
+		if (action.kind === 'remove-file') {
+			removeUploadedFile(action.fileId);
+			return;
+		}
+		clearAllFiles(true);
+		if (action.kind === 'cancel') void goto('/');
+	}
+
+	function isDiscardDialogOpen() {
+		return pendingDiscard !== null;
+	}
+
+	function setDiscardDialogOpen(open: boolean) {
+		if (!open) pendingDiscard = null;
 	}
 
 	function runDataCleanup() {
@@ -544,6 +712,7 @@
 		if (files.length === 0) return;
 		fileError = '';
 		importResult = '';
+		importPartial = false;
 		cleanupNotice = '';
 		parsing = true;
 		for (const file of files) {
@@ -585,11 +754,43 @@
 		}
 	}
 
+	function recomputeRowAmounts(
+		row: ExtractedImportRow,
+		overrides: { qty?: number; unitCostMinor?: number; taxRateBps?: number; mode?: PurchaseGstMode }
+	): ExtractedImportRow {
+		const qty = overrides.qty ?? row.qty;
+		const unitCostMinor = overrides.unitCostMinor ?? row.unitCostMinor;
+		const taxRateBps = overrides.taxRateBps ?? row.taxRateBps;
+		const mode = overrides.mode ?? row.purchaseGstMode;
+		const baseCost = unitCostMinor > 0 ? unitCostMinor : row.sellPriceMinor;
+		const amounts = computePurchaseLineAmounts({
+			unitCostMinor: baseCost,
+			quantity: qty,
+			discountBps: row.discountBps,
+			taxRateBps,
+			gstMode: mode
+		});
+		return { ...row, qty, unitCostMinor, taxRateBps, purchaseGstMode: mode, ...amounts };
+	}
+
+	function setPurchaseGstMode(mode: PurchaseGstMode) {
+		if (purchaseGstMode === mode) return;
+		purchaseGstMode = mode;
+		rows = rows.map((r) => (r.skipped ? r : recomputeRowAmounts(r, { mode })));
+	}
+
+	function applyBulkGstRate(bps: number) {
+		rows = rows.map((r) =>
+			r.skipped || r.taxRateBps !== 0 ? r : recomputeRowAmounts(r, { taxRateBps: bps })
+		);
+	}
+
 	function updateRowField(
 		id: string,
-		field: 'name' | 'qty' | 'unitCost' | 'sellPrice' | 'unit',
+		field: 'name' | 'qty' | 'unitCost' | 'sellPrice' | 'unit' | 'taxRate',
 		raw: string
 	) {
+		clearRowCommitError(id);
 		rows = rows.map((r) => {
 			if (r.id !== id) return r;
 			if (field === 'unit') {
@@ -611,13 +812,15 @@
 			}
 			if (field === 'qty') {
 				const qty = Math.max(0, Math.min(1_000_000, Math.trunc(Number(raw) || 0)));
-				const base = r.unitCostMinor > 0 ? r.unitCostMinor : r.sellPriceMinor;
-				return { ...r, qty, lineTotalMinor: base * qty };
+				return recomputeRowAmounts(r, { qty });
+			}
+			if (field === 'taxRate') {
+				return recomputeRowAmounts(r, { taxRateBps: parseTaxRateToBps(raw) });
 			}
 			const minor = parseMoneyToMinor(raw);
 			if (minor === null) return r;
 			if (field === 'unitCost') {
-				return { ...r, unitCostMinor: minor, lineTotalMinor: minor * Math.max(r.qty, 1) };
+				return recomputeRowAmounts(r, { unitCostMinor: minor });
 			}
 			const warning = !r.name.trim()
 				? 'Missing product name'
@@ -634,6 +837,7 @@
 	}
 
 	function skipRow(id: string) {
+		clearRowCommitError(id);
 		rows = rows.map((r) => (r.id === id ? { ...r, skipped: true } : r));
 		const remaining = rows.filter((r) => !r.skipped).length;
 		const maxPage = Math.max(0, Math.ceil(remaining / PAGE_SIZE) - 1);
@@ -645,12 +849,17 @@
 		importing = true;
 		fileError = '';
 		importResult = '';
+		importPartial = false;
 		cleanupNotice = '';
 
 		let created = 0;
 		let restocked = 0;
+		let committedItems = 0;
 		let failed = 0;
 		const createdSkuIds = new Map<string, string>();
+		const createdProductIdsByRow = new Map<string, string>();
+		const committedRowIds = new Set<string>();
+		const nextRowErrors: Record<string, string> = {};
 		const sourceLabel =
 			uploadedFiles.length > 1
 				? `${uploadedFiles.length} files`
@@ -662,52 +871,147 @@
 		for (const row of activeRows) {
 			if (row.dbMatch === 'review') {
 				failed++;
+				nextRowErrors[row.id] =
+					row.warning || 'Needs review — confirm product name and selling price before commit.';
 				continue;
 			}
 			const existingId = row.matchedProductId ?? createdSkuIds.get(row.sku) ?? null;
 			if (existingId) {
-				if (row.qty > 0) {
-					const adj = await adjustStock({
+				if (row.qty <= 0) {
+					committedItems++;
+					committedRowIds.add(row.id);
+					continue;
+				}
+				const adj = await adjustStock(
+					{
 						productId: existingId,
 						quantityDelta: row.qty,
-						reason
-					});
-					if (adj.ok) restocked++;
-					else failed++;
+						reason,
+						unitCostMinor: row.unitCostMinor,
+						purchaseTaxRateBps: row.taxRateBps,
+						purchaseTaxMinor: row.purchaseGstMinor,
+						taxInclusive: row.purchaseGstMode === 'inclusive'
+					},
+					transport,
+					{ bulkImport: true }
+				);
+				if (!adj.ok) {
+					failed++;
+					nextRowErrors[row.id] = adj.error.message;
+					if (!row.matchedProductId) createdProductIdsByRow.set(row.id, existingId);
+					continue;
 				}
+				restocked++;
+				committedItems++;
+				committedRowIds.add(row.id);
 				continue;
 			}
 
-			const createdRes = await createProduct({
-				sku: row.sku,
-				name: row.name.trim(),
-				unit: row.unit || 'pcs',
-				unitPriceMinor: row.sellPriceMinor,
-				taxRateBps: row.taxRateBps,
-				reorderLevel: row.reorderLevel
-			});
+			const createdRes = await createProduct(
+				{
+					sku: row.sku,
+					name: row.name.trim(),
+					unit: row.unit || 'pcs',
+					unitPriceMinor: row.sellPriceMinor,
+					costPriceMinor: row.unitCostMinor,
+					taxRateBps: row.taxRateBps,
+					reorderLevel: row.reorderLevel,
+					purchaseTaxRateBps: row.taxRateBps,
+					purchaseTaxMinor: row.purchaseGstMinor,
+					taxInclusive: row.purchaseGstMode === 'inclusive'
+				},
+				transport,
+				{ bulkImport: true }
+			);
 			if (!createdRes.ok) {
 				failed++;
+				nextRowErrors[row.id] = createdRes.error.message;
 				continue;
 			}
 			createdSkuIds.set(row.sku, createdRes.data.id);
 			created++;
-			if (row.qty > 0) {
-				const adj = await adjustStock({
+			if (row.qty <= 0) {
+				committedItems++;
+				committedRowIds.add(row.id);
+				continue;
+			}
+			const adj = await adjustStock(
+				{
 					productId: createdRes.data.id,
 					quantityDelta: row.qty,
-					reason
-				});
-				if (adj.ok) restocked++;
-				else failed++;
+					reason,
+					unitCostMinor: row.unitCostMinor,
+					purchaseTaxRateBps: row.taxRateBps,
+					purchaseTaxMinor: row.purchaseGstMinor,
+					taxInclusive: row.purchaseGstMode === 'inclusive'
+				},
+				transport,
+				{ bulkImport: true }
+			);
+			if (!adj.ok) {
+				failed++;
+				// Link row to the newly created product so retrying updates stock instead of duplicating the SKU.
+				createdProductIdsByRow.set(row.id, createdRes.data.id);
+				nextRowErrors[row.id] = `Product created, stock update failed: ${adj.error.message}`;
+				continue;
+			}
+			restocked++;
+			committedItems++;
+			committedRowIds.add(row.id);
+		}
+
+		if (committedRowIds.size > 0) {
+			for (const r of rows) {
+				if (r.skipped) committedRowIds.add(r.id);
 			}
 		}
 
+		const updatedRows =
+			createdProductIdsByRow.size > 0
+				? rows.map((r) => {
+						const productId = createdProductIdsByRow.get(r.id);
+						return productId ? { ...r, matchedProductId: productId, dbMatch: 'matched' as const } : r;
+					})
+				: rows;
+		const remaining = pruneCommittedRows(uploadedFiles, updatedRows, committedRowIds);
+
 		importing = false;
-		// Always clear uploaded files, preview, raw text, and persisted state after commit (Issue #11)
-		clearAllFiles();
+		if (remaining.rows.length === 0) {
+			clearAllFiles(false);
+			await loadExistingProducts();
+			importPartial = false;
+			importResult = `Added ${created} new SKU(s), updated ${restocked} stock(s). Upload buffer cleared.`;
+			return;
+		}
+
+		const keptFileIds = new Set(remaining.files.map((f) => f.id));
+		for (const fileId of [...rawMatrices.keys()]) {
+			if (!keptFileIds.has(fileId)) rawMatrices.delete(fileId);
+		}
+		for (const fileId of [...columnOverridesByFile.keys()]) {
+			if (!keptFileIds.has(fileId)) columnOverridesByFile.delete(fileId);
+		}
+		uploadedFiles = remaining.files;
+		rows = remaining.rows;
+		rowCommitErrors = nextRowErrors;
+		const keptRowIds = new Set(remaining.rows.map((r) => r.id));
+		if (expandedRowId && !keptRowIds.has(expandedRowId)) expandedRowId = null;
+		if (!activeFileId || !keptFileIds.has(activeFileId)) {
+			const last = uploadedFiles[uploadedFiles.length - 1];
+			if (last) selectActiveFile(last.id);
+			else {
+				activeFileId = null;
+				rawExtractedText = '';
+				previewDataUrl = null;
+				previewZoomed = false;
+			}
+		}
+		const maxPage = Math.max(0, Math.ceil(activeRows.length / PAGE_SIZE) - 1);
+		if (pageIndex > maxPage) pageIndex = maxPage;
+
 		await loadExistingProducts();
-		importResult = `Committed: ${created} new SKU(s), ${restocked} stock receipt(s)${failed > 0 ? `, ${failed} skipped/needs review` : ''}.`;
+		importPartial = true;
+		importResult = `Committed ${committedItems} item(s); ${failed} item(s) were NOT added and remain below — fix and retry.`;
 	}
 
 	function handleShortcut(event: KeyboardEvent) {
@@ -718,6 +1022,11 @@
 		event.preventDefault();
 		void commitImport();
 	}
+	const shellFooter = getContext<ShellFooterContext>(SHELL_FOOTER_KEY);
+	$effect(() => {
+		shellFooter?.setFooter(pageFooter);
+		return () => shellFooter?.setFooter(null);
+	});
 </script>
 
 <svelte:head>
@@ -725,7 +1034,6 @@
 </svelte:head>
 <svelte:window onkeydown={handleShortcut} onpaste={handlePaste} />
 
-<AppShell title={tr('import.title')} subtitle={tr('import.subtitle')} currentPath="/inventory/import">
 	<div class="flex flex-col gap-gutter-md">
 		<!-- Stitch Header with Back to Inventory -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -789,7 +1097,7 @@
 						variant="outline"
 						size="sm"
 						class="rounded-sm bg-surface text-error hover:bg-error-container"
-						onclick={clearAllFiles}
+						onclick={requestClearAll}
 					>
 						<Trash2 class="size-4" />
 						Clear All
@@ -810,8 +1118,17 @@
 			</div>
 		{/if}
 		{#if importResult}
-			<div class="flex items-center gap-gutter-sm rounded-card border border-success bg-success-container p-gutter-md text-body-sm text-on-success-container" role="status">
-				<CheckCircle2 class="size-4 shrink-0" />
+			<div
+				class="flex items-center gap-gutter-sm rounded-card border p-gutter-md text-body-sm {importPartial
+					? 'border-warning bg-warning-container text-on-warning-container'
+					: 'border-success bg-success-container text-on-success-container'}"
+				role="status"
+			>
+				{#if importPartial}
+					<TriangleAlert class="size-4 shrink-0" aria-hidden="true" />
+				{:else}
+					<CheckCircle2 class="size-4 shrink-0" aria-hidden="true" />
+				{/if}
 				<span>{importResult}</span>
 			</div>
 		{/if}
@@ -912,7 +1229,7 @@
 										type="button"
 										aria-label={`Remove ${fileEntry.name}`}
 										title={`Remove ${fileEntry.name}`}
-										onclick={() => removeUploadedFile(fileEntry.id)}
+										onclick={() => requestRemoveFile(fileEntry.id, fileEntry.name)}
 										class="inline-flex size-7 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-error-container hover:text-error"
 									>
 										<X class="size-4" aria-hidden="true" />
@@ -983,8 +1300,8 @@
 		</section>
 
 		<!-- Total-Row Self-Verification Banner -->
-		{#if analysis && analysis.totalCheck.status !== 'not-found'}
-			{@const tc = analysis.totalCheck}
+		{#if liveTotalCheck}
+			{@const tc = liveTotalCheck}
 			<section
 				role="status"
 				class="flex flex-wrap items-center justify-between gap-gutter-md rounded-card border p-gutter-md text-body-sm {tc.status ===
@@ -1050,6 +1367,7 @@
 
 		<!-- Interactive Excel Schema Mapper -->
 		{#if analysis && showSchemaMapper}
+			{@const canRemapColumns = Boolean(activeFile && rawMatrices.has(activeFile.id))}
 			<section class="space-y-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg">
 				<div>
 					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
@@ -1058,6 +1376,14 @@
 					<p class="text-body-sm text-on-surface-variant">
 						{tr('import.schemaSubtitle')}
 					</p>
+					{#if !canRemapColumns}
+						<p
+							role="status"
+							class="mt-gutter-xs rounded-sm border border-warning/40 bg-warning-container/40 px-gutter-sm py-gutter-xs text-body-sm text-on-warning-container"
+						>
+							Re-upload file to change column mapping — inline row edits still work.
+						</p>
+					{/if}
 				</div>
 				<div class="grid gap-gutter-sm sm:grid-cols-2 lg:grid-cols-4">
 					{#each analysis.columns as col (col.index)}
@@ -1070,9 +1396,10 @@
 							</span>
 							<select
 								value={col.mappedTo}
+								disabled={!canRemapColumns}
 								onchange={(e) =>
 									updateColumnMapping(col.index, e.currentTarget.value as CanonicalColumn)}
-								class="mt-1 h-8 rounded-sm border border-outline-variant bg-surface px-2 text-body-sm text-on-surface"
+								class="mt-1 h-8 rounded-sm border border-outline-variant bg-surface px-2 text-body-sm text-on-surface disabled:cursor-not-allowed disabled:opacity-60"
 							>
 								{#each COLUMN_OPTIONS as opt (opt.value)}
 									<option value={opt.value}>{opt.label}</option>
@@ -1106,6 +1433,51 @@
 				</div>
 			</div>
 
+			<div class="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-outline-variant bg-surface-container-low px-gutter-lg py-gutter-sm">
+				<div class="flex items-center gap-1" role="group" aria-label="Purchase GST Mode">
+					<span class="mr-1 text-label-sm font-semibold text-on-surface-variant uppercase">Purchase GST:</span>
+					<Button
+						type="button"
+						size="sm"
+						variant={purchaseGstMode === 'exclusive' ? 'default' : 'outline'}
+						aria-pressed={purchaseGstMode === 'exclusive'}
+						class="h-7 rounded-sm px-2.5 text-label-sm"
+						onclick={() => setPurchaseGstMode('exclusive')}
+					>
+						GST Exclusive
+					</Button>
+					<Button
+						type="button"
+						size="sm"
+						variant={purchaseGstMode === 'inclusive' ? 'default' : 'outline'}
+						aria-pressed={purchaseGstMode === 'inclusive'}
+						class="h-7 rounded-sm px-2.5 text-label-sm"
+						onclick={() => setPurchaseGstMode('inclusive')}
+					>
+						GST Inclusive
+					</Button>
+				</div>
+				{#if activeRows.length > 0}
+					<div class="flex flex-wrap items-center gap-1" role="group" aria-label="Apply GST rate to rows without tax">
+						<span class="mr-1 text-label-sm text-on-surface-variant">
+							Apply to 0% rows ({rowsWithoutGstCount}):
+						</span>
+						{#each BULK_GST_RATES_BPS as bps (bps)}
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class="tabular-mono h-7 rounded-sm bg-surface px-2 text-mono-sm"
+								disabled={rowsWithoutGstCount === 0}
+								onclick={() => applyBulkGstRate(bps)}
+							>
+								{bps / 100}%
+							</Button>
+						{/each}
+					</div>
+				{/if}
+			</div>
+
 			<div class="overflow-x-auto">
 				<table class="w-full border-collapse text-left">
 					<thead class="border-b border-outline-variant bg-surface-container-low">
@@ -1115,6 +1487,8 @@
 							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.category')}</th>
 							<th scope="col" class="w-24 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('common.qty')}</th>
 							<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.unitCost')}</th>
+							<th scope="col" class="w-20 px-gutter-sm py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">GST %</th>
+							<th scope="col" class="w-24 px-gutter-sm py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">GST ₹</th>
 							<th scope="col" class="w-28 px-gutter-md py-2 text-right text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.sellPrice')}</th>
 							<th scope="col" class="px-gutter-md py-2 text-label-sm font-semibold text-on-surface-variant uppercase">{tr('import.dbMatch')}</th>
 							<th scope="col" class="w-12 px-gutter-sm py-2"><span class="sr-only">Skip</span></th>
@@ -1123,7 +1497,7 @@
 					<tbody class="divide-y divide-outline-variant">
 						{#if pagedRows.length === 0}
 							<tr>
-								<td colspan={8} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
+								<td colspan={10} class="px-gutter-lg py-gutter-xl text-center text-body-sm text-on-surface-variant">
 									{tr('import.emptyTable')}
 								</td>
 							</tr>
@@ -1131,11 +1505,13 @@
 							{#each pagedRows as row (row.id)}
 								{@const isOpen = expandedRowId === row.id}
 								<tr
-									class="transition-colors {row.dbMatch === 'review'
-										? 'bg-warning-container/25 hover:bg-warning-container/35'
-										: row.dbMatch === 'new'
-											? 'bg-primary-tint/20 hover:bg-primary-tint/30'
-											: 'hover:bg-surface-container-low'}"
+									class="transition-colors {rowCommitErrors[row.id]
+										? 'bg-error-container/25 hover:bg-error-container/35'
+										: row.dbMatch === 'review'
+											? 'bg-warning-container/25 hover:bg-warning-container/35'
+											: row.dbMatch === 'new'
+												? 'bg-primary-tint/20 hover:bg-primary-tint/30'
+												: 'hover:bg-surface-container-low'}"
 								>
 									<td class="px-gutter-sm py-2.5 text-center">
 										<button
@@ -1166,6 +1542,14 @@
 											{#if row.warning}
 												<span role="alert" class="text-body-sm text-warning">{row.warning}</span>
 											{/if}
+											{#if rowCommitErrors[row.id]}
+												<Badge
+													class="h-auto max-w-full whitespace-normal bg-error-container text-left text-on-error-container"
+													role="alert"
+												>
+													{rowCommitErrors[row.id]}
+												</Badge>
+											{/if}
 										</div>
 									</td>
 									<td class="px-gutter-md py-2.5 text-body-sm text-on-surface-variant">{row.category}</td>
@@ -1187,6 +1571,21 @@
 											onchange={(e) => updateRowField(row.id, 'unitCost', e.currentTarget.value)}
 											class="tabular-mono w-24 rounded-sm border border-outline-variant bg-surface px-2 py-1 text-right text-mono-sm"
 										/>
+									</td>
+									<td class="px-gutter-sm py-2.5 text-right">
+										<input
+											type="number"
+											min={0}
+											max={100}
+											step="0.5"
+											value={row.taxRateBps / 100}
+											aria-label={`GST rate for ${row.sku}`}
+											onchange={(e) => updateRowField(row.id, 'taxRate', e.currentTarget.value)}
+											class="tabular-mono w-16 rounded-sm border border-outline-variant bg-surface px-1.5 py-1 text-right text-mono-sm"
+										/>
+									</td>
+									<td class="tabular-mono px-gutter-sm py-2.5 text-right text-mono-sm text-on-surface-variant">
+										₹{formatMinorUnits(row.purchaseGstMinor)}
 									</td>
 									<td class="px-gutter-md py-2.5 text-right">
 										<input
@@ -1223,9 +1622,10 @@
 								</tr>
 								{#if isOpen}
 									<tr class="bg-surface-container-low">
-										<td colspan={8} class="px-gutter-xl py-2.5 text-body-sm text-on-surface-variant">
+										<td colspan={10} class="px-gutter-xl py-2.5 text-body-sm text-on-surface-variant">
 											Raw row #{row.rowNumber}:
 											<span class="tabular-mono text-mono-sm text-on-surface">"{row.rawLine}"</span>
+											· <span class="tabular-mono text-mono-sm">Taxable: ₹{formatMinorUnits(row.taxableAmountMinor)} · GST ({row.taxRateBps / 100}%): ₹{formatMinorUnits(row.purchaseGstMinor)} · Landed/unit: ₹{formatMinorUnits(row.landedUnitCostMinor)}</span>
 											{#if row.existingStock !== null}
 												· Current stock: <span class="tabular-mono font-semibold">{row.existingStock}</span> →
 												New stock: <span class="tabular-mono font-semibold text-success">{row.existingStock + row.qty}</span>
@@ -1291,15 +1691,19 @@
 	</div>
 
 	<!-- Stitch Sticky Bottom Commit Footer -->
-	{#snippet footer()}
+	{#snippet pageFooter()}
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
-			<div class="flex items-center gap-gutter-md text-body-sm">
+			<div class="flex flex-wrap items-center gap-gutter-sm text-body-sm">
 				<span><strong class="tabular-mono text-mono-md">{activeRows.length}</strong> items extracted</span>
 				<span class="text-on-surface-variant">·</span>
-				<span>Bill Total: <strong class="tabular-mono text-mono-md text-on-surface">₹{formatMinorUnits(billTotalMinor)}</strong></span>
+				<span class="tabular-mono text-mono-sm text-on-surface-variant">
+					Taxable: <strong class="text-on-surface">₹{formatMinorUnits(totalTaxableMinor)}</strong>
+					· Input GST: <strong class="text-on-surface">₹{formatMinorUnits(totalGstMinor)}</strong>
+					· Bill Total: <strong class="text-on-surface">₹{formatMinorUnits(billTotalMinor)}</strong>
+				</span>
 			</div>
 			<div class="flex items-center gap-gutter-sm">
-				<Button href="/" variant="outline" size="sm" class="min-h-9 rounded-sm">{tr('common.cancel')}</Button>
+				<Button type="button" variant="outline" size="sm" class="min-h-9 rounded-sm" onclick={requestCancel}>{tr('common.cancel')}</Button>
 				<Button
 					type="button"
 					size="sm"
@@ -1313,4 +1717,43 @@
 			</div>
 		</div>
 	{/snippet}
-</AppShell>
+
+	<Dialog bind:open={isDiscardDialogOpen, setDiscardDialogOpen}>
+		<DialogContent class="gap-gutter-md rounded-card sm:max-w-md">
+			<DialogHeader>
+				<DialogTitle class="font-heading text-headline-md">
+					{#if pendingDiscard?.kind === 'remove-file'}
+						Remove {pendingDiscard.fileName}?
+					{:else if pendingDiscard?.kind === 'cancel'}
+						Discard uncommitted items?
+					{:else}
+						Clear upload buffer?
+					{/if}
+				</DialogTitle>
+				<DialogDescription class="text-body-sm text-on-surface-variant">
+					These {discardCount} extracted item(s) have not been added to inventory yet. Clearing will discard them. Are you sure you want to clear?
+				</DialogDescription>
+			</DialogHeader>
+			<DialogFooter class="border-outline-variant bg-surface-container-low">
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					class="rounded-sm"
+					onclick={() => (pendingDiscard = null)}
+				>
+					Keep Items
+				</Button>
+				<Button
+					type="button"
+					variant="destructive"
+					size="sm"
+					class="rounded-sm"
+					onclick={confirmDiscard}
+				>
+					Discard & Clear
+				</Button>
+			</DialogFooter>
+		</DialogContent>
+	</Dialog>
+

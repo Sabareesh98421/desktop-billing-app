@@ -199,6 +199,21 @@ pub async fn ensure_not_safe_mode(db: &DbPool, action: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Returns whether the active caller can view restricted cost columns in read-only SQL queries.
+/// Unconfigured single-user workspaces default to owner access; configured workspaces fail closed.
+pub async fn can_view_cost_columns(db: &DbPool) -> AppResult<bool> {
+    if !db.has_superadmin().await? {
+        return Ok(true);
+    }
+    let now = Utc::now().to_rfc3339();
+    let Some(session) = db.select_active_session(&now).await? else {
+        return Err(AppError::Unauthorized(
+            "Sign in with your mobile number and OTP to run SQL agent queries.".to_string(),
+        ));
+    };
+    Ok(!session.safe_mode && matches!(session.role, UserRole::Superadmin | UserRole::Admin))
+}
+
 /// Strictly requires an active full Superadmin session (blocks Admin, Accountant, Cashier, Safe Mode, and logged-out users).
 pub async fn require_superadmin(db: &DbPool, action: &str) -> AppResult<AuthSession> {
     if !db.has_superadmin().await? {

@@ -2,13 +2,13 @@
 	import { onMount } from 'svelte';
 	import ArrowDownLeft from '@lucide/svelte/icons/arrow-down-left';
 	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
+	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Printer from '@lucide/svelte/icons/printer';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import Search from '@lucide/svelte/icons/search';
-	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import {
@@ -32,10 +32,12 @@
 	import { defaultTaxSettings, getTaxSettings } from '$lib/features/settings';
 	import {
 		filterPartyBalances,
+		getPartySettlementStatus,
 		ledgerRefLabel,
 		listPartyBalances,
 		listPartyLedger,
 		parseRupeesInputToMinor,
+		previewPaymentOutcome,
 		printPartyStatement,
 		recordPayment,
 		recordSupplierBill,
@@ -106,6 +108,49 @@
 
 	let summary = $derived(summarizePartyBalances(balances, mode));
 	let visibleParties = $derived(filterPartyBalances(balances, mode, query, statusFilter));
+	let settledNotes = $derived.by(() => {
+		const notes: string[] = [];
+		if (summary.noActivityCount > 0) notes.push(`${summary.noActivityCount} no activity`);
+		if (summary.overpaidCount > 0) notes.push(`${summary.overpaidCount} advance`);
+		return notes.length > 0 ? notes.join(' · ') : 'Balance ₹0.00 after activity';
+	});
+	let entryAmountMinor = $derived(parseRupeesInputToMinor(entryAmountRupees));
+	let entryDirection = $derived<'receive' | 'pay'>(entryKind === 'payment_in' ? 'receive' : 'pay');
+	let entryCurrentStatus = $derived(
+		entryTarget ? getPartySettlementStatus(entryTarget, mode) : null
+	);
+	let entryPreview = $derived(
+		entryTarget && entryKind !== 'supplier_bill' && entryAmountMinor !== null && entryAmountMinor > 0
+			? previewPaymentOutcome(
+					entryTarget.currentBalanceMinor,
+					entryAmountMinor,
+					entryDirection,
+					mode
+				)
+			: null
+	);
+
+	function advanceTerm(balanceMinor: number): string {
+		switch (mode) {
+			case 'creditors':
+				return 'Advance Paid';
+			case 'debtors':
+				return 'Advance Credit';
+			case 'all':
+				return balanceMinor > 0 ? 'Advance Paid' : 'Advance Credit';
+		}
+	}
+
+	function rowSurfaceClass(status: ReturnType<typeof getPartySettlementStatus>): string {
+		switch (status) {
+			case 'settled':
+				return 'bg-success-container/25 hover:bg-success-container/40';
+			case 'overpaid-advance':
+				return 'bg-warning-container/20 hover:bg-warning-container/35';
+			default:
+				return 'hover:bg-surface-container-low';
+		}
+	}
 
 	onMount(() => {
 		void load();
@@ -227,11 +272,22 @@
 			entryError = res.error.message;
 			return;
 		}
-		entryOpen = false;
-		successMessage =
+		const outcome = previewPaymentOutcome(
+			entryTarget.currentBalanceMinor,
+			amountMinor,
+			direction === 'in' ? 'receive' : 'pay',
+			mode
+		);
+		const actionText =
 			direction === 'in'
-				? `Received ₹${formatMinorUnits(amountMinor)} from ${entryTarget.party.name} (${entryMethod}).`
-				: `Paid ₹${formatMinorUnits(amountMinor)} to ${entryTarget.party.name} (${entryMethod}).`;
+				? `Received ₹${formatMinorUnits(amountMinor)} from ${entryTarget.party.name} (${entryMethod})`
+				: `Paid ₹${formatMinorUnits(amountMinor)} to ${entryTarget.party.name} (${entryMethod})`;
+		entryOpen = false;
+		successMessage = outcome.willSettle
+			? `${actionText} — Account is now Settled (₹0.00).`
+			: outcome.willOverpay
+				? `${actionText} — Recorded as ${advanceTerm(outcome.nextBalanceMinor)} (₹${formatMinorUnits(Math.abs(outcome.nextBalanceMinor))}).`
+				: `${actionText} — Remaining due: ₹${formatMinorUnits(Math.abs(outcome.nextBalanceMinor))}.`;
 		await load();
 	}
 
@@ -257,7 +313,6 @@
 	<title>{pageTitle} · SVP</title>
 </svelte:head>
 
-<AppShell title={pageTitle} subtitle={pageSubtitle} {currentPath}>
 	<div class="flex flex-col gap-gutter-lg">
 		<!-- Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -341,15 +396,28 @@
 				<p class="tabular-mono mt-1 text-mono-lg font-semibold text-primary">
 					{summary.pendingCount}
 				</p>
-				<p class="mt-0.5 text-label-sm text-on-surface-variant">With non-zero running balance</p>
+				<p class="mt-0.5 text-label-sm text-on-surface-variant">
+					{mode === 'all' ? `${summary.totalAccounts} total accounts` : 'With pending due balance'}
+				</p>
 			</article>
 			<article class="rounded-card border border-outline-variant bg-surface p-gutter-md">
-				<p class="text-label-sm font-semibold text-on-surface-variant uppercase">Total Accounts</p>
-				<p class="tabular-mono mt-1 text-mono-lg font-semibold text-on-surface">
-					{summary.totalParties}
+				<p class="text-label-sm font-semibold text-on-surface-variant uppercase">Settled Accounts</p>
+				<p class="tabular-mono mt-1 text-mono-lg font-semibold text-success">
+					{summary.settledCount}
 				</p>
-				<p class="mt-0.5 text-label-sm text-on-surface-variant">{summary.settledCount} settled (₹0.00)</p>
+				<p class="mt-0.5 text-label-sm text-on-surface-variant">{settledNotes}</p>
 			</article>
+			{#if mode !== 'all'}
+				<article class="rounded-card border border-outline-variant bg-surface p-gutter-md">
+					<p class="text-label-sm font-semibold text-on-surface-variant uppercase">Total Accounts</p>
+					<p class="tabular-mono mt-1 text-mono-lg font-semibold text-on-surface">
+						{summary.totalAccounts}
+					</p>
+					<p class="mt-0.5 text-label-sm text-on-surface-variant">
+						{summary.pendingCount} due · {summary.settledCount} settled
+					</p>
+				</article>
+			{/if}
 		</section>
 
 		<!-- Search & Status Filter Bar -->
@@ -372,9 +440,9 @@
 				aria-label="Filter by balance status"
 			>
 				{#each [
-					{ id: 'all', label: 'All' },
-					{ id: 'pending', label: 'Pending Balance' },
-					{ id: 'settled', label: 'Settled' }
+					{ id: 'all', label: `All (${summary.totalAccounts})` },
+					{ id: 'pending', label: `Pending Balance (${summary.pendingCount})` },
+					{ id: 'settled', label: `Settled (${summary.settledCount})` }
 				] as f (f.id)}
 					<button
 						type="button"
@@ -415,7 +483,8 @@
 						{:else}
 							{#each visibleParties as row (row.party.id)}
 								{@const bal = row.currentBalanceMinor}
-								<tr class="hover:bg-surface-container-low">
+								{@const status = getPartySettlementStatus(row, mode)}
+								<tr class={rowSurfaceClass(status)}>
 									<td class="px-gutter-md py-gutter-sm">
 										<div class="text-body-md font-semibold text-on-surface">{row.party.name}</div>
 										<div class="tabular-mono text-mono-sm text-on-surface-variant">
@@ -428,27 +497,45 @@
 										</Badge>
 									</td>
 									<td class="tabular-mono px-gutter-md py-gutter-sm text-right text-mono-sm text-on-surface">
-										₹{formatMinorUnits(row.totalDebitMinor)}
+										<div>₹{formatMinorUnits(row.totalDebitMinor)}</div>
+										{#if row.party.openingBalanceMinor > 0}
+											<div class="text-label-sm text-on-surface-variant">
+												Opening: ₹{formatMinorUnits(row.party.openingBalanceMinor)}
+											</div>
+										{/if}
 									</td>
 									<td class="tabular-mono px-gutter-md py-gutter-sm text-right text-mono-sm text-on-surface">
-										₹{formatMinorUnits(row.totalCreditMinor)}
+										<div>₹{formatMinorUnits(row.totalCreditMinor)}</div>
+										{#if row.party.openingBalanceMinor < 0}
+											<div class="text-label-sm text-on-surface-variant">
+												Opening: ₹{formatMinorUnits(Math.abs(row.party.openingBalanceMinor))}
+											</div>
+										{/if}
 									</td>
 									<td class="px-gutter-md py-gutter-sm text-right">
-										{#if bal > 0}
+										{#if status === 'settled'}
+											<span class="inline-flex items-center gap-1 rounded-sm border border-success/30 bg-success/12 px-2 py-0.5 tabular-mono text-label-sm font-semibold text-success">
+												<CheckCircle2 class="size-3" aria-hidden="true" />
+												Settled · ₹0.00
+											</span>
+										{:else if status === 'no-activity'}
+											<span class="inline-flex items-center gap-1 rounded-sm border border-outline-variant bg-surface-container px-2 py-0.5 tabular-mono text-label-sm font-semibold text-on-surface-variant">
+												No Activity · ₹0.00
+											</span>
+										{:else if status === 'overpaid-advance'}
+											<span class="inline-flex items-center gap-1 rounded-sm border border-warning/30 bg-warning-container px-2 py-0.5 tabular-mono text-label-sm font-semibold text-on-warning-container">
+												{advanceTerm(bal)} (₹{formatMinorUnits(Math.abs(bal))})
+											</span>
+										{:else if bal > 0}
 											<div class="tabular-mono text-mono-md font-semibold text-success">
 												₹{formatMinorUnits(bal)}
 											</div>
 											<div class="text-label-sm text-on-surface-variant">Receivable</div>
-										{:else if bal < 0}
+										{:else}
 											<div class="tabular-mono text-mono-md font-semibold text-error">
 												₹{formatMinorUnits(Math.abs(bal))}
 											</div>
 											<div class="text-label-sm text-on-surface-variant">Payable</div>
-										{:else}
-											<div class="tabular-mono text-mono-md font-semibold text-on-surface-variant">
-												₹0.00
-											</div>
-											<div class="text-label-sm text-on-surface-variant">Settled</div>
 										{/if}
 									</td>
 									<td class="px-gutter-md py-gutter-sm text-right">
@@ -458,10 +545,12 @@
 													type="button"
 													size="sm"
 													variant="outline"
-													class="rounded-sm"
+													class="rounded-sm {status === 'settled' ? 'text-on-surface-variant hover:text-on-surface' : ''}"
+													title={status === 'settled' ? 'Account is settled — click only to record an advance credit' : undefined}
 													onclick={() => openEntryDialog(row, 'payment_in')}
 												>
-													<ArrowDownLeft class="size-3.5 text-success" /> Receive
+													<ArrowDownLeft class="size-3.5 {status === 'settled' ? 'text-on-surface-variant' : 'text-success'}" />
+													{status === 'settled' ? 'Advance' : 'Receive'}
 												</Button>
 											{/if}
 											{#if mode === 'creditors' || (mode === 'all' && (row.party.partyType !== 'customer' || bal < 0))}
@@ -478,10 +567,12 @@
 													type="button"
 													size="sm"
 													variant="outline"
-													class="rounded-sm"
+													class="rounded-sm {status === 'settled' ? 'text-on-surface-variant hover:text-on-surface' : ''}"
+													title={status === 'settled' ? 'Account is settled — click only to record an advance payment' : undefined}
 													onclick={() => openEntryDialog(row, 'payment_out')}
 												>
-													<ArrowUpRight class="size-3.5 text-error" /> Pay
+													<ArrowUpRight class="size-3.5 {status === 'settled' ? 'text-on-surface-variant' : 'text-error'}" />
+													{status === 'settled' ? 'Advance' : 'Pay'}
 												</Button>
 											{/if}
 											<Button
@@ -608,6 +699,24 @@
 							{entryError}
 						</div>
 					{/if}
+					{#if entryCurrentStatus === 'settled'}
+						<div class="flex items-center gap-1.5 rounded-sm border border-success/30 bg-success/12 px-gutter-sm py-1.5 text-label-sm font-semibold text-success">
+							<CheckCircle2 class="size-3.5" aria-hidden="true" />
+							Already Settled (₹0.00)
+						</div>
+					{:else if entryCurrentStatus === 'no-activity'}
+						<div class="rounded-sm border border-outline-variant bg-surface-container-low px-gutter-sm py-1.5 text-label-sm font-semibold text-on-surface-variant">
+							No Activity (₹0.00)
+						</div>
+					{:else if entryCurrentStatus === 'overpaid-advance'}
+						<div class="rounded-sm border border-warning/30 bg-warning-container px-gutter-sm py-1.5 tabular-mono text-label-sm font-semibold text-on-warning-container">
+							{advanceTerm(entryTarget.currentBalanceMinor)}: ₹{formatMinorUnits(Math.abs(entryTarget.currentBalanceMinor))}
+						</div>
+					{:else}
+						<div class="rounded-sm border border-outline-variant bg-surface-container-low px-gutter-sm py-1.5 tabular-mono text-label-sm font-semibold text-on-surface">
+							Current Due: ₹{formatMinorUnits(Math.abs(entryTarget.currentBalanceMinor))}
+						</div>
+					{/if}
 					<div class="space-y-gutter-xs">
 						<Label for="entry-amount">Amount (₹)</Label>
 						<Input
@@ -619,6 +728,24 @@
 							required
 						/>
 					</div>
+					{#if entryPreview}
+						<div
+							class="rounded-sm border px-gutter-sm py-2 text-body-sm {entryPreview.willSettle
+								? 'border-success/30 bg-success-container text-on-success-container'
+								: entryPreview.willOverpay
+									? 'border-warning bg-warning-container text-on-warning-container'
+									: 'border-outline-variant bg-surface-container-low text-on-surface'}"
+						>
+							<div class="text-label-sm font-semibold uppercase">Balance After Posting</div>
+							<div class="tabular-mono font-semibold">
+								{#if entryPreview.willSettle}
+									₹0.00 · Account will be Fully Settled
+								{:else}
+									{entryPreview.label}
+								{/if}
+							</div>
+						</div>
+					{/if}
 					{#if entryKind === 'supplier_bill'}
 						<div class="space-y-gutter-xs">
 							<Label for="entry-ref">Supplier Invoice / Bill Reference</Label>
@@ -678,6 +805,59 @@
 					</div>
 				</DialogHeader>
 
+				{@const stmtStatus = getPartySettlementStatus(statementTarget, mode)}
+				<div class="grid grid-cols-2 gap-gutter-sm rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm sm:grid-cols-4">
+					<div>
+						<div class="text-label-sm font-semibold text-on-surface-variant uppercase">Opening Balance</div>
+						<div class="tabular-mono text-mono-sm font-semibold text-on-surface">
+							{#if statementTarget.party.openingBalanceMinor > 0}
+								Dr ₹{formatMinorUnits(statementTarget.party.openingBalanceMinor)}
+							{:else if statementTarget.party.openingBalanceMinor < 0}
+								Cr ₹{formatMinorUnits(Math.abs(statementTarget.party.openingBalanceMinor))}
+							{:else}
+								₹0.00
+							{/if}
+						</div>
+					</div>
+					<div>
+						<div class="text-label-sm font-semibold text-on-surface-variant uppercase">Total Dr</div>
+						<div class="tabular-mono text-mono-sm font-semibold text-on-surface">
+							₹{formatMinorUnits(statementTarget.totalDebitMinor)}
+						</div>
+					</div>
+					<div>
+						<div class="text-label-sm font-semibold text-on-surface-variant uppercase">Total Cr</div>
+						<div class="tabular-mono text-mono-sm font-semibold text-on-surface">
+							₹{formatMinorUnits(statementTarget.totalCreditMinor)}
+						</div>
+					</div>
+					<div class="sm:text-right">
+						<div class="text-label-sm font-semibold text-on-surface-variant uppercase">Closing Status</div>
+						{#if stmtStatus === 'settled'}
+							<span class="mt-0.5 inline-flex items-center gap-1 rounded-sm border border-success/30 bg-success/12 px-2 py-0.5 tabular-mono text-label-sm font-semibold text-success">
+								<CheckCircle2 class="size-3" aria-hidden="true" />
+								Settled · ₹0.00
+							</span>
+						{:else if stmtStatus === 'no-activity'}
+							<span class="mt-0.5 inline-flex items-center gap-1 rounded-sm border border-outline-variant bg-surface-container px-2 py-0.5 tabular-mono text-label-sm font-semibold text-on-surface-variant">
+								No Activity · ₹0.00
+							</span>
+						{:else if stmtStatus === 'overpaid-advance'}
+							<span class="mt-0.5 inline-flex items-center gap-1 rounded-sm border border-warning/30 bg-warning-container px-2 py-0.5 tabular-mono text-label-sm font-semibold text-on-warning-container">
+								{advanceTerm(statementTarget.currentBalanceMinor)} (₹{formatMinorUnits(Math.abs(statementTarget.currentBalanceMinor))})
+							</span>
+						{:else if statementTarget.currentBalanceMinor > 0}
+							<div class="tabular-mono text-mono-sm font-semibold text-success">
+								Dr ₹{formatMinorUnits(statementTarget.currentBalanceMinor)}
+							</div>
+						{:else}
+							<div class="tabular-mono text-mono-sm font-semibold text-error">
+								Cr ₹{formatMinorUnits(Math.abs(statementTarget.currentBalanceMinor))}
+							</div>
+						{/if}
+					</div>
+				</div>
+
 				<div class="overflow-x-auto rounded-sm border border-outline-variant">
 					<table class="w-full border-collapse text-left text-body-sm">
 						<thead class="border-b border-outline-variant bg-surface-container-low">
@@ -722,7 +902,13 @@
 											{entry.creditMinor > 0 ? `₹${formatMinorUnits(entry.creditMinor)}` : '—'}
 										</td>
 										<td class="tabular-mono px-gutter-sm py-2 text-right text-mono-sm font-semibold {entry.runningBalanceMinor >= 0 ? 'text-success' : 'text-error'}">
-											{entry.runningBalanceMinor < 0 ? '-' : ''}₹{formatMinorUnits(Math.abs(entry.runningBalanceMinor))}
+											{#if entry.runningBalanceMinor === 0}
+												<span class="inline-flex items-center gap-1 rounded-sm border border-success/30 bg-success/12 px-1.5 py-0.5 text-label-sm text-success">
+													Settled
+												</span>
+											{:else}
+												{entry.runningBalanceMinor < 0 ? '-' : ''}₹{formatMinorUnits(Math.abs(entry.runningBalanceMinor))}
+											{/if}
 										</td>
 									</tr>
 								{/each}
@@ -733,4 +919,4 @@
 			{/if}
 		</DialogContent>
 	</Dialog>
-</AppShell>
+

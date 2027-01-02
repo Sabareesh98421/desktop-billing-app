@@ -126,3 +126,36 @@ export function clearImportBatch(): {
 } {
 	return { files: [], rows: [] };
 }
+
+/** True when any extracted rows remain uncommitted in the import buffer. */
+export function hasUncommittedImportRows(rows: readonly ExtractedImportRow[]): boolean {
+	return rows.length > 0;
+}
+
+/** Count uncommitted rows belonging to a specific uploaded file. */
+export function countUncommittedRowsForFile(
+	rows: readonly ExtractedImportRow[],
+	fileId: string
+): number {
+	return rows.filter((r) => r.sourceFile === fileId).length;
+}
+
+/**
+ * Remove committed rows and any file with zero remaining uncommitted rows.
+ * Preserves everything untouched when nothing committed.
+ */
+export function pruneCommittedRows(
+	files: readonly UploadedImportFile[],
+	rows: readonly ExtractedImportRow[],
+	committedRowIds: ReadonlySet<string>
+): { files: UploadedImportFile[]; rows: ExtractedImportRow[] } {
+	if (committedRowIds.size === 0) {
+		return { files: [...files], rows: [...rows] };
+	}
+	const remainingRows = rows.filter((r) => !committedRowIds.has(r.id));
+	const filesWithRemainingRows = new Set(remainingRows.map((r) => r.sourceFile));
+	return {
+		files: files.filter((f) => filesWithRemainingRows.has(f.id)),
+		rows: remainingRows
+	};
+}

@@ -4,13 +4,24 @@ import { formatMinorUnits } from '../inventory/presentation';
 
 export type PartyLedgerMode = 'creditors' | 'debtors' | 'all';
 export type PartyBalanceFilter = 'all' | 'pending' | 'settled';
+export type PartySettlementStatus = 'settled' | 'no-activity' | 'due' | 'overpaid-advance';
+
+export interface PaymentOutcomePreview {
+	nextBalanceMinor: MinorUnits;
+	willSettle: boolean;
+	willOverpay: boolean;
+	label: string;
+}
 
 export interface PartyLedgerSummary {
 	totalParties: number;
+	totalAccounts: number;
 	totalReceivableMinor: MinorUnits;
 	totalPayableMinor: MinorUnits;
 	pendingCount: number;
 	settledCount: number;
+	noActivityCount: number;
+	overpaidCount: number;
 }
 
 /** Parse a user-entered rupee string (e.g., "1250.50") into exact integer paise (no floats). */
@@ -23,20 +34,37 @@ export function parseRupeesInputToMinor(raw: string): MinorUnits | null {
 	return Number.isSafeInteger(minor) ? minor : null;
 }
 
-export function belongsToMode(item: PartyBalance, mode: PartyLedgerMode): boolean {
-	if (mode === 'all') return true;
-	if (mode === 'creditors') {
-		return (
-			item.party.partyType === 'supplier' ||
-			item.party.partyType === 'both' ||
-			item.currentBalanceMinor < 0
-		);
+export function getPartySettlementStatus(
+	item: PartyBalance,
+	mode: PartyLedgerMode
+): PartySettlementStatus {
+	if (item.currentBalanceMinor === 0) {
+		const isFresh =
+			item.party.openingBalanceMinor === 0 &&
+			item.totalDebitMinor === 0 &&
+			item.totalCreditMinor === 0 &&
+			!item.lastActivityAt;
+		return isFresh ? 'no-activity' : 'settled';
 	}
-	return (
-		item.party.partyType === 'customer' ||
-		item.party.partyType === 'both' ||
-		item.currentBalanceMinor > 0
-	);
+	switch (mode) {
+		case 'debtors':
+			return item.currentBalanceMinor > 0 ? 'due' : 'overpaid-advance';
+		case 'creditors':
+			return item.currentBalanceMinor < 0 ? 'due' : 'overpaid-advance';
+		case 'all':
+			return 'due';
+	}
+}
+
+export function belongsToMode(item: PartyBalance, mode: PartyLedgerMode): boolean {
+	switch (mode) {
+		case 'all':
+			return true;
+		case 'creditors':
+			return item.party.partyType === 'supplier' || item.party.partyType === 'both';
+		case 'debtors':
+			return item.party.partyType === 'customer' || item.party.partyType === 'both';
+	}
 }
 
 export function filterPartyBalances(
@@ -49,15 +77,15 @@ export function filterPartyBalances(
 	return items
 		.filter((item) => belongsToMode(item, mode))
 		.filter((item) => {
-			if (statusFilter === 'pending') {
-				if (mode === 'creditors') return item.currentBalanceMinor < 0;
-				if (mode === 'debtors') return item.currentBalanceMinor > 0;
-				return item.currentBalanceMinor !== 0;
+			const status = getPartySettlementStatus(item, mode);
+			switch (statusFilter) {
+				case 'pending':
+					return status === 'due';
+				case 'settled':
+					return status === 'settled';
+				case 'all':
+					return true;
 			}
-			if (statusFilter === 'settled') {
-				return item.currentBalanceMinor === 0;
-			}
-			return true;
 		})
 		.filter((item) => {
 			if (!q) return true;
@@ -78,6 +106,8 @@ export function summarizePartyBalances(
 	let totalPayableMinor = 0;
 	let pendingCount = 0;
 	let settledCount = 0;
+	let noActivityCount = 0;
+	let overpaidCount = 0;
 
 	for (const item of scoped) {
 		if (item.currentBalanceMinor > 0) {
@@ -85,16 +115,99 @@ export function summarizePartyBalances(
 		} else if (item.currentBalanceMinor < 0) {
 			totalPayableMinor += Math.abs(item.currentBalanceMinor);
 		}
-		if (item.currentBalanceMinor === 0) settledCount += 1;
-		else pendingCount += 1;
+		switch (getPartySettlementStatus(item, mode)) {
+			case 'due':
+				pendingCount += 1;
+				break;
+			case 'settled':
+				settledCount += 1;
+				break;
+			case 'no-activity':
+				noActivityCount += 1;
+				break;
+			case 'overpaid-advance':
+				overpaidCount += 1;
+				break;
+		}
 	}
 
 	return {
 		totalParties: scoped.length,
+		totalAccounts: scoped.length,
 		totalReceivableMinor,
 		totalPayableMinor,
 		pendingCount,
-		settledCount
+		settledCount,
+		noActivityCount,
+		overpaidCount
+	};
+}
+
+export function previewPaymentOutcome(
+	currentBalanceMinor: MinorUnits,
+	amountMinor: MinorUnits,
+	direction: 'receive' | 'pay',
+	mode: PartyLedgerMode
+): PaymentOutcomePreview {
+	if (amountMinor <= 0) {
+		return {
+			nextBalanceMinor: currentBalanceMinor,
+			willSettle: false,
+			willOverpay: false,
+			label:
+				currentBalanceMinor === 0
+					? 'Already Settled (₹0.00)'
+					: `Current balance: ₹${formatMinorUnits(Math.abs(currentBalanceMinor))}`
+		};
+	}
+
+	const nextBalanceMinor =
+		direction === 'receive'
+			? currentBalanceMinor - amountMinor
+			: currentBalanceMinor + amountMinor;
+
+	if (nextBalanceMinor === 0) {
+		return {
+			nextBalanceMinor: 0,
+			willSettle: true,
+			willOverpay: false,
+			label: 'Account will be Fully Settled (₹0.00)'
+		};
+	}
+
+	const advanceTerm =
+		mode === 'creditors' || (mode === 'all' && direction === 'pay')
+			? 'Advance Paid'
+			: 'Advance Credit';
+	const willOverpay =
+		mode === 'creditors'
+			? nextBalanceMinor > 0
+			: mode === 'debtors'
+				? nextBalanceMinor < 0
+				: direction === 'receive'
+					? nextBalanceMinor < 0
+					: nextBalanceMinor > 0;
+
+	if (willOverpay) {
+		const crossedZero =
+			(advanceTerm === 'Advance Credit' && currentBalanceMinor > 0) ||
+			(advanceTerm === 'Advance Paid' && currentBalanceMinor < 0);
+		const amt = formatMinorUnits(Math.abs(nextBalanceMinor));
+		return {
+			nextBalanceMinor,
+			willSettle: false,
+			willOverpay: true,
+			label: crossedZero
+				? `Exceeds due by ₹${amt} — will record as ${advanceTerm}`
+				: `Will record as ${advanceTerm} (₹${amt})`
+		};
+	}
+
+	return {
+		nextBalanceMinor,
+		willSettle: false,
+		willOverpay: false,
+		label: `Remaining due: ₹${formatMinorUnits(Math.abs(nextBalanceMinor))}`
 	};
 }
 

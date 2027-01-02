@@ -8,6 +8,8 @@ use crate::error::{AppError, AppResult};
 const MAX_RATE_BPS: i64 = 10_000;
 const FULL_SHARE_BPS: i64 = 10_000;
 const MAX_SLABS: usize = 20;
+const MAX_PHONE_CHARS: usize = 32;
+const MAX_ADDRESS_CHARS: usize = 240;
 const ALLOWED_FORMULA_VARS: &[&str] = &[
     "taxable_amount",
     "unit_price",
@@ -20,10 +22,12 @@ const ALLOWED_FORMULA_VARS: &[&str] = &[
 pub fn default_tax_settings() -> TaxSettings {
     TaxSettings {
         company_name: "My Business".to_string(),
+        phone: String::new(),
+        address: String::new(),
         home_state: "Tamil Nadu (33)".to_string(),
         gstin: String::new(),
         pricing_mode: TaxPricingMode::Exclusive,
-        gst_scope: GstScope::PerProduct,
+        gst_scope: GstScope::WholeBill,
         split_mode: GstSplitMode::Equal,
         sgst_share_bps: 5_000,
         cgst_share_bps: 5_000,
@@ -95,6 +99,8 @@ pub async fn get_tax_settings(db: &DbPool) -> AppResult<TaxSettings> {
 
 pub async fn save_tax_settings(db: &DbPool, mut input: TaxSettings) -> AppResult<TaxSettings> {
     input.company_name = input.company_name.trim().to_string();
+    input.phone = input.phone.trim().to_string();
+    input.address = input.address.trim().to_string();
     input.home_state = input.home_state.trim().to_string();
     input.gstin = input.gstin.trim().to_ascii_uppercase();
     input.sgst_formula = input.sgst_formula.trim().to_string();
@@ -255,6 +261,16 @@ fn validate_tax_settings(settings: &TaxSettings) -> AppResult<()> {
     if settings.company_name.is_empty() || settings.company_name.chars().count() > 160 {
         return Err(AppError::Validation(
             "Company name must be between 1 and 160 characters".to_string(),
+        ));
+    }
+    if settings.phone.chars().count() > MAX_PHONE_CHARS {
+        return Err(AppError::Validation(
+            "Shop phone number cannot exceed 32 characters".to_string(),
+        ));
+    }
+    if settings.address.chars().count() > MAX_ADDRESS_CHARS {
+        return Err(AppError::Validation(
+            "Shop address cannot exceed 240 characters".to_string(),
         ));
     }
     if settings.home_state.is_empty() || settings.home_state.chars().count() > 80 {

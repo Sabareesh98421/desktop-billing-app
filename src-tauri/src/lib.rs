@@ -42,6 +42,7 @@ pub fn run() {
         .manage(AppState {
             db: pool,
             db_path: cfg.database.sqlite_path.clone(),
+            guard: services::request_guard::RequestGuard::new(),
         })
         .invoke_handler(tauri::generate_handler![
             commands::health_check,
@@ -68,6 +69,7 @@ pub fn run() {
             commands::check_local_ai_environment,
             commands::pull_ollama_model,
             commands::generate_local_ai_insight,
+            commands::run_readonly_agent_query,
             commands::extract_image_text,
             commands::auth_status,
             commands::login_with_otp,

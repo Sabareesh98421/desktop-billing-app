@@ -1,9 +1,11 @@
 import { transport, type TransportClient } from '../../adapters';
 import type { AuthSession, AuthStatus, AuthUser, IssuedOtp, NewUser } from '../../domain';
 import type { Result } from '../../errors';
+import { queryCache } from '../../state/cache.svelte';
 
 export function getAuthStatus(client: TransportClient = transport): Promise<Result<AuthStatus>> {
-	return client.call<AuthStatus>('auth_status');
+	if (client !== transport) return client.call<AuthStatus>('auth_status');
+	return queryCache.getOrFetch('authStatus', () => client.call<AuthStatus>('auth_status'));
 }
 
 export function loginWithOtp(
@@ -11,11 +13,19 @@ export function loginWithOtp(
 	otp: string,
 	client: TransportClient = transport
 ): Promise<Result<AuthSession>> {
-	return client.call<AuthSession>('login_with_otp', { mobile, otp });
+	if (client !== transport) return client.call<AuthSession>('login_with_otp', { mobile, otp });
+	return queryCache.runMutation(
+		'login_with_otp',
+		() => client.call<AuthSession>('login_with_otp', { mobile, otp }),
+		{ invalidate: ['authStatus'] }
+	);
 }
 
 export function logout(client: TransportClient = transport): Promise<Result<void>> {
-	return client.call<void>('logout');
+	if (client !== transport) return client.call<void>('logout');
+	return queryCache.runMutation('logout', () => client.call<void>('logout'), {
+		invalidate: ['authStatus']
+	});
 }
 
 export function listUsers(client: TransportClient = transport): Promise<Result<AuthUser[]>> {

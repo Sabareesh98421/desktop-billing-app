@@ -2,8 +2,8 @@ use desktop_billing_app_lib::{
     config::{DatabaseConfig, DbDriver},
     db::{sqlite::connect_sqlite_readonly, DbPool},
     domain::{
-        GstSlab, InvoiceStatus, InvoiceTaxMode, NewInvoice, NewInvoiceLine, NewParty, NewProduct,
-        PartyType,
+        GstScope, GstSlab, InvoiceStatus, InvoiceTaxMode, NewInvoice, NewInvoiceLine, NewParty,
+        NewProduct, PartyType,
     },
     error::AppError,
     services::{
@@ -35,8 +35,10 @@ async fn temp_file_db() -> (DbPool, String, std::path::PathBuf) {
 async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversal_and_readonly() {
     let (db, db_url, dir) = temp_file_db().await;
 
-    // 1. Settings: load defaults, customize store & add 15% slab, reject bad GSTIN / formula injection
+    // 1. Settings: load defaults, switch to PerProduct for mixed-slab test, add 15% slab, reject bad GSTIN / formula injection
     let mut settings = get_tax_settings(&db).await.expect("default settings");
+    assert_eq!(settings.gst_scope, GstScope::WholeBill);
+    settings.gst_scope = GstScope::PerProduct;
     settings.company_name = "Sri Murugan Medicals".to_string();
     settings.gstin = "33AABCU9603R1ZM".to_string();
     settings.slabs.push(GstSlab {
@@ -67,8 +69,10 @@ async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversa
             name: "Nitrile Gloves".to_string(),
             unit: "box".to_string(),
             unit_price_minor: 50_000, // ₹500.00
+            cost_price_minor: 0,
             tax_rate_bps: 1_800,      // 18%
             reorder_level: 3,
+            ..Default::default()
         },
     )
     .await
@@ -82,8 +86,10 @@ async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversa
             name: "Surgical Mask".to_string(),
             unit: "pack".to_string(),
             unit_price_minor: 20_000, // ₹200.00
+            cost_price_minor: 0,
             tax_rate_bps: 500,        // 5%
             reorder_level: 2,
+            ..Default::default()
         },
     )
     .await
@@ -97,8 +103,10 @@ async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversa
                 name: "Dup".to_string(),
                 unit: "box".to_string(),
                 unit_price_minor: 100,
+                cost_price_minor: 0,
                 tax_rate_bps: 0,
                 reorder_level: 0,
+                ..Default::default()
             }
         )
         .await,

@@ -18,6 +18,7 @@
 	} from '$lib/components/ui/dialog';
 	import type { Invoice, TaxSettings } from '$lib/domain';
 	import { tryAsync } from '$lib/errors';
+	import { reportTransportFailure } from '$lib/state/health.svelte';
 	import { formatMinorUnits, formatTaxRate } from '../inventory/presentation';
 	import { getActiveBrandLogoSrc } from './brand-logo';
 	import {
@@ -100,12 +101,17 @@
 		loadingPrinters = true;
 		const res = await listSystemPrinters();
 		loadingPrinters = false;
-		if (res.ok) {
-			printers = res.data;
-			if (!selectedPrinter) {
-				const def = printers.find((p) => p.isDefault);
-				if (def) selectedPrinter = def.name;
+		if (!res.ok) {
+			if (res.error.code === 'TAURI_UNAVAILABLE') {
+				reportTransportFailure(res.error);
 			}
+			feedback = res.error.message;
+			return;
+		}
+		printers = res.data;
+		if (!selectedPrinter) {
+			const def = printers.find((p) => p.isDefault);
+			if (def) selectedPrinter = def.name;
 		}
 	}
 
@@ -163,9 +169,11 @@
 
 	function handleDownloadPdf() {
 		if (!invoice) return;
-		const pdfBytes = buildInvoicePdfBytes(docContext());
-		const ok = downloadBlobFile(pdfBytes, `${invoiceNumber}.pdf`, 'application/pdf');
-		feedback = ok ? `Saved ${invoiceNumber}.pdf offline.` : 'Could not save PDF file.';
+		const sizeSuffix = paperFormat === 'a4' ? 'a4' : 'a5';
+		const filename = `${invoiceNumber}-${sizeSuffix}.pdf`;
+		const pdfBytes = buildInvoicePdfBytes(docContext(), paperFormat);
+		const ok = downloadBlobFile(pdfBytes, filename, 'application/pdf');
+		feedback = ok ? `Saved ${filename} offline.` : 'Could not save PDF file.';
 	}
 
 	function handleDownloadEbillHtml() {
@@ -342,6 +350,12 @@
 							<h3 class="font-heading text-headline-md font-bold text-primary">
 								{taxSettings.companyName.trim() || 'SVP'}
 							</h3>
+							{#if taxSettings.address?.trim()}
+								<p class="text-body-sm text-on-surface-variant">{taxSettings.address.trim()}</p>
+							{/if}
+							{#if taxSettings.phone?.trim()}
+								<p class="tabular-mono text-mono-sm text-on-surface-variant">Ph: {taxSettings.phone.trim()}</p>
+							{/if}
 							{#if taxSettings.gstin}
 								<p class="tabular-mono text-mono-sm text-on-surface-variant">GSTIN: {taxSettings.gstin}</p>
 							{/if}

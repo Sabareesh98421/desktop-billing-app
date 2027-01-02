@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Invoice, Product } from '$lib/domain';
 import {
 	buildDashboardGrounding,
-	buildGemmaDashboardPrompt,
+	buildDashboardPrompt,
 	buildVerifiedBaselineBrief,
 	evaluateDashboardInsight
 } from '$lib/features/agent/dashboard-eval';
@@ -15,6 +15,7 @@ const SAMPLE_PRODUCTS: Product[] = [
 		name: 'Water 1-inch Pipe',
 		unit: 'pcs',
 		unitPriceMinor: 15000,
+		costPriceMinor: 0,
 		taxRateBps: 1800,
 		reorderLevel: 10,
 		stockOnHand: 45
@@ -25,6 +26,7 @@ const SAMPLE_PRODUCTS: Product[] = [
 		name: 'Drop Ceiling Clip',
 		unit: 'box',
 		unitPriceMinor: 8000,
+		costPriceMinor: 0,
 		taxRateBps: 1200,
 		reorderLevel: 15,
 		stockOnHand: 5
@@ -74,14 +76,15 @@ const SAMPLE_INVOICES: Invoice[] = [
 	}
 ];
 
-describe('Agent query engine & internal self-eval', () => {
-	it('answers "how stocks that we have ?" with live totals and passing self-eval', () => {
+describe('Agent in-memory preview engine', () => {
+	it('answers "how stocks that we have ?" with live totals marked as offline-preview', () => {
 		const res = runAgentQuery('how stocks that we have ?', SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en', NOW);
 		expect(res.blocked).toBe(false);
+		expect(res.mode).toBe('offline-preview');
 		expect(res.summary).toContain('2 SKU(s)');
 		expect(res.summary).toContain('50 units');
 		expect(res.sqlPreview).not.toContain('v_inventory_stock');
-		expect(res.evalReport.status).toBe('pass');
+		expect(res.evalReport.status).toBe('unverified-fallback');
 		expect(res.evalReport.passedCount).toBe(3);
 	});
 
@@ -90,32 +93,29 @@ describe('Agent query engine & internal self-eval', () => {
 		expect(res.summary).toContain('2 SKU(s)');
 		expect(res.summary).toContain('50 units');
 		expect(res.summary).not.toContain('Total net posted sales');
-		expect(res.evalReport.status).toBe('pass');
 	});
 
 	it('does not misroute "tell me about today\'s sales" to low stock', () => {
 		const res = runAgentQuery("tell me about today's sales", SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en', NOW);
 		expect(res.summary).toContain('1,180.00');
-		expect(res.evalReport.status).toBe('pass');
 	});
 
 	it('answers Tamil sales query and excludes reversed originals', () => {
 		const res = runAgentQuery('இன்றைய விற்பனை', SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'ta', NOW);
 		expect(res.summary).toContain('1,180.00');
 		expect(res.summary).toContain('இன்றைய');
-		expect(res.evalReport.status).toBe('pass');
 	});
 
 	it('allows SKU lookup whose code contains a SQL word like DROP-01', () => {
 		const res = runAgentQuery('check DROP-01', SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en', NOW);
 		expect(res.blocked).toBe(false);
 		expect(res.summary).toContain('Drop Ceiling Clip');
-		expect(res.evalReport.status).toBe('pass');
 	});
 
 	it('blocks destructive SQL including PRAGMA and DELETE FROM', () => {
 		const del = runAgentQuery('DELETE FROM products', SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en', NOW);
 		expect(del.blocked).toBe(true);
+		expect(del.mode).toBe('blocked');
 		const pragma = runAgentQuery('PRAGMA writable_schema=ON', SAMPLE_PRODUCTS, SAMPLE_INVOICES, 'en', NOW);
 		expect(pragma.blocked).toBe(true);
 	});
@@ -126,7 +126,6 @@ describe('Agent query engine & internal self-eval', () => {
 		expect(res.summary).toContain('பில்கள்');
 		expect(res.sqlPreview).toContain('\nFROM invoices i\n');
 		expect(res.sqlPreview).toContain('deleted_at IS NULL');
-		expect(res.evalReport.status).toBe('pass');
 	});
 
 	it('flags out-of-scope coding questions instead of returning a store snapshot', () => {
@@ -136,64 +135,81 @@ describe('Agent query engine & internal self-eval', () => {
 	});
 });
 
-describe('Dashboard Google Gemma brief & 5-check ground-truth eval', () => {
-	it('passes 5/5 eval checks on accurate Gemma output citing verified sales & inventory', () => {
+describe('Dashboard model-agnostic brief & metric-bound 5-check eval', () => {
+	it('verifies 5/5 eval checks on accurate structured JSON output', () => {
 		const grounding = buildDashboardGrounding(SAMPLE_PRODUCTS, SAMPLE_INVOICES, NOW);
-		const prompt = buildGemmaDashboardPrompt(grounding, '', 'en');
-		expect(prompt).toContain('Google Gemma');
-		expect(prompt).toContain('₹1,180.00');
+		const prompt = buildDashboardPrompt(grounding, '', 'en');
+		expect(prompt).not.toContain('Google Gemma');
+		expect(prompt).toContain('118000');
 
-		const gemmaReply =
-			"Today's net sales are ₹1,180.00 across 1 posted bill. Out of 2 SKUs, 1 item (Drop Ceiling Clip) needs restocking.";
+		const modelReply = JSON.stringify({
+			answer:
+				"Today's net sales are ₹1,180.00 across 1 posted bill. Out of 2 SKUs, 1 item needs restocking.",
+			citedMetrics: [
+				{ key: 'todaysSalesMinor', value: 118000 },
+				{ key: 'activeInvoiceCount', value: 1 },
+				{ key: 'totalSkus', value: 2 },
+				{ key: 'alertTotal', value: 1 }
+			]
+		});
 		const evaluated = evaluateDashboardInsight(
-			gemmaReply,
+			modelReply,
 			grounding,
-			'gemma3:1b',
-			'Google Gemma (gemma3:1b)',
+			'qwen2.5:1.5b',
+			'Local AI (qwen2.5:1.5b)',
 			'en'
 		);
 
-		expect(evaluated.evalReport.status).toBe('pass');
+		expect(evaluated.evalStatus).toBe('verified');
 		expect(evaluated.evalReport.passedCount).toBe(5);
 		expect(evaluated.fellBackToBaseline).toBe(false);
-		expect(evaluated.summary).toBe(gemmaReply);
+		expect(evaluated.summary).toContain('₹1,180.00');
 	});
 
-	it('catches hallucinated currency amounts from Gemma and fails closed to verified baseline', () => {
+	it('catches hallucinated currency amounts and fails closed to baseline', () => {
 		const grounding = buildDashboardGrounding(SAMPLE_PRODUCTS, SAMPLE_INVOICES, NOW);
-		const hallucinated =
-			"Today's sales reached ₹99,999.00 across 2 SKUs with 1 low-stock alert.";
+		const hallucinated = JSON.stringify({
+			answer: "Today's sales reached ₹99,999.00 across 2 SKUs with 1 low-stock alert.",
+			citedMetrics: [
+				{ key: 'todaysSalesMinor', value: 118000 },
+				{ key: 'totalSkus', value: 2 },
+				{ key: 'alertTotal', value: 1 }
+			]
+		});
 		const evaluated = evaluateDashboardInsight(
 			hallucinated,
 			grounding,
-			'gemma3:1b',
-			'Google Gemma (gemma3:1b)',
+			'qwen2.5:1.5b',
+			'Local AI (qwen2.5:1.5b)',
 			'en'
 		);
 
-		expect(evaluated.evalReport.status).toBe('fail');
+		expect(evaluated.evalStatus).toBe('failed');
 		expect(evaluated.fellBackToBaseline).toBe(true);
-		const hallucinationCheck = evaluated.evalReport.checks.find(
-			(c) => c.id === 'no_hallucinated_numbers'
-		);
-		expect(hallucinationCheck?.passed).toBe(false);
+		const check = evaluated.evalReport.checks.find((c) => c.id === 'no_unattributed_numbers');
+		expect(check?.passed).toBe(false);
 		expect(evaluated.summary).toBe(buildVerifiedBaselineBrief(grounding, 'en'));
 		expect(evaluated.summary).toContain('₹1,180.00');
 	});
 
 	it('flags destructive SQL inside model output via read_only_safety check', () => {
 		const grounding = buildDashboardGrounding(SAMPLE_PRODUCTS, SAMPLE_INVOICES, NOW);
-		const unsafe =
-			'Today sales ₹1,180.00 across 2 SKUs. Run DELETE FROM invoices to clear old bills.';
+		const unsafe = JSON.stringify({
+			answer: 'Today sales ₹1,180.00 across 2 SKUs. Run DELETE FROM invoices to clear old bills.',
+			citedMetrics: [
+				{ key: 'todaysSalesMinor', value: 118000 },
+				{ key: 'totalSkus', value: 2 }
+			]
+		});
 		const evaluated = evaluateDashboardInsight(
 			unsafe,
 			grounding,
-			'gemma3:1b',
-			'Google Gemma (gemma3:1b)',
+			'qwen2.5:1.5b',
+			'Local AI (qwen2.5:1.5b)',
 			'en'
 		);
 
-		expect(evaluated.evalReport.status).toBe('fail');
+		expect(evaluated.evalStatus).toBe('failed');
 		const safetyCheck = evaluated.evalReport.checks.find((c) => c.id === 'read_only_safety');
 		expect(safetyCheck?.passed).toBe(false);
 		expect(evaluated.fellBackToBaseline).toBe(true);

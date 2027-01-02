@@ -12,6 +12,8 @@
 	import {
 		PRODUCT_UNIT_GROUPS,
 		QUICK_UNIT_PICKS,
+		formatPriceMargin,
+		parseDecimalToMinor,
 		type FormErrors,
 		type ProductDraft,
 		type ProductField
@@ -41,6 +43,15 @@
 	function setOpen(next: boolean) {
 		if (!pending) open = next;
 	}
+
+	let marginLabel = $derived.by(() => {
+		const rawCost = (draft.costPrice ?? '').trim();
+		const costMinor = rawCost === '' ? 0 : parseDecimalToMinor(rawCost);
+		const sellMinor = parseDecimalToMinor(draft.unitPrice);
+		if (costMinor === null || sellMinor === null) return null;
+		return formatPriceMargin(costMinor, sellMinor);
+	});
+	let marginNegative = $derived(marginLabel?.includes('(-') ?? false);
 </script>
 
 <Dialog bind:open={getOpen, setOpen}>
@@ -107,12 +118,42 @@
 					</div>
 					{#if errors.unit}<p id="product-unit-error" class="text-label-sm text-error">{errors.unit}</p>{/if}
 				</div>
-				<div class="space-y-gutter-xs">
-					<Label for="product-price">Unit price</Label>
-					<Input id="product-price" class="tabular-mono rounded-sm" inputmode="decimal" placeholder="0.00" bind:value={draft.unitPrice} aria-invalid={!!errors.unitPrice} aria-describedby={errors.unitPrice ? 'product-price-error' : undefined} />
-					{#if errors.unitPrice}<p id="product-price-error" class="text-label-sm text-error">{errors.unitPrice}</p>{/if}
+				<div class="space-y-gutter-xs sm:col-span-2">
+					<div class="grid gap-gutter-md sm:grid-cols-2">
+						<div class="space-y-gutter-xs">
+							<Label for="product-cost-price">Purchase Price (₹)</Label>
+							<Input
+								id="product-cost-price"
+								class="tabular-mono rounded-sm"
+								inputmode="decimal"
+								placeholder="0.00"
+								bind:value={draft.costPrice}
+								aria-invalid={!!errors.costPrice}
+								aria-describedby={errors.costPrice ? 'product-cost-price-error' : undefined}
+							/>
+							{#if errors.costPrice}<p id="product-cost-price-error" class="text-label-sm text-error">{errors.costPrice}</p>{/if}
+						</div>
+						<div class="space-y-gutter-xs">
+							<Label for="product-price">Selling Price (₹)</Label>
+							<Input
+								id="product-price"
+								class="tabular-mono rounded-sm"
+								inputmode="decimal"
+								placeholder="0.00"
+								bind:value={draft.unitPrice}
+								aria-invalid={!!errors.unitPrice}
+								aria-describedby={errors.unitPrice ? 'product-price-error' : undefined}
+							/>
+							{#if errors.unitPrice}<p id="product-price-error" class="text-label-sm text-error">{errors.unitPrice}</p>{/if}
+						</div>
+					</div>
+					{#if marginLabel}
+						<p class="tabular-mono text-label-sm font-semibold {marginNegative ? 'text-error' : 'text-success'}">
+							{marginLabel}
+						</p>
+					{/if}
 				</div>
-				<div class="space-y-gutter-xs">
+				<div class="space-y-gutter-xs sm:col-span-2">
 					<Label for="product-tax">GST Slab / Tax rate (%)</Label>
 					<Input id="product-tax" class="tabular-mono rounded-sm" inputmode="decimal" bind:value={draft.taxRate} aria-invalid={!!errors.taxRate} aria-describedby={errors.taxRate ? 'product-tax-error' : undefined} />
 					<div class="flex flex-wrap gap-gutter-xs pt-gutter-xs">

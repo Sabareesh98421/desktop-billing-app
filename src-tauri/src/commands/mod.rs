@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use tauri::State;
 
 use crate::db::DbPool;
@@ -7,11 +9,39 @@ use crate::domain::{
     PartyBalance, Payment, Product, StockAdjustment, StockMovement, TaxSettings, UpdateProduct,
 };
 use crate::error::AppResult;
-use crate::services::{ai, auth, backup, billing, inventory, ocr, printer, settings};
+use crate::services::request_guard::{IdempotencyGuard, RateBucket, RequestGuard};
+use crate::services::{agent_sql, ai, auth, backup, billing, inventory, ocr, printer, settings};
+
+const IDEMPOTENCY_TTL: Duration = Duration::from_secs(30);
+const MAX_HEAVY_CONCURRENCY: usize = 2;
 
 pub struct AppState {
     pub db: DbPool,
     pub db_path: String,
+    pub guard: RequestGuard,
+}
+
+fn claim_write_idempotency<'a>(
+    guard: &'a RequestGuard,
+    command: &str,
+    idempotency_key: Option<&str>,
+) -> AppResult<Option<IdempotencyGuard<'a>>> {
+    match idempotency_key {
+        Some(key) => Ok(Some(guard.claim_idempotency(command, key, IDEMPOTENCY_TTL)?)),
+        None => Ok(None),
+    }
+}
+
+fn commit_if_ok<T>(result: &AppResult<T>, guard: Option<IdempotencyGuard<'_>>) {
+    if result.is_ok() {
+        if let Some(tok) = guard {
+            tok.commit();
+        }
+    }
+}
+
+fn normalized_mobile_key(mobile: &str) -> String {
+    auth::normalize_mobile(mobile).unwrap_or_else(|_| "invalid".to_string())
 }
 
 #[tauri::command]
@@ -29,18 +59,28 @@ pub async fn health_check(state: State<'_, AppState>) -> AppResult<HealthStatus>
 pub async fn create_product(
     state: State<'_, AppState>,
     input: NewProduct,
+    idempotency_key: Option<String>,
 ) -> AppResult<Product> {
+    state.guard.check_rate_limit(RateBucket::StandardWrite, "create_product")?;
     auth::ensure_authenticated(&state.db).await?;
-    inventory::create_product(&state.db, input).await
+    let idem = claim_write_idempotency(&state.guard, "create_product", idempotency_key.as_deref())?;
+    let res = inventory::create_product(&state.db, input).await;
+    commit_if_ok(&res, idem);
+    res
 }
 
 #[tauri::command]
 pub async fn update_product(
     state: State<'_, AppState>,
     input: UpdateProduct,
+    idempotency_key: Option<String>,
 ) -> AppResult<Product> {
+    state.guard.check_rate_limit(RateBucket::StandardWrite, "update_product")?;
     auth::ensure_authenticated(&state.db).await?;
-    inventory::update_product(&state.db, input).await
+    let idem = claim_write_idempotency(&state.guard, "update_product", idempotency_key.as_deref())?;
+    let res = inventory::update_product(&state.db, input).await;
+    commit_if_ok(&res, idem);
+    res
 }
 
 #[tauri::command]
@@ -65,15 +105,14 @@ pub async fn list_all_stock_movements(state: State<'_, AppState>) -> AppResult<V
 pub async fn adjust_stock(
     state: State<'_, AppState>,
     input: StockAdjustment,
+    idempotency_key: Option<String>,
 ) -> AppResult<Product> {
+    state.guard.check_rate_limit(RateBucket::StandardWrite, "adjust_stock")?;
     auth::ensure_authenticated(&state.db).await?;
-    inventory::adjust_stock(
-        &state.db,
-        &input.product_id,
-        input.quantity_delta,
-        &input.reason,
-    )
-    .await
+    let idem = claim_write_idempotency(&state.guard, "adjust_stock", idempotency_key.as_deref())?;
+    let res = inventory::adjust_stock_with_metadata(&state.db, input).await;
+    commit_if_ok(&res, idem);
+    res
 }
 
 #[tauri::command]
@@ -136,24 +175,45 @@ pub async fn list_all_ledger_entries(state: State<'_, AppState>) -> AppResult<Ve
 }
 
 #[tauri::command]
-pub async fn record_payment(state: State<'_, AppState>, input: NewPayment) -> AppResult<Payment> {
+pub async fn record_payment(
+    state: State<'_, AppState>,
+    input: NewPayment,
+    idempotency_key: Option<String>,
+) -> AppResult<Payment> {
+    state.guard.check_rate_limit(RateBucket::StandardWrite, "record_payment")?;
     auth::ensure_authenticated(&state.db).await?;
-    billing::record_payment(&state.db, input).await
+    let idem = claim_write_idempotency(&state.guard, "record_payment", idempotency_key.as_deref())?;
+    let res = billing::record_payment(&state.db, input).await;
+    commit_if_ok(&res, idem);
+    res
 }
 
 #[tauri::command]
 pub async fn record_supplier_bill(
     state: State<'_, AppState>,
     input: NewSupplierBill,
+    idempotency_key: Option<String>,
 ) -> AppResult<LedgerEntry> {
+    state.guard.check_rate_limit(RateBucket::StandardWrite, "record_supplier_bill")?;
     auth::ensure_authenticated(&state.db).await?;
-    billing::record_supplier_bill(&state.db, input).await
+    let idem = claim_write_idempotency(&state.guard, "record_supplier_bill", idempotency_key.as_deref())?;
+    let res = billing::record_supplier_bill(&state.db, input).await;
+    commit_if_ok(&res, idem);
+    res
 }
 
 #[tauri::command]
-pub async fn create_invoice(state: State<'_, AppState>, input: NewInvoice) -> AppResult<Invoice> {
+pub async fn create_invoice(
+    state: State<'_, AppState>,
+    input: NewInvoice,
+    idempotency_key: Option<String>,
+) -> AppResult<Invoice> {
+    state.guard.check_rate_limit(RateBucket::StandardWrite, "create_invoice")?;
     auth::ensure_authenticated(&state.db).await?;
-    billing::create_invoice(&state.db, input).await
+    let idem = claim_write_idempotency(&state.guard, "create_invoice", idempotency_key.as_deref())?;
+    let res = billing::create_invoice(&state.db, input).await;
+    commit_if_ok(&res, idem);
+    res
 }
 
 #[tauri::command]
@@ -165,8 +225,13 @@ pub async fn list_invoices(state: State<'_, AppState>) -> AppResult<Vec<Invoice>
 pub async fn reverse_invoice(
     state: State<'_, AppState>,
     invoice_id: String,
+    idempotency_key: Option<String>,
 ) -> AppResult<Invoice> {
-    billing::reverse_invoice(&state.db, &invoice_id).await
+    state.guard.check_rate_limit(RateBucket::StandardWrite, "reverse_invoice")?;
+    let idem = claim_write_idempotency(&state.guard, "reverse_invoice", idempotency_key.as_deref())?;
+    let res = billing::reverse_invoice(&state.db, &invoice_id).await;
+    commit_if_ok(&res, idem);
+    res
 }
 
 #[tauri::command]
@@ -178,6 +243,8 @@ pub async fn check_local_ai_environment() -> AppResult<ai::LocalAiEnvironment> {
 
 #[tauri::command]
 pub async fn pull_ollama_model(state: State<'_, AppState>, model: String) -> AppResult<String> {
+    state.guard.check_rate_limit(RateBucket::HeavyCompute, "pull_ollama_model")?;
+    let _slot = state.guard.acquire_heavy_slot(MAX_HEAVY_CONCURRENCY)?;
     auth::ensure_not_safe_mode(&state.db, "Downloading local AI models").await?;
     tauri::async_runtime::spawn_blocking(move || ai::pull_ollama_model(&model))
         .await
@@ -186,12 +253,26 @@ pub async fn pull_ollama_model(state: State<'_, AppState>, model: String) -> App
 
 #[tauri::command]
 pub async fn generate_local_ai_insight(
+    state: State<'_, AppState>,
     model: String,
     prompt: String,
 ) -> AppResult<ai::LocalAiInsightResponse> {
+    state.guard.check_rate_limit(RateBucket::HeavyCompute, "generate_local_ai_insight")?;
+    let _slot = state.guard.acquire_heavy_slot(MAX_HEAVY_CONCURRENCY)?;
     tauri::async_runtime::spawn_blocking(move || ai::generate_local_ai_insight(&model, &prompt))
         .await
         .map_err(|_| crate::error::AppError::Config("local AI inference task failed".to_string()))?
+}
+
+#[tauri::command]
+pub async fn run_readonly_agent_query(
+    state: State<'_, AppState>,
+    sql: String,
+) -> AppResult<agent_sql::AgentSqlResult> {
+    state.guard.check_rate_limit(RateBucket::HeavyCompute, "run_readonly_agent_query")?;
+    let _slot = state.guard.acquire_heavy_slot(MAX_HEAVY_CONCURRENCY)?;
+    let allow_cost_columns = auth::can_view_cost_columns(&state.db).await?;
+    agent_sql::execute_readonly_agent_sql(&state.db, &sql, allow_cost_columns).await
 }
 
 #[tauri::command]
@@ -205,6 +286,10 @@ pub async fn login_with_otp(
     mobile: String,
     otp: String,
 ) -> AppResult<AuthSession> {
+    state.guard.check_rate_limit(
+        RateBucket::AuthOtp,
+        &format!("login_with_otp:{}", normalized_mobile_key(&mobile)),
+    )?;
     auth::login_with_otp(&state.db, &mobile, &otp).await
 }
 
@@ -228,14 +313,21 @@ pub async fn issue_otp_for_user(
     state: State<'_, AppState>,
     mobile: String,
 ) -> AppResult<IssuedOtp> {
+    state.guard.check_rate_limit(
+        RateBucket::AuthOtp,
+        &format!("issue_otp:{}", normalized_mobile_key(&mobile)),
+    )?;
     auth::issue_otp_for_user(&state.db, &mobile).await
 }
 
 #[tauri::command]
 pub async fn extract_image_text(
+    state: State<'_, AppState>,
     image_base64: String,
     #[allow(unused_variables)] file_name: Option<String>,
 ) -> AppResult<ocr::OcrExtractResult> {
+    state.guard.check_rate_limit(RateBucket::HeavyCompute, "extract_image_text")?;
+    let _slot = state.guard.acquire_heavy_slot(MAX_HEAVY_CONCURRENCY)?;
     tauri::async_runtime::spawn_blocking(move || ocr::extract_image_text(&image_base64))
         .await
         .map_err(|_| crate::error::AppError::Config("image OCR task failed".to_string()))?
@@ -282,11 +374,15 @@ pub async fn sqlite_health_report(
 pub async fn create_sqlite_backup(
     state: State<'_, AppState>,
 ) -> AppResult<backup::BackupResult> {
+    state.guard.check_rate_limit(RateBucket::HeavyCompute, "create_sqlite_backup")?;
+    let _slot = state.guard.acquire_heavy_slot(MAX_HEAVY_CONCURRENCY)?;
     backup::create_sqlite_backup(&state.db, &state.db_path).await
 }
 
 #[tauri::command]
 pub async fn optimize_sqlite_db(state: State<'_, AppState>) -> AppResult<String> {
+    state.guard.check_rate_limit(RateBucket::HeavyCompute, "optimize_sqlite_db")?;
+    let _slot = state.guard.acquire_heavy_slot(MAX_HEAVY_CONCURRENCY)?;
     backup::optimize_sqlite_db(&state.db).await
 }
 

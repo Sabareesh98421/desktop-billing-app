@@ -8,6 +8,15 @@ export interface WorkbookSheet {
 	matrix: string[][];
 }
 
+export type PurchaseGstMode = 'exclusive' | 'inclusive';
+
+export interface PurchaseLineAmounts {
+	taxableAmountMinor: number;
+	purchaseGstMinor: number;
+	lineTotalMinor: number;
+	landedUnitCostMinor: number;
+}
+
 export type CanonicalColumn =
 	| 'sku'
 	| 'name'
@@ -18,6 +27,11 @@ export type CanonicalColumn =
 	| 'sellPrice'
 	| 'discountRate'
 	| 'taxRate'
+	| 'cgstRate'
+	| 'sgstRate'
+	| 'igstRate'
+	| 'taxableAmount'
+	| 'gstAmount'
 	| 'reorderLevel'
 	| 'lineTotal'
 	| 'ignore';
@@ -63,6 +77,10 @@ export interface ExtractedImportRow {
 	sellPriceMinor: number;
 	discountBps: number;
 	taxRateBps: number;
+	taxableAmountMinor: number;
+	purchaseGstMinor: number;
+	purchaseGstMode: PurchaseGstMode;
+	landedUnitCostMinor: number;
 	reorderLevel: number;
 	lineTotalMinor: number;
 	sourceFile?: string;
@@ -143,9 +161,9 @@ export function parseDiscountToBps(raw: string): number {
 
 export function parseTaxRateToBps(raw: string): number {
 	const cleaned = raw.replace(/[%\s]/g, '').trim();
-	if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) return 1800;
+	if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) return 0;
 	const num = Number(cleaned);
-	if (!Number.isFinite(num) || num < 0 || num > 100) return 1800;
+	if (!Number.isFinite(num) || num < 0 || num > 100) return 0;
 	return Math.round(num * 100);
 }
 
@@ -155,12 +173,36 @@ export function inferColumnRole(header: string): CanonicalColumn {
 	const h = rawLower.replace(/[^a-z0-9]+/g, ' ').trim();
 	if (!h) return 'ignore';
 
-	// Explicitly ignore non-inventory metadata & intermediate tax/discount amount columns
+	// Explicitly ignore non-inventory metadata & non-GST intermediate amount columns
 	if (/^(hsn|hsn code|sac|batch|batch no|expiry|expiry date|exp|sl|sl no|s no|sr|sr no|#)$/.test(h)) {
 		return 'ignore';
 	}
-	if (/^(gross amount|gross amt|gross|discount amt|discount amount|disc amt|taxable value|taxable amt|taxable amount|tax amt|tax amount|gst amt|gst amount)$/.test(h)) {
+	if (/^(gross amount|gross amt|gross|discount amt|discount amount|disc amt)$/.test(h)) {
 		return 'ignore';
+	}
+	if (h.includes('cess')) {
+		return 'ignore';
+	}
+
+	if (h.includes('taxable') && !rawLower.includes('%') && !h.includes('rate')) {
+		return 'taxableAmount';
+	}
+	const looksLikeTaxAmount =
+		/\b(?:amt|amount|val|value)\b/.test(h) && !rawLower.includes('%') && !h.includes('rate') && !h.includes('pct');
+	if (/\bcgst\b/.test(h)) {
+		return looksLikeTaxAmount ? 'gstAmount' : 'cgstRate';
+	}
+	if (/\b(?:sgst|utgst)\b/.test(h)) {
+		return looksLikeTaxAmount ? 'gstAmount' : 'sgstRate';
+	}
+	if (/\bigst\b/.test(h)) {
+		return looksLikeTaxAmount ? 'gstAmount' : 'igstRate';
+	}
+	if ((h.includes('tax') || h.includes('gst')) && (looksLikeTaxAmount || /^(?:total tax|total gst)$/.test(h))) {
+		return 'gstAmount';
+	}
+	if (h.includes('tax') || h.includes('gst')) {
+		return 'taxRate';
 	}
 
 	if (/^(sku|code|item code|part code|part no|barcode|product code)$/.test(h) || h.includes('sku')) {
@@ -212,9 +254,6 @@ export function inferColumnRole(header: string): CanonicalColumn {
 	}
 	if (h.includes('price') || h.includes('rate') || h.includes('mrp') || h.includes('sell')) {
 		return 'sellPrice';
-	}
-	if (h.includes('tax') || h.includes('gst')) {
-		return 'taxRate';
 	}
 	return 'ignore';
 }
@@ -611,7 +650,8 @@ function parseSheetXml(xml: string, sharedStrings: string[]): string[][] {
 export function analyzeImportMatrix(
 	matrix: string[][],
 	existingProducts: Product[],
-	customMapping?: Record<number, CanonicalColumn>
+	customMapping?: Record<number, CanonicalColumn>,
+	gstMode: PurchaseGstMode = 'exclusive'
 ): ImportAnalysis {
 	const nonEmpty = matrix.filter((r) => r.some((c) => c.trim() !== ''));
 	if (nonEmpty.length === 0) {
@@ -675,6 +715,8 @@ export function analyzeImportMatrix(
 	}));
 
 	const colIndex = (role: CanonicalColumn) => columns.find((c) => c.mappedTo === role)?.index ?? -1;
+	const colIndices = (role: CanonicalColumn) =>
+		columns.filter((c) => c.mappedTo === role).map((c) => c.index);
 	const skuCol = colIndex('sku');
 	const nameCol = colIndex('name');
 	const catCol = colIndex('category');
@@ -684,6 +726,15 @@ export function analyzeImportMatrix(
 	const sellCol = colIndex('sellPrice');
 	const discountCol = colIndex('discountRate');
 	const taxCol = colIndex('taxRate');
+	const cgstCols = colIndices('cgstRate');
+	const sgstCols = colIndices('sgstRate');
+	const igstCols = colIndices('igstRate');
+	const taxableCol = colIndex('taxableAmount');
+	const gstAmountCols = colIndices('gstAmount');
+	const splitGstAmountCols = gstAmountCols.filter((c) =>
+		/\b(?:cgst|sgst|utgst|igst)\b/i.test(columns[c]?.header ?? '')
+	);
+	const genericGstAmountCols = gstAmountCols.filter((c) => !splitGstAmountCols.includes(c));
 	const reorderCol = colIndex('reorderLevel');
 	const totalCol = colIndex('lineTotal');
 
@@ -749,18 +800,77 @@ export function analyzeImportMatrix(
 		const unitCostMinor = parsedCost ?? parsedSell ?? 0;
 		const sellPriceMinor = parsedSell ?? parsedCost ?? 0;
 		const discountBps = discountCol >= 0 ? parseDiscountToBps(cleanedCells[discountCol] ?? '') : 0;
-		const taxRateBps = taxCol >= 0 ? parseTaxRateToBps(cleanedCells[taxCol] ?? '') : 1800;
+		const parsedTaxableMinor =
+			taxableCol >= 0 ? parseMoneyToMinor(cleanedCells[taxableCol] ?? '') : null;
+		const sumMoneyCols = (cols: number[]): number | null => {
+			const vals = cols
+				.map((c) => parseMoneyToMinor(cleanedCells[c] ?? ''))
+				.filter((v): v is number => v !== null);
+			return vals.length > 0 ? vals.reduce((s, v) => s + v, 0) : null;
+		};
+		const splitGstAmt = sumMoneyCols(splitGstAmountCols);
+		const genericGstAmt = sumMoneyCols(genericGstAmountCols);
+		// Prefer split CGST+SGST+IGST amounts over generic GST/Tax Amt so overlapping columns never double-count.
+		const parsedGstAmountMinor =
+			splitGstAmt !== null && splitGstAmt > 0 ? splitGstAmt : genericGstAmt;
+
+		const explicitTaxBps = taxCol >= 0 ? parseTaxRateToBps(cleanedCells[taxCol] ?? '') : 0;
+		const cgstBps = cgstCols.reduce((s, c) => s + parseTaxRateToBps(cleanedCells[c] ?? ''), 0);
+		const sgstBps = sgstCols.reduce((s, c) => s + parseTaxRateToBps(cleanedCells[c] ?? ''), 0);
+		const igstBps = igstCols.reduce((s, c) => s + parseTaxRateToBps(cleanedCells[c] ?? ''), 0);
+		const splitRateBps = cgstBps + sgstBps;
+		// Prefer split CGST+SGST or IGST over generic GST % so overlapping columns never double-count.
+		let taxRateBps = 0;
+		if (splitRateBps > 0) {
+			taxRateBps = Math.min(10_000, splitRateBps + igstBps);
+		} else if (igstBps > 0) {
+			taxRateBps = Math.min(10_000, igstBps);
+		} else if (explicitTaxBps > 0) {
+			taxRateBps = explicitTaxBps;
+		} else if (
+			parsedGstAmountMinor !== null &&
+			parsedGstAmountMinor > 0 &&
+			parsedTaxableMinor !== null &&
+			parsedTaxableMinor > 0
+		) {
+			taxRateBps = Math.min(
+				10_000,
+				Math.round((parsedGstAmountMinor * 10_000) / parsedTaxableMinor)
+			);
+		}
+
 		const reorderLevel = reorderCol >= 0 ? (parseIntClean(cleanedCells[reorderCol] ?? '') ?? 0) : 0;
 		const parsedLineTotal = totalCol >= 0 ? parseMoneyToMinor(cleanedCells[totalCol] ?? '') : null;
 		const basePriceForTotal = unitCostMinor > 0 ? unitCostMinor : sellPriceMinor;
+		const computed = computePurchaseLineAmounts({
+			unitCostMinor: basePriceForTotal,
+			quantity: qty,
+			discountBps,
+			taxRateBps,
+			gstMode
+		});
+		const taxableAmountMinor =
+			gstMode === 'exclusive' && parsedTaxableMinor !== null
+				? parsedTaxableMinor
+				: computed.taxableAmountMinor;
+		const purchaseGstMinor =
+			gstMode === 'exclusive' &&
+			parsedGstAmountMinor !== null &&
+			(parsedTaxableMinor !== null || parsedGstAmountMinor > 0)
+				? parsedGstAmountMinor
+				: computed.purchaseGstMinor;
+		// Compare closeness to pre-tax vs post-tax so low-value items with GST <= ₹1.00 aren't misclassified.
+		const parsedIsPreTax =
+			parsedLineTotal !== null &&
+			gstMode === 'exclusive' &&
+			purchaseGstMinor > 0 &&
+			Math.abs(parsedLineTotal - taxableAmountMinor) <
+				Math.abs(parsedLineTotal - (taxableAmountMinor + purchaseGstMinor));
 		const lineTotalMinor =
-			parsedLineTotal ??
-			computeLineTotalMinor(
-				basePriceForTotal,
-				qty,
-				discountBps,
-				totalCol >= 0 && taxCol >= 0 ? taxRateBps : 0
-			);
+			parsedLineTotal !== null && !parsedIsPreTax
+				? parsedLineTotal
+				: taxableAmountMinor + purchaseGstMinor;
+		const landedUnitCostMinor = qty > 0 ? Math.round(lineTotalMinor / qty) : 0;
 
 		const existing = skuMap.get(sku);
 		let warning: string | null = null;
@@ -786,6 +896,10 @@ export function analyzeImportMatrix(
 			sellPriceMinor,
 			discountBps,
 			taxRateBps,
+			taxableAmountMinor,
+			purchaseGstMinor,
+			purchaseGstMode: gstMode,
+			landedUnitCostMinor,
 			reorderLevel,
 			lineTotalMinor,
 			dbMatch,
@@ -853,6 +967,43 @@ export function analyzeImportMatrix(
 	};
 }
 
+/** Deterministic integer minor-unit purchase GST breakdown for exclusive or inclusive bills. */
+export function computePurchaseLineAmounts(params: {
+	unitCostMinor: number;
+	quantity: number;
+	discountBps?: number;
+	taxRateBps: number;
+	gstMode: PurchaseGstMode;
+}): PurchaseLineAmounts {
+	const qty = Math.max(0, Math.trunc(params.quantity));
+	const unitCostMinor = Math.max(0, Math.trunc(params.unitCostMinor));
+	const discountBps = Math.max(0, Math.min(10_000, Math.trunc(params.discountBps ?? 0)));
+	const taxRateBps = Math.max(0, Math.min(10_000, Math.trunc(params.taxRateBps)));
+	if (qty === 0 || unitCostMinor === 0) {
+		return { taxableAmountMinor: 0, purchaseGstMinor: 0, lineTotalMinor: 0, landedUnitCostMinor: 0 };
+	}
+
+	const gross = unitCostMinor * qty;
+	const discount = discountBps > 0 ? Math.round((gross * discountBps) / 10_000) : 0;
+	const net = gross - discount;
+
+	if (params.gstMode === 'inclusive') {
+		const lineTotalMinor = net;
+		const taxableAmountMinor =
+			taxRateBps > 0 ? Math.round((net * 10_000) / (10_000 + taxRateBps)) : net;
+		const purchaseGstMinor = lineTotalMinor - taxableAmountMinor;
+		const landedUnitCostMinor = Math.round(lineTotalMinor / qty);
+		return { taxableAmountMinor, purchaseGstMinor, lineTotalMinor, landedUnitCostMinor };
+	}
+
+	const taxableAmountMinor = net;
+	const purchaseGstMinor =
+		taxRateBps > 0 ? Math.round((taxableAmountMinor * taxRateBps) / 10_000) : 0;
+	const lineTotalMinor = taxableAmountMinor + purchaseGstMinor;
+	const landedUnitCostMinor = Math.round(lineTotalMinor / qty);
+	return { taxableAmountMinor, purchaseGstMinor, lineTotalMinor, landedUnitCostMinor };
+}
+
 /** Deterministic integer minor-unit line total calculation (gross - discount + tax). */
 export function computeLineTotalMinor(
 	unitPriceMinor: number,
@@ -860,11 +1011,13 @@ export function computeLineTotalMinor(
 	discountBps = 0,
 	taxRateBps = 0
 ): number {
-	const gross = unitPriceMinor * qty;
-	const discount = discountBps > 0 ? Math.round((gross * discountBps) / 10_000) : 0;
-	const taxable = gross - discount;
-	const tax = taxRateBps > 0 ? Math.round((taxable * taxRateBps) / 10_000) : 0;
-	return taxable + tax;
+	return computePurchaseLineAmounts({
+		unitCostMinor: unitPriceMinor,
+		quantity: qty,
+		discountBps,
+		taxRateBps,
+		gstMode: 'exclusive'
+	}).lineTotalMinor;
 }
 
 /**
@@ -903,9 +1056,12 @@ export function cleanupImportRows(rows: ExtractedImportRow[]): {
 		if (existing) {
 			mergedDuplicates++;
 			const nextQty = existing.qty + row.qty;
+			const nextTaxable = existing.taxableAmountMinor + row.taxableAmountMinor;
+			const nextGst = existing.purchaseGstMinor + row.purchaseGstMinor;
 			const nextTotal = existing.lineTotalMinor + row.lineTotalMinor;
 			const sellPriceMinor = existing.sellPriceMinor > 0 ? existing.sellPriceMinor : row.sellPriceMinor;
 			const unitCostMinor = existing.unitCostMinor > 0 ? existing.unitCostMinor : row.unitCostMinor;
+			const landedUnitCostMinor = nextQty > 0 ? Math.round(nextTotal / nextQty) : 0;
 			const warning = !existing.name ? 'Missing product name' : !existing.matchedProductId && sellPriceMinor <= 0 ? 'Confirm selling price before commit' : null;
 			bySku.set(sku, {
 				...existing,
@@ -913,6 +1069,9 @@ export function cleanupImportRows(rows: ExtractedImportRow[]): {
 				qty: nextQty,
 				unitCostMinor,
 				sellPriceMinor,
+				taxableAmountMinor: nextTaxable,
+				purchaseGstMinor: nextGst,
+				landedUnitCostMinor,
 				lineTotalMinor: nextTotal,
 				warning,
 				dbMatch: warning ? 'review' : existing.matchedProductId ? 'matched' : 'new'

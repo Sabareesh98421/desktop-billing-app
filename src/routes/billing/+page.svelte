@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { getContext, onDestroy, onMount, untrack } from 'svelte';
 	import ArrowRightLeft from '@lucide/svelte/icons/arrow-right-left';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -13,7 +13,7 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import UserSearch from '@lucide/svelte/icons/user-search';
 	import X from '@lucide/svelte/icons/x';
-	import AppShell from '$lib/components/app-shell.svelte';
+	import { SHELL_FOOTER_KEY, type ShellFooterContext } from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -24,8 +24,7 @@
 		appendEmergencyOfflineBill,
 		buildFullExcelFallbackWorkbook,
 		loadEmergencyOfflineBills,
-		loadOfflineFallbackSnapshot,
-		saveOfflineFallbackSnapshot
+		loadOfflineFallbackSnapshot
 	} from '$lib/features/backup';
 	import {
 		InvoiceDocumentDialog,
@@ -64,6 +63,7 @@
 		type HeldBill
 	} from '$lib/features/billing';
 	import { formatMinorUnits, formatTaxRate, listProducts } from '$lib/features/inventory';
+	import { tabStore } from '$lib/state/tabs.svelte';
 	import {
 		calculateGstBreakdown,
 		calculateInvoiceTotals,
@@ -102,6 +102,9 @@
 	let heldBills = $state<HeldBill[]>([]);
 	let estimations = $state<EstimationBill[]>([]);
 	let draftHydrated = $state(false);
+	let boundTabId = $state(tabStore.activeTabId);
+	let swappingTab = $state(false);
+	let swapToken = 0;
 	let expandedLineId = $state<string | null>(null);
 
 	let loading = $state(true);
@@ -179,14 +182,106 @@
 		)
 	);
 
+	function applyDraftForTab(tabId: string) {
+		const saved = loadActiveDraft(tabId);
+		if (!saved) {
+			customerName = '';
+			customerPhone = '';
+			taxMode = 'intra-state';
+			cart = [];
+			return;
+		}
+		customerName = saved.customerName;
+		customerPhone = saved.customerPhone;
+		taxMode = saved.taxMode;
+		const productMap = new Map(products.map((p) => [p.id, p]));
+		cart = saved.items
+			.map((item) => {
+				const product = productMap.get(item.productId);
+				return product ? { product, quantity: Math.max(1, item.quantity) } : null;
+			})
+			.filter((line): line is CartLine => line !== null);
+	}
+
+	async function swapToBillingTab(targetTabId: string, token: number) {
+		const [prodRes, partyRes, invRes] = await Promise.all([
+			listProducts(),
+			listParties(),
+			listInvoices()
+		]);
+		if (
+			token !== swapToken ||
+			tabStore.activeTabId !== targetTabId ||
+			tabStore.activeTab.path !== '/billing'
+		) {
+			return;
+		}
+		if (prodRes.ok) products = prodRes.data;
+		if (partyRes.ok) parties = partyRes.data;
+		if (invRes.ok) invoices = invRes.data;
+		applyDraftForTab(targetTabId);
+		boundTabId = targetTabId;
+		swappingTab = false;
+		tabStore.setTabDirty(targetTabId, cart.length > 0);
+	}
+
 	$effect(() => {
+		const targetTabId = tabStore.activeTabId;
 		if (!draftHydrated) return;
-		saveActiveDraft({
-			customerName,
-			customerPhone,
-			taxMode,
-			items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity }))
+		untrack(() => {
+			if (targetTabId === boundTabId) {
+				if (swappingTab) {
+					swapToken += 1;
+					swappingTab = false;
+				}
+				return;
+			}
+			if (undoRemoved) {
+				clearTimeout(undoRemoved.timer);
+				undoRemoved = null;
+			}
+			errorMessage = '';
+			successMessage = '';
+			expandedLineId = null;
+			activeCustomerField = null;
+			searchFocused = false;
+			productQuery = '';
+			// Flush outgoing tab draft only if still open and on /billing so closed drafts are not resurrected.
+			const outgoing = tabStore.tabs.find((t) => t.id === boundTabId);
+			if (outgoing && outgoing.path === '/billing') {
+				saveActiveDraft(currentDraftSnapshot(), boundTabId);
+				tabStore.setTabDirty(boundTabId, cart.length > 0);
+			}
+			if (tabStore.activeTab.path !== '/billing') {
+				swapToken += 1;
+				swappingTab = false;
+				return;
+			}
+			const token = ++swapToken;
+			swappingTab = true;
+			void swapToBillingTab(targetTabId, token);
 		});
+	});
+
+	$effect(() => {
+		if (
+			!draftHydrated ||
+			swappingTab ||
+			boundTabId !== tabStore.activeTabId ||
+			tabStore.activeTab.path !== '/billing'
+		) {
+			return;
+		}
+		saveActiveDraft(
+			{
+				customerName,
+				customerPhone,
+				taxMode,
+				items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity }))
+			},
+			boundTabId
+		);
+		tabStore.setTabDirty(boundTabId, cart.length > 0);
 	});
 
 	onMount(() => {
@@ -198,10 +293,8 @@
 			if (taxRes.ok) taxSettings = taxRes.data;
 		};
 		window.addEventListener('desktop-billing:tax-changed', syncTax);
-		window.addEventListener('focus', syncTax);
 		return () => {
 			window.removeEventListener('desktop-billing:tax-changed', syncTax);
-			window.removeEventListener('focus', syncTax);
 		};
 	});
 
@@ -229,33 +322,12 @@
 		taxSettings = taxRes.data;
 		sqliteFallbackAvailable = false;
 
-		// Keep a fresh local recovery mirror in case SQLite ever becomes unavailable
-		const prevSnap = loadOfflineFallbackSnapshot();
-		saveOfflineFallbackSnapshot({
-			capturedAt: new Date().toISOString(),
-			companyName: taxRes.data.companyName || 'SVP',
-			products: prodRes.data,
-			invoices: invRes.data,
-			partyBalances: prevSnap?.partyBalances ?? [],
-			stockMovements: prevSnap?.stockMovements ?? [],
-			ledgerEntries: prevSnap?.ledgerEntries ?? []
-		});
-
 		if (!draftHydrated) {
-			const saved = loadActiveDraft();
-			if (saved) {
-				customerName = saved.customerName;
-				customerPhone = saved.customerPhone;
-				taxMode = saved.taxMode;
-				const productMap = new Map(products.map((p) => [p.id, p]));
-				cart = saved.items
-					.map((item) => {
-						const product = productMap.get(item.productId);
-						return product ? { product, quantity: Math.max(1, item.quantity) } : null;
-					})
-					.filter((line): line is CartLine => line !== null);
-			}
+			const initialTabId = tabStore.activeTabId;
+			applyDraftForTab(initialTabId);
+			boundTabId = initialTabId;
 			draftHydrated = true;
+			tabStore.setTabDirty(initialTabId, cart.length > 0);
 		}
 	}
 
@@ -298,6 +370,7 @@
 	}
 
 	function addToCart(product: Product) {
+		if (swappingTab) return;
 		productQuery = '';
 		searchFocused = false;
 		activeResultIndex = 0;
@@ -321,6 +394,7 @@
 	}
 
 	function syncQuantityLive(productId: string, rawQty: string) {
+		if (swappingTab) return;
 		const trimmed = rawQty.trim();
 		if (trimmed === '') return;
 		const parsed = Number(trimmed);
@@ -330,6 +404,7 @@
 	}
 
 	function commitQuantity(productId: string, rawQty: string, inputEl: HTMLInputElement) {
+		if (swappingTab) return;
 		const item = cart.find((c) => c.product.id === productId);
 		if (!item) return;
 		const parsed = Number(rawQty.trim());
@@ -342,6 +417,7 @@
 	}
 
 	function removeFromCart(productId: string) {
+		if (swappingTab) return;
 		const removed = cart.find((c) => c.product.id === productId);
 		cart = cart.filter((c) => c.product.id !== productId);
 		if (expandedLineId === productId) expandedLineId = null;
@@ -354,7 +430,7 @@
 	}
 
 	function undoRemove() {
-		if (!undoRemoved) return;
+		if (swappingTab || !undoRemoved) return;
 		clearTimeout(undoRemoved.timer);
 		const line = undoRemoved.line;
 		undoRemoved = null;
@@ -364,6 +440,7 @@
 	}
 
 	function handleSaveEstimation() {
+		if (swappingTab) return;
 		errorMessage = '';
 		successMessage = '';
 		if (!customerName.trim()) {
@@ -394,12 +471,14 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
-		clearActiveDraft();
+		clearActiveDraft(boundTabId);
+		tabStore.setTabDirty(boundTabId, false);
 		openEstimationDocument(est);
 		successMessage = `Estimation ${est.estimateNumber} saved (₹${formatMinorUnits(est.grandTotalMinor)}). No stock or ledger affected.`;
 	}
 
 	function handleConvertEstimationToInvoice(est: EstimationBill) {
+		if (swappingTab) return;
 		errorMessage = '';
 		successMessage = '';
 		const draft = estimationToBillDraft(est);
@@ -432,6 +511,7 @@
 	}
 
 	async function handlePrimarySave() {
+		if (swappingTab) return;
 		if (isEstimationMode) {
 			handleSaveEstimation();
 			return;
@@ -440,7 +520,7 @@
 	}
 
 	async function handleSaveInvoice() {
-		if (submitting || loading) return;
+		if (submitting || loading || swappingTab) return;
 		errorMessage = '';
 		successMessage = '';
 		const match = resolveCustomerMatch(parties, customerName, customerPhone);
@@ -499,7 +579,8 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
-		clearActiveDraft();
+		clearActiveDraft(boundTabId);
+		tabStore.setTabDirty(boundTabId, false);
 		await loadAll();
 		if (!errorMessage) {
 			openInvoiceDocument(res.data);
@@ -536,7 +617,7 @@
 	}
 
 	function handleSaveToExcelFallback() {
-		if (cart.length === 0) return;
+		if (swappingTab || cart.length === 0) return;
 		const itemSummary = cart
 			.map((c) => `${c.quantity} ${c.product.unit} ${c.product.name} (${c.product.sku})`)
 			.join('; ');
@@ -572,7 +653,7 @@
 	}
 
 	async function handleReverse(invoiceId: string) {
-		if (reversingId) return;
+		if (reversingId || swappingTab) return;
 		reversingId = invoiceId;
 		errorMessage = '';
 		successMessage = '';
@@ -599,6 +680,7 @@
 	}
 
 	function handleHoldBill() {
+		if (swappingTab) return;
 		errorMessage = '';
 		successMessage = '';
 		const draft = currentDraftSnapshot();
@@ -613,11 +695,13 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
-		clearActiveDraft();
+		clearActiveDraft(boundTabId);
+		tabStore.setTabDirty(boundTabId, false);
 		successMessage = tr('billing.billHeldNotice');
 	}
 
 	function handleResumeHeld(id: string) {
+		if (swappingTab) return;
 		errorMessage = '';
 		successMessage = '';
 		const { resumed, heldBills: nextHeld } = resumeHeldBill(heldBills, id, currentDraftSnapshot());
@@ -638,6 +722,7 @@
 	}
 
 	function handleDiscardHeld(id: string) {
+		if (swappingTab) return;
 		heldBills = discardHeldBill(heldBills, id);
 		saveHeldBills(heldBills);
 	}
@@ -676,6 +761,11 @@
 			taxSettings
 		);
 	}
+	const shellFooter = getContext<ShellFooterContext>(SHELL_FOOTER_KEY);
+	$effect(() => {
+		shellFooter?.setFooter(pageFooter);
+		return () => shellFooter?.setFooter(null);
+	});
 </script>
 
 <svelte:head>
@@ -683,7 +773,6 @@
 </svelte:head>
 <svelte:window onkeydown={handleKeys} />
 
-<AppShell title={tr('billing.title')} subtitle={tr('billing.title')} currentPath="/billing">
 	<div class="flex flex-col gap-gutter-md">
 		<!-- Stitch Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -703,64 +792,63 @@
 				</span>
 			</div>
 
-			<div class="flex flex-wrap items-center gap-gutter-md">
-				<!-- Document Kind Toggle: Tax Invoice vs Estimation Bill -->
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				<!-- Unified Document Type + Tax Mode Control Bar (Estimation Bill directly beside GST) -->
 				<div
-					class="inline-flex rounded-sm border border-outline-variant bg-surface p-0.5"
+					class="inline-flex flex-wrap items-center gap-1 rounded-sm border border-outline-variant bg-surface p-0.5"
 					role="group"
-					aria-label="Bill document type"
+					aria-label="Bill type and GST mode"
 				>
-					<button
-						type="button"
-						aria-pressed={!isEstimationMode}
-						onclick={() => {
-							billMode = 'invoice';
-							errorMessage = '';
-						}}
-						class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {!isEstimationMode
-							? 'bg-primary text-on-primary'
-							: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-					>
-						Tax Invoice
-					</button>
-					<button
-						type="button"
-						aria-pressed={isEstimationMode}
-						onclick={() => {
-							billMode = 'estimation';
-							errorMessage = '';
-						}}
-						class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {isEstimationMode
-							? 'bg-warning text-on-warning'
-							: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-					>
-						Estimation Bill
-					</button>
-				</div>
-
-				<!-- Compact 3-way Tax Mode Toggle (crisp contrast) -->
-				<div
-					class="inline-flex rounded-sm border border-outline-variant bg-surface p-0.5"
-					role="group"
-					aria-label="Invoice tax mode"
-				>
-					{#each [
-						{ id: 'intra-state', label: 'GST (SGST+CGST)' },
-						{ id: 'inter-state', label: 'IGST' },
-						{ id: 'none', label: tr('billing.nonGst') }
-					] as mode (mode.id)}
+					<div class="inline-flex items-center" role="group" aria-label="Bill document type">
 						<button
 							type="button"
-							aria-pressed={taxMode === mode.id}
-							onclick={() => (taxMode = mode.id as InvoiceTaxMode)}
-							class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {taxMode ===
-							mode.id
+							aria-pressed={!isEstimationMode}
+							onclick={() => {
+								billMode = 'invoice';
+								errorMessage = '';
+							}}
+							class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {!isEstimationMode
 								? 'bg-primary text-on-primary'
 								: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
 						>
-							{mode.label}
+							Tax Invoice
 						</button>
-					{/each}
+						<button
+							type="button"
+							aria-pressed={isEstimationMode}
+							onclick={() => {
+								billMode = 'estimation';
+								errorMessage = '';
+							}}
+							class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {isEstimationMode
+								? 'bg-warning text-on-warning'
+								: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
+						>
+							Estimation Bill
+						</button>
+					</div>
+
+					<span class="mx-0.5 hidden h-5 w-px bg-outline-variant sm:inline-block" aria-hidden="true"></span>
+
+					<div class="inline-flex items-center" role="group" aria-label="Invoice tax mode">
+						{#each [
+							{ id: 'intra-state', label: 'GST (SGST+CGST)' },
+							{ id: 'inter-state', label: 'IGST' },
+							{ id: 'none', label: tr('billing.nonGst') }
+						] as mode (mode.id)}
+							<button
+								type="button"
+								aria-pressed={taxMode === mode.id}
+								onclick={() => (taxMode = mode.id as InvoiceTaxMode)}
+								class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {taxMode ===
+								mode.id
+									? 'bg-primary text-on-primary'
+									: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
+							>
+								{mode.label}
+							</button>
+						{/each}
+					</div>
 				</div>
 
 				<span class="hidden text-body-sm text-on-surface-variant lg:inline">
@@ -1461,7 +1549,7 @@
 	</div>
 
 	<!-- Stitch Sticky Bottom Totals Footer -->
-	{#snippet footer()}
+	{#snippet pageFooter()}
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md" aria-label="Live invoice totals">
 			<div class="flex flex-wrap items-center gap-gutter-xl">
 				<div>
@@ -1498,7 +1586,7 @@
 					type="button"
 					variant="outline"
 					class="min-h-10 rounded-sm bg-surface"
-					disabled={submitting || loading}
+					disabled={submitting || loading || swappingTab}
 					onclick={handleHoldBill}
 				>
 					<Pause class="size-4" />
@@ -1508,7 +1596,7 @@
 				<Button
 					type="button"
 					class="min-h-10 rounded-sm px-gutter-lg"
-					disabled={submitting || loading}
+					disabled={submitting || loading || swappingTab}
 					onclick={handlePrimarySave}
 				>
 					<span>
@@ -1550,4 +1638,4 @@
 		documentKind={activeDocKind}
 		validDays={activeDocValidDays}
 	/>
-</AppShell>
+

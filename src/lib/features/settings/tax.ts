@@ -1,4 +1,9 @@
-import type { GstBreakdown, InvoiceTaxMode, NotificationSettings, TaxSettings } from '../../domain';
+import type { GstBreakdown, GstSlab, InvoiceTaxMode, NotificationSettings, TaxSettings } from '../../domain';
+import { loadValidatedState, saveValidatedState } from '../../state/persist';
+
+const PREVIEW_TAX_STORAGE_KEY = 'desktop-billing:preview:tax-settings:v1';
+const MAX_RATE_BPS = 10_000;
+const MAX_SLABS = 20;
 
 export const INDIAN_STATES: readonly string[] = [
 	'Andhra Pradesh (37)',
@@ -41,10 +46,12 @@ const ALLOWED_VAR_SET = new Set<string>(FORMULA_VARIABLES);
 export function defaultTaxSettings(): TaxSettings {
 	return {
 		companyName: 'SVP',
+		phone: '',
+		address: '',
 		homeState: 'Tamil Nadu (33)',
 		gstin: '',
 		pricingMode: 'exclusive',
-		gstScope: 'per-product',
+		gstScope: 'whole-bill',
 		splitMode: 'equal',
 		sgstShareBps: 5_000,
 		cgstShareBps: 5_000,
@@ -247,6 +254,106 @@ export function validateFormulaExpression(formula: string): boolean {
 	}
 
 	return depth === 0;
+}
+
+export function validateTaxSettings(raw: unknown): TaxSettings | null {
+	if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+	const r = raw as Record<string, unknown>;
+	if (
+		typeof r.companyName !== 'string' ||
+		(r.phone !== undefined && (typeof r.phone !== 'string' || r.phone.length > 32)) ||
+		(r.address !== undefined && (typeof r.address !== 'string' || r.address.length > 240)) ||
+		typeof r.homeState !== 'string' ||
+		typeof r.gstin !== 'string' ||
+		(r.pricingMode !== 'exclusive' && r.pricingMode !== 'inclusive') ||
+		(r.gstScope !== undefined && r.gstScope !== 'per-product' && r.gstScope !== 'whole-bill') ||
+		(r.splitMode !== 'equal' && r.splitMode !== 'custom') ||
+		typeof r.sgstShareBps !== 'number' ||
+		typeof r.cgstShareBps !== 'number' ||
+		!Number.isInteger(r.sgstShareBps) ||
+		!Number.isInteger(r.cgstShareBps) ||
+		r.sgstShareBps < 0 ||
+		r.cgstShareBps < 0 ||
+		r.sgstShareBps + r.cgstShareBps !== MAX_RATE_BPS ||
+		typeof r.sgstFormula !== 'string' ||
+		typeof r.cgstFormula !== 'string' ||
+		typeof r.igstFormula !== 'string' ||
+		!validateFormulaExpression(r.sgstFormula) ||
+		!validateFormulaExpression(r.cgstFormula) ||
+		!validateFormulaExpression(r.igstFormula) ||
+		typeof r.roundToRupee !== 'boolean' ||
+		!Array.isArray(r.slabs) ||
+		r.slabs.length === 0 ||
+		r.slabs.length > MAX_SLABS
+	) {
+		return null;
+	}
+
+	const seenIds = new Set<string>();
+	const slabs: GstSlab[] = [];
+	for (const item of r.slabs) {
+		if (typeof item !== 'object' || item === null || Array.isArray(item)) return null;
+		const s = item as Record<string, unknown>;
+		if (
+			typeof s.id !== 'string' ||
+			!s.id.trim() ||
+			s.id.length > 64 ||
+			seenIds.has(s.id) ||
+			typeof s.name !== 'string' ||
+			!s.name.trim() ||
+			s.name.length > 64 ||
+			typeof s.totalRateBps !== 'number' ||
+			typeof s.sgstRateBps !== 'number' ||
+			typeof s.cgstRateBps !== 'number' ||
+			!Number.isInteger(s.totalRateBps) ||
+			!Number.isInteger(s.sgstRateBps) ||
+			!Number.isInteger(s.cgstRateBps) ||
+			s.totalRateBps < 0 ||
+			s.totalRateBps > MAX_RATE_BPS ||
+			s.sgstRateBps < 0 ||
+			s.cgstRateBps < 0 ||
+			s.sgstRateBps + s.cgstRateBps !== s.totalRateBps ||
+			typeof s.isDefault !== 'boolean'
+		) {
+			return null;
+		}
+		seenIds.add(s.id);
+		slabs.push({
+			id: s.id,
+			name: s.name,
+			totalRateBps: s.totalRateBps,
+			sgstRateBps: s.sgstRateBps,
+			cgstRateBps: s.cgstRateBps,
+			isDefault: s.isDefault
+		});
+	}
+
+	return {
+		companyName: r.companyName,
+		phone: typeof r.phone === 'string' ? r.phone : '',
+		address: typeof r.address === 'string' ? r.address : '',
+		homeState: r.homeState,
+		gstin: r.gstin,
+		pricingMode: r.pricingMode,
+		gstScope: r.gstScope ?? 'whole-bill',
+		splitMode: r.splitMode,
+		sgstShareBps: r.sgstShareBps,
+		cgstShareBps: r.cgstShareBps,
+		sgstFormula: r.sgstFormula,
+		cgstFormula: r.cgstFormula,
+		igstFormula: r.igstFormula,
+		roundToRupee: r.roundToRupee,
+		slabs
+	};
+}
+
+export function loadPreviewTaxSettings(): TaxSettings {
+	return loadValidatedState(PREVIEW_TAX_STORAGE_KEY, validateTaxSettings, defaultTaxSettings());
+}
+
+export function savePreviewTaxSettings(input: TaxSettings): boolean {
+	if (!validateTaxSettings(input)) return false;
+	return saveValidatedState(PREVIEW_TAX_STORAGE_KEY, input);
 }
 
 export function defaultNotificationSettings(): NotificationSettings {

@@ -20,7 +20,6 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Upload from '@lucide/svelte/icons/upload';
 	import Wrench from '@lucide/svelte/icons/wrench';
-	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -86,10 +85,12 @@
 		isAllowedLocalAiModel,
 		isSafeBrandLogoDataUrl,
 		loadGeneralPreferences,
+		loadPreviewTaxSettings,
 		pullLocalAiModel,
 		sanitizeBrandImageFile,
 		saveGeneralPreferences,
 		saveNotificationSettings,
+		savePreviewTaxSettings,
 		saveTaxSettings,
 		validateFormulaExpression,
 		type AppFontPreset,
@@ -120,11 +121,36 @@
 	let notifications = $state<NotificationSettings>(defaultNotificationSettings());
 	let webPushPermission = $state<'granted' | 'denied' | 'default' | 'unsupported'>('unsupported');
 
+	function taxRulesSnapshot(s: TaxSettings): string {
+		return JSON.stringify({
+			pricingMode: s.pricingMode,
+			gstScope: s.gstScope,
+			splitMode: s.splitMode,
+			sgstShareBps: s.sgstShareBps,
+			cgstShareBps: s.cgstShareBps,
+			roundToRupee: s.roundToRupee,
+			sgstFormula: s.sgstFormula,
+			cgstFormula: s.cgstFormula,
+			igstFormula: s.igstFormula,
+			slabs: s.slabs.map((slab) => ({
+				id: slab.id,
+				name: slab.name,
+				totalRateBps: slab.totalRateBps,
+				sgstRateBps: slab.sgstRateBps,
+				cgstRateBps: slab.cgstRateBps,
+				isDefault: slab.isDefault
+			}))
+		});
+	}
+
 	let loading = $state(true);
 	let saving = $state(false);
 	let saveMessage = $state('');
 	let saveError = $state('');
+	let notifError = $state('');
 	let offlineNotice = $state(false);
+	let savedTaxSnapshot = $state(taxRulesSnapshot(defaultTaxSettings()));
+	let taxDirty = $derived(taxRulesSnapshot(settings) !== savedTaxSnapshot);
 	let showAdvanced = $state(false);
 	let stateHydrated = $state(false);
 
@@ -256,6 +282,8 @@
 	async function load() {
 		loading = true;
 		offlineNotice = false;
+		notifError = '';
+		saveError = '';
 		const [taxRes, notifRes, authRes, healthRes] = await Promise.all([
 			getTaxSettings(),
 			getNotificationSettings(),
@@ -280,22 +308,34 @@
 				issuedOtp = null;
 			}
 		}
-		if (!taxRes.ok || !notifRes.ok) {
+		if (taxRes.ok) {
+			settings = taxRes.data;
+			savedTaxSnapshot = taxRulesSnapshot(taxRes.data);
+			const dbCompany = taxRes.data.companyName.trim();
+			const localCompany = general.businessName.trim();
+			if (dbCompany && (dbCompany !== 'My Business' || !localCompany || localCompany === 'SVP')) {
+				general = { ...general, businessName: dbCompany };
+				saveGeneralPreferences(general);
+			} else if (localCompany && localCompany !== 'SVP' && dbCompany === 'My Business') {
+				settings.companyName = localCompany;
+			}
+		} else if (taxRes.error.code === 'TAURI_UNAVAILABLE') {
 			offlineNotice = true;
-			return;
+			const preview = loadPreviewTaxSettings();
+			settings = preview;
+			savedTaxSnapshot = taxRulesSnapshot(preview);
+		} else {
+			offlineNotice = false;
+			saveError = taxRes.error.message;
 		}
-		settings = taxRes.data;
-		const dbCompany = taxRes.data.companyName.trim();
-		const localCompany = general.businessName.trim();
-		if (dbCompany && (dbCompany !== 'My Business' || !localCompany || localCompany === 'SVP')) {
-			general = { ...general, businessName: dbCompany };
-			saveGeneralPreferences(general);
-		} else if (localCompany && localCompany !== 'SVP' && dbCompany === 'My Business') {
-			settings.companyName = localCompany;
-		}
-		notifications = notifRes.data;
 		const def = settings.slabs.find((s) => s.isDefault) ?? settings.slabs[0];
 		if (def) previewSlabId = def.id;
+
+		if (notifRes.ok) {
+			notifications = notifRes.data;
+		} else if (taxRes.ok) {
+			notifError = notifRes.error.message || 'Could not load notification settings.';
+		}
 	}
 
 	function updateGeneral<K extends keyof GeneralPreferences>(key: K, value: GeneralPreferences[K]) {
@@ -696,6 +736,23 @@
 			return;
 		}
 		if (offlineNotice) {
+			if (activeTab === 'tax' || activeTab === 'general') {
+				if (!formulasValid) {
+					saveError = 'Invalid custom formula in Tax & GST settings.';
+					return;
+				}
+				if (!savePreviewTaxSettings(settings)) {
+					saveError = 'Could not save preview GST settings locally.';
+					return;
+				}
+				savedTaxSnapshot = taxRulesSnapshot(settings);
+				window.dispatchEvent(new Event('desktop-billing:tax-changed'));
+				saveMessage =
+					activeTab === 'tax'
+						? 'GST & tax rules saved locally (preview mode).'
+						: 'General & store settings saved locally (preview mode).';
+				return;
+			}
 			saveMessage = 'Business name & display preferences saved locally.';
 			return;
 		}
@@ -728,6 +785,7 @@
 				const taxRes = await saveTaxSettings(settings);
 				if (taxRes.ok) {
 					settings = taxRes.data;
+					savedTaxSnapshot = taxRulesSnapshot(taxRes.data);
 					window.dispatchEvent(new Event('desktop-billing:tax-changed'));
 				}
 			}
@@ -748,6 +806,7 @@
 			return;
 		}
 		settings = taxRes.data;
+		savedTaxSnapshot = taxRulesSnapshot(taxRes.data);
 		window.dispatchEvent(new Event('desktop-billing:tax-changed'));
 		saveMessage = activeTab === 'general' ? 'General & store settings saved.' : 'GST & tax rules saved.';
 	}
@@ -765,7 +824,6 @@
 </svelte:head>
 <svelte:window onkeydown={handleShortcut} />
 
-<AppShell title="Settings" subtitle="General, Tax & GST, and Alerts" currentPath="/settings">
 	<div class="space-y-gutter-lg pb-24 sm:pb-gutter-xl">
 		<!-- Header + Save -->
 		<div class="flex flex-col gap-gutter-md sm:flex-row sm:items-end sm:justify-between">
@@ -883,7 +941,12 @@
 
 		{#if offlineNotice}
 			<div class="rounded-card border border-warning bg-warning-container p-gutter-md text-body-sm text-on-warning-container" role="status">
-				Preview mode: display preferences apply immediately; open the desktop app to save store, GST, and alert rules to SQLite.
+				Preview mode: display preferences apply immediately; GST &amp; store rules save locally in this browser until you open the desktop app (SQLite).
+			</div>
+		{/if}
+		{#if notifError}
+			<div class="rounded-card border border-error bg-error-container p-gutter-md text-body-sm text-on-error-container" role="alert">
+				Notification settings failed to load: {notifError}
 			</div>
 		{/if}
 		{#if saveError}
@@ -950,7 +1013,18 @@
 								{/each}
 							</select>
 						</div>
-						<div class="space-y-gutter-xs sm:col-span-2 sm:max-w-md">
+						<div class="space-y-gutter-xs">
+							<Label for="company-phone">Shop Phone</Label>
+							<Input
+								id="company-phone"
+								type="tel"
+								class="tabular-mono rounded-sm"
+								placeholder="e.g., +91 98765 43210"
+								maxlength={32}
+								bind:value={settings.phone}
+							/>
+						</div>
+						<div class="space-y-gutter-xs">
 							<Label for="gstin">GSTIN (optional)</Label>
 							<Input
 								id="gstin"
@@ -958,6 +1032,16 @@
 								placeholder="33AABCU9603R1ZM"
 								maxlength={15}
 								bind:value={settings.gstin}
+							/>
+						</div>
+						<div class="space-y-gutter-xs sm:col-span-2">
+							<Label for="company-address">Shop Address</Label>
+							<Input
+								id="company-address"
+								class="rounded-sm"
+								placeholder="e.g., 42 Bazaar Road, Madurai 625001"
+								maxlength={240}
+								bind:value={settings.address}
 							/>
 						</div>
 					</div>
@@ -1361,6 +1445,15 @@
 						{@const isMobileHost = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)}
 						{@const compat = assessLocalAiCompatibility(aiEnv, isMobileHost)}
 
+						{#if aiEnv.status === 'ollama_stopped'}
+							<div
+								role="status"
+								class="rounded-sm border border-warning bg-warning-container p-gutter-sm text-body-sm text-on-warning-container"
+							>
+								Ollama is installed but not running. Start Ollama to discover installed models and use local AI.
+							</div>
+						{/if}
+
 						{#if compat.status === 'unsupported'}
 							<div
 								role="status"
@@ -1427,11 +1520,11 @@
 									<Label for="local-ai-model">Multitasking-safe model</Label>
 									<select
 										id="local-ai-model"
-										value={general.aiModel || aiEnv.recommendedModel || aiEnv.safeModels[0] || 'qwen2.5:1.5b'}
+										value={general.aiModel || aiEnv.installedModels[0] || aiEnv.recommendedModel || aiEnv.safeModels[0] || 'qwen2.5:1.5b'}
 										onchange={(e) => selectLocalAiModel(e.currentTarget.value)}
 										class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md text-on-surface focus:border-primary focus:outline-none"
 									>
-										{#each (aiEnv.safeModels.length > 0 ? aiEnv.safeModels : ALLOWED_LOCAL_AI_MODELS) as modelTag (modelTag)}
+										{#each [...new Set([...aiEnv.installedModels, ...(aiEnv.safeModels.length > 0 ? aiEnv.safeModels : ALLOWED_LOCAL_AI_MODELS)])] as modelTag (modelTag)}
 											<option value={modelTag}>{modelTag}</option>
 										{/each}
 									</select>
@@ -1555,6 +1648,24 @@
 			<div class="grid gap-gutter-lg lg:grid-cols-12">
 				<div class="space-y-gutter-lg lg:col-span-8">
 					<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+						<div class="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-outline-variant pb-gutter-sm">
+							<div class="flex flex-wrap items-center gap-gutter-sm">
+								<span class="text-label-lg font-semibold text-on-surface">Tax &amp; GST Mode</span>
+								{#if taxDirty}
+									<Badge class="bg-warning-container text-on-warning-container">Unsaved changes</Badge>
+								{/if}
+							</div>
+							<Button
+								type="button"
+								size="sm"
+								class="rounded-sm"
+								disabled={saving || loading}
+								onclick={handleSave}
+							>
+								<Save class="size-4" />
+								{saving ? 'Saving…' : 'Save Tax Settings'}
+							</Button>
+						</div>
 						<div class="grid gap-gutter-lg sm:grid-cols-2">
 							<div class="space-y-gutter-sm">
 								<h2 class="font-heading text-headline-md font-semibold text-on-surface">Pricing Mode</h2>
@@ -1772,7 +1883,7 @@
 
 				<!-- Right Column: Quick Bill Check -->
 				<aside class="lg:col-span-4">
-					<div class="sticky top-[calc(var(--layout-topbar-height)+var(--space-page-margin))] space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="sticky top-[calc(var(--layout-header-offset)+var(--space-page-margin))] space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
 						<h2 class="font-heading text-headline-md font-semibold text-on-surface">Quick Bill Check</h2>
 						<div class="grid gap-gutter-sm sm:grid-cols-2 lg:grid-cols-1">
 							<div class="space-y-gutter-xs">
@@ -1831,7 +1942,7 @@
 			</div>
 
 		<!-- TAB 3: ALERTS & NOTIFICATIONS -->
-		{:else}
+		{:else if activeTab === 'alerts'}
 			<div class="max-w-4xl space-y-gutter-lg">
 				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
 					<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
@@ -2132,4 +2243,4 @@
 			</Button>
 		</div>
 	</div>
-</AppShell>
+

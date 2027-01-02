@@ -1,6 +1,7 @@
 import { transport, type TransportClient } from '../../adapters';
 import type { NotificationSettings, TaxSettings } from '../../domain';
 import type { Result } from '../../errors';
+import { queryCache } from '../../state/cache.svelte';
 
 export {
 	ALLOWED_BRAND_ASPECT_RATIOS,
@@ -34,17 +35,18 @@ export {
 
 export {
 	ALLOWED_LOCAL_AI_MODELS,
-	DASHBOARD_GEMMA_MODELS,
-	DEFAULT_DASHBOARD_GEMMA_MODEL,
 	assessLocalAiCompatibility,
 	checkLocalAiEnvironment,
 	generateLocalAiInsight,
 	isAllowedLocalAiModel,
+	isEmbeddingModel,
 	pullLocalAiModel,
 	recommendLocalAiModel,
+	resolveActiveLocalModel,
 	type AllowedLocalAiModel,
 	type LocalAiCompatibility,
 	type LocalAiEnvironment,
+	type LocalAiEnvironmentStatus,
 	type LocalAiGap,
 	type LocalAiInsightResponse,
 	type LocalAiRecommendation,
@@ -59,18 +61,27 @@ export {
 	defaultNotificationSettings,
 	defaultTaxSettings,
 	getDefaultSlabRateBps,
-	validateFormulaExpression
+	loadPreviewTaxSettings,
+	savePreviewTaxSettings,
+	validateFormulaExpression,
+	validateTaxSettings
 } from './tax';
 
 export function getTaxSettings(client: TransportClient = transport): Promise<Result<TaxSettings>> {
-	return client.call<TaxSettings>('get_tax_settings');
+	if (client !== transport) return client.call<TaxSettings>('get_tax_settings');
+	return queryCache.getOrFetch('taxSettings', () => client.call<TaxSettings>('get_tax_settings'));
 }
 
 export function saveTaxSettings(
 	input: TaxSettings,
 	client: TransportClient = transport
 ): Promise<Result<TaxSettings>> {
-	return client.call<TaxSettings>('save_tax_settings', { input });
+	if (client !== transport) return client.call<TaxSettings>('save_tax_settings', { input });
+	return queryCache.runMutation(
+		'save_tax_settings',
+		() => client.call<TaxSettings>('save_tax_settings', { input }),
+		{ invalidate: ['taxSettings'] }
+	);
 }
 
 export function getNotificationSettings(
