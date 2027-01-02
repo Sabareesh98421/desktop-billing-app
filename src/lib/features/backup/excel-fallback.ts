@@ -151,11 +151,12 @@ export function buildFullExcelFallbackWorkbook(
 		},
 		{
 			name: 'Products & Stock',
-			headers: ['SKU', 'Product Name', 'Unit', 'Unit Price (Rs)', 'GST %', 'Stock On Hand', 'Reorder Level', 'Stock Value (Rs)'],
+			headers: ['SKU', 'Product Name', 'Unit', 'Purchase Price (Rs)', 'Selling Price (Rs)', 'GST %', 'Stock On Hand', 'Reorder Level', 'Stock Value (Rs)'],
 			rows: snapshot.products.map((p) => [
 				p.sku,
 				p.name,
 				p.unit,
+				minorUnitsToXlsxCell(p.costPriceMinor ?? 0),
 				minorUnitsToXlsxCell(p.unitPriceMinor),
 				formatTaxRate(p.taxRateBps),
 				p.stockOnHand,

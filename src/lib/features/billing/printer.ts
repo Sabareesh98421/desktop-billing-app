@@ -179,6 +179,8 @@ export function buildEscPosReceiptBytes(
 	const isEstimation = documentKind === 'estimation';
 	const invNo = formatInvoiceNumber(invoice, documentKind);
 	const store = asciiClean(taxSettings.companyName || 'Desktop Billing Store');
+	const shopAddress = asciiClean(taxSettings.address ?? '');
+	const shopPhone = asciiClean(taxSettings.phone ?? '');
 	const title = isEstimation
 		? 'ESTIMATION BILL'
 		: invoice.reversalOfId
@@ -202,6 +204,12 @@ export function buildEscPosReceiptBytes(
 	pushBytes(0x1b, 0x61, 0x01, 0x1b, 0x45, 0x01);
 	pushLine(store.slice(0, cols));
 	pushBytes(0x1b, 0x45, 0x00);
+	if (shopAddress) {
+		for (let i = 0; i < shopAddress.length && i < cols * 2; i += cols) {
+			pushLine(shopAddress.slice(i, i + cols));
+		}
+	}
+	if (shopPhone) pushLine(`Ph: ${shopPhone}`.slice(0, cols));
 	if (taxSettings.gstin) pushLine(`GSTIN: ${taxSettings.gstin}`);
 	if (taxSettings.homeState) pushLine(taxSettings.homeState.slice(0, cols));
 	pushBytes(0x1b, 0x45, 0x01);

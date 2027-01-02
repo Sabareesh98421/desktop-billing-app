@@ -15,6 +15,7 @@ const sampleSnapshot: OfflineFallbackSnapshot = {
 			name: 'Copper Wire 1.5sqmm',
 			unit: 'coil',
 			unitPriceMinor: 150_000,
+			costPriceMinor: 120_000,
 			taxRateBps: 1_800,
 			reorderLevel: 5,
 			stockOnHand: 10
@@ -104,6 +105,9 @@ describe('Offline SQLite Resilience & Neat Excel (.xlsx) Fallback (Issue #34)', 
 		expect(content).toContain('Stock Movements');
 		expect(content).toContain('Ledger Entries');
 		expect(content).toContain('SVP Electrical &amp; Plumbing');
+		expect(content).toContain('Purchase Price (Rs)');
+		expect(content).toContain('Selling Price (Rs)');
+		expect(content).toContain('1200.00'); // ₹1,200.00 purchase price
 		expect(content).toContain('15000.00'); // 10 * ₹1,500 stock value
 		expect(content).toContain('3540.00'); // ₹3,540.00 invoice total
 	});

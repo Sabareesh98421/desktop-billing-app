@@ -83,6 +83,8 @@ pub struct NewProduct {
     pub name: String,
     pub unit: String,
     pub unit_price_minor: MinorUnits,
+    #[serde(default)]
+    pub cost_price_minor: MinorUnits,
     pub tax_rate_bps: i64,
     pub reorder_level: i64,
 }
@@ -95,6 +97,8 @@ pub struct UpdateProduct {
     pub name: String,
     pub unit: String,
     pub unit_price_minor: MinorUnits,
+    #[serde(default)]
+    pub cost_price_minor: MinorUnits,
     pub tax_rate_bps: i64,
     pub reorder_level: i64,
 }
@@ -107,6 +111,8 @@ pub struct Product {
     pub name: String,
     pub unit: String,
     pub unit_price_minor: MinorUnits,
+    #[serde(default)]
+    pub cost_price_minor: MinorUnits,
     pub tax_rate_bps: i64,
     pub reorder_level: i64,
     pub stock_on_hand: i64,
@@ -169,6 +175,10 @@ pub enum GstScope {
 #[serde(rename_all = "camelCase")]
 pub struct TaxSettings {
     pub company_name: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub address: String,
     pub home_state: String,
     pub gstin: String,
     pub pricing_mode: TaxPricingMode,

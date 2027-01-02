@@ -70,6 +70,7 @@ async fn create_invoice_atomically_deducts_stock_and_posts_ledger_and_reverses_c
             name: "Nitrile Gloves".to_string(),
             unit: "box".to_string(),
             unit_price_minor: 50_000, // ₹500.00
+            cost_price_minor: 0,
             tax_rate_bps: 1_800,      // 18%
             reorder_level: 2,
         },
@@ -160,6 +161,7 @@ async fn create_invoice_rejects_insufficient_stock_atomically() {
             name: "Syringe".to_string(),
             unit: "pack".to_string(),
             unit_price_minor: 10_000,
+            cost_price_minor: 0,
             tax_rate_bps: 1_200,
             reorder_level: 5,
         },
@@ -209,6 +211,7 @@ async fn create_invoice_supports_igst_and_non_gst_modes() {
             name: "Pulse Oximeter".to_string(),
             unit: "pcs".to_string(),
             unit_price_minor: 50_000, // ₹500.00
+            cost_price_minor: 0,
             tax_rate_bps: 1_800,      // 18%
             reorder_level: 1,
         },
@@ -289,6 +292,7 @@ async fn create_and_reverse_whole_bill_gst_and_rounded_non_gst_invoices() {
             name: "Item A".to_string(),
             unit: "pcs".to_string(),
             unit_price_minor: 1_040, // ₹10.40
+            cost_price_minor: 0,
             tax_rate_bps: 500,       // 5% (ignored in WholeBill mode)
             reorder_level: 1,
         },
@@ -302,6 +306,7 @@ async fn create_and_reverse_whole_bill_gst_and_rounded_non_gst_invoices() {
             name: "Item B".to_string(),
             unit: "pcs".to_string(),
             unit_price_minor: 1_040, // ₹10.40
+            cost_price_minor: 0,
             tax_rate_bps: 1_200,     // 12% (ignored in WholeBill mode)
             reorder_level: 1,
         },

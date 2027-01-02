@@ -9,6 +9,7 @@ const products: Product[] = [
 		name: 'Copper Wire 1.5sqmm',
 		unit: 'coil',
 		unitPriceMinor: 150_000,
+		costPriceMinor: 0,
 		taxRateBps: 1_800,
 		reorderLevel: 5,
 		stockOnHand: 8
@@ -19,6 +20,7 @@ const products: Product[] = [
 		name: 'CPVC Pipe 25mm',
 		unit: 'ft',
 		unitPriceMinor: 8_500,
+		costPriceMinor: 0,
 		taxRateBps: 1_800,
 		reorderLevel: 10,
 		stockOnHand: 0

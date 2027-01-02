@@ -33,6 +33,8 @@ async fn loads_defaults_and_persists_custom_gst_settings() {
 
     let mut updated = defaults.clone();
     updated.company_name = "Sri Murugan Traders".to_string();
+    updated.phone = "  +91 98765 43210  ".to_string();
+    updated.address = "  42 Bazaar Road, Madurai 625001  ".to_string();
     updated.home_state = "Tamil Nadu (33)".to_string();
     updated.gstin = "33aabcu9603r1zm".to_string();
     updated.pricing_mode = TaxPricingMode::Inclusive;
@@ -41,9 +43,51 @@ async fn loads_defaults_and_persists_custom_gst_settings() {
         .await
         .expect("settings should persist");
     assert_eq!(saved.gstin, "33AABCU9603R1ZM");
+    assert_eq!(saved.phone, "+91 98765 43210");
+    assert_eq!(saved.address, "42 Bazaar Road, Madurai 625001");
 
     let reloaded = get_tax_settings(&db).await.expect("settings should reload");
     assert_eq!(reloaded, saved);
+}
+
+#[test]
+fn deserializes_legacy_tax_settings_without_phone_or_address() {
+    let legacy_json = r#"{
+        "companyName": "Legacy Shop",
+        "homeState": "Tamil Nadu (33)",
+        "gstin": "",
+        "pricingMode": "exclusive",
+        "splitMode": "equal",
+        "sgstShareBps": 5000,
+        "cgstShareBps": 5000,
+        "sgstFormula": "taxable_amount * (sgst_rate / 100)",
+        "cgstFormula": "taxable_amount * (cgst_rate / 100)",
+        "igstFormula": "taxable_amount * ((sgst_rate + cgst_rate) / 100)",
+        "roundToRupee": false,
+        "slabs": []
+    }"#;
+    let parsed: desktop_billing_app_lib::domain::TaxSettings =
+        serde_json::from_str(legacy_json).expect("legacy tax settings JSON must deserialize");
+    assert_eq!(parsed.phone, "");
+    assert_eq!(parsed.address, "");
+}
+
+#[tokio::test]
+async fn rejects_overlong_shop_phone_and_address() {
+    let db = memory_db().await;
+    let mut bad_phone = default_tax_settings();
+    bad_phone.phone = "9".repeat(33);
+    assert!(matches!(
+        save_tax_settings(&db, bad_phone).await,
+        Err(AppError::Validation(_))
+    ));
+
+    let mut bad_address = default_tax_settings();
+    bad_address.address = "A".repeat(241);
+    assert!(matches!(
+        save_tax_settings(&db, bad_address).await,
+        Err(AppError::Validation(_))
+    ));
 }
 
 #[tokio::test]

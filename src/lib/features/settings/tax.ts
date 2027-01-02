@@ -46,6 +46,8 @@ const ALLOWED_VAR_SET = new Set<string>(FORMULA_VARIABLES);
 export function defaultTaxSettings(): TaxSettings {
 	return {
 		companyName: 'SVP',
+		phone: '',
+		address: '',
 		homeState: 'Tamil Nadu (33)',
 		gstin: '',
 		pricingMode: 'exclusive',
@@ -259,6 +261,8 @@ export function validateTaxSettings(raw: unknown): TaxSettings | null {
 	const r = raw as Record<string, unknown>;
 	if (
 		typeof r.companyName !== 'string' ||
+		(r.phone !== undefined && (typeof r.phone !== 'string' || r.phone.length > 32)) ||
+		(r.address !== undefined && (typeof r.address !== 'string' || r.address.length > 240)) ||
 		typeof r.homeState !== 'string' ||
 		typeof r.gstin !== 'string' ||
 		(r.pricingMode !== 'exclusive' && r.pricingMode !== 'inclusive') ||
@@ -326,6 +330,8 @@ export function validateTaxSettings(raw: unknown): TaxSettings | null {
 
 	return {
 		companyName: r.companyName,
+		phone: typeof r.phone === 'string' ? r.phone : '',
+		address: typeof r.address === 'string' ? r.address : '',
 		homeState: r.homeState,
 		gstin: r.gstin,
 		pricingMode: r.pricingMode,

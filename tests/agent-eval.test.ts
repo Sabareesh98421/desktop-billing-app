@@ -15,6 +15,7 @@ const SAMPLE_PRODUCTS: Product[] = [
 		name: 'Water 1-inch Pipe',
 		unit: 'pcs',
 		unitPriceMinor: 15000,
+		costPriceMinor: 0,
 		taxRateBps: 1800,
 		reorderLevel: 10,
 		stockOnHand: 45
@@ -25,6 +26,7 @@ const SAMPLE_PRODUCTS: Product[] = [
 		name: 'Drop Ceiling Clip',
 		unit: 'box',
 		unitPriceMinor: 8000,
+		costPriceMinor: 0,
 		taxRateBps: 1200,
 		reorderLevel: 15,
 		stockOnHand: 5

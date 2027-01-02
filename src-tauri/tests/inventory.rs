@@ -46,6 +46,7 @@ fn product_input() -> NewProduct {
         name: " Surgical gloves ".to_string(),
         unit: " box ".to_string(),
         unit_price_minor: 12_500,
+        cost_price_minor: 9_000,
         tax_rate_bps: 1_800,
         reorder_level: 5,
     }
@@ -63,12 +64,49 @@ async fn create_product_normalizes_fields_and_lists_zero_stock() {
     assert_eq!(created.name, "Surgical gloves");
     assert_eq!(created.unit, "box");
     assert_eq!(created.unit_price_minor, 12_500);
+    assert_eq!(created.cost_price_minor, 9_000);
     assert_eq!(created.tax_rate_bps, 1_800);
     assert_eq!(created.reorder_level, 5);
     assert_eq!(created.stock_on_hand, 0);
 
     let products = list_products(&db).await.expect("catalog should load");
     assert_eq!(products, vec![created]);
+}
+
+#[tokio::test]
+async fn create_and_update_product_reject_negative_cost_price() {
+    let db = database().await;
+    let mut bad = product_input();
+    bad.cost_price_minor = -1;
+    let err = create_product(&db, bad)
+        .await
+        .expect_err("negative purchase price must fail");
+    assert!(matches!(err, AppError::Validation(msg) if msg == "Purchase price cannot be negative"));
+
+    let created = create_product(&db, product_input()).await.unwrap();
+    let upd_err = update_product(
+        &db,
+        UpdateProduct {
+            id: created.id,
+            sku: created.sku,
+            name: created.name,
+            unit: created.unit,
+            unit_price_minor: 12_500,
+            cost_price_minor: -50,
+            tax_rate_bps: 1_800,
+            reorder_level: 5,
+        },
+    )
+    .await
+    .expect_err("negative purchase price on update must fail");
+    assert!(matches!(upd_err, AppError::Validation(msg) if msg == "Purchase price cannot be negative"));
+}
+
+#[test]
+fn deserializes_legacy_product_json_without_cost_price_minor() {
+    let legacy = r#"{"sku":"OLD-1","name":"Old Wire","unit":"pcs","unitPriceMinor":1000,"taxRateBps":1800,"reorderLevel":2}"#;
+    let parsed: NewProduct = serde_json::from_str(legacy).expect("legacy NewProduct must deserialize");
+    assert_eq!(parsed.cost_price_minor, 0);
 }
 
 #[tokio::test]
@@ -333,6 +371,7 @@ async fn update_product_enforces_discipline_units_and_preserves_stock() {
             name: created.name.clone(),
             unit: "20".to_string(),
             unit_price_minor: 2000,
+            cost_price_minor: 0,
             tax_rate_bps: 1800,
             reorder_level: 5,
         },
@@ -349,6 +388,7 @@ async fn update_product_enforces_discipline_units_and_preserves_stock() {
             name: "1.5 Sqmm Wire Coil".to_string(),
             unit: "COIL".to_string(),
             unit_price_minor: 145000,
+            cost_price_minor: 120000,
             tax_rate_bps: 1800,
             reorder_level: 8,
         },
@@ -359,5 +399,6 @@ async fn update_product_enforces_discipline_units_and_preserves_stock() {
     assert_eq!(updated.sku, "SKU-001-UPD");
     assert_eq!(updated.unit, "coil");
     assert_eq!(updated.unit_price_minor, 145000);
+    assert_eq!(updated.cost_price_minor, 120000);
     assert_eq!(updated.stock_on_hand, 12);
 }

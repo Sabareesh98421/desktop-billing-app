@@ -63,6 +63,7 @@ async fn superadmin_and_safe_mode_otp_seed_hashed_and_enforce_data_entry_only() 
             name: "Safe Mode Item".to_string(),
             unit: "pcs".to_string(),
             unit_price_minor: 10_000,
+            cost_price_minor: 0,
             tax_rate_bps: 1800,
             reorder_level: 2,
         },

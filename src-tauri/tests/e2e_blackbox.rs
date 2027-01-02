@@ -69,6 +69,7 @@ async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversa
             name: "Nitrile Gloves".to_string(),
             unit: "box".to_string(),
             unit_price_minor: 50_000, // ₹500.00
+            cost_price_minor: 0,
             tax_rate_bps: 1_800,      // 18%
             reorder_level: 3,
         },
@@ -84,6 +85,7 @@ async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversa
             name: "Surgical Mask".to_string(),
             unit: "pack".to_string(),
             unit_price_minor: 20_000, // ₹200.00
+            cost_price_minor: 0,
             tax_rate_bps: 500,        // 5%
             reorder_level: 2,
         },
@@ -99,6 +101,7 @@ async fn blackbox_full_shopkeeper_day_settings_inventory_gst_igst_nongst_reversa
                 name: "Dup".to_string(),
                 unit: "box".to_string(),
                 unit_price_minor: 100,
+                cost_price_minor: 0,
                 tax_rate_bps: 0,
                 reorder_level: 0,
             }

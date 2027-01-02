@@ -1009,7 +1009,18 @@
 								{/each}
 							</select>
 						</div>
-						<div class="space-y-gutter-xs sm:col-span-2 sm:max-w-md">
+						<div class="space-y-gutter-xs">
+							<Label for="company-phone">Shop Phone</Label>
+							<Input
+								id="company-phone"
+								type="tel"
+								class="tabular-mono rounded-sm"
+								placeholder="e.g., +91 98765 43210"
+								maxlength={32}
+								bind:value={settings.phone}
+							/>
+						</div>
+						<div class="space-y-gutter-xs">
 							<Label for="gstin">GSTIN (optional)</Label>
 							<Input
 								id="gstin"
@@ -1017,6 +1028,16 @@
 								placeholder="33AABCU9603R1ZM"
 								maxlength={15}
 								bind:value={settings.gstin}
+							/>
+						</div>
+						<div class="space-y-gutter-xs sm:col-span-2">
+							<Label for="company-address">Shop Address</Label>
+							<Input
+								id="company-address"
+								class="rounded-sm"
+								placeholder="e.g., 42 Bazaar Road, Madurai 625001"
+								maxlength={240}
+								bind:value={settings.address}
 							/>
 						</div>
 					</div>

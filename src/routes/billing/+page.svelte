@@ -692,64 +692,63 @@
 				</span>
 			</div>
 
-			<div class="flex flex-wrap items-center gap-gutter-md">
-				<!-- Document Kind Toggle: Tax Invoice vs Estimation Bill -->
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				<!-- Unified Document Type + Tax Mode Control Bar (Estimation Bill directly beside GST) -->
 				<div
-					class="inline-flex rounded-sm border border-outline-variant bg-surface p-0.5"
+					class="inline-flex flex-wrap items-center gap-1 rounded-sm border border-outline-variant bg-surface p-0.5"
 					role="group"
-					aria-label="Bill document type"
+					aria-label="Bill type and GST mode"
 				>
-					<button
-						type="button"
-						aria-pressed={!isEstimationMode}
-						onclick={() => {
-							billMode = 'invoice';
-							errorMessage = '';
-						}}
-						class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {!isEstimationMode
-							? 'bg-primary text-on-primary'
-							: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-					>
-						Tax Invoice
-					</button>
-					<button
-						type="button"
-						aria-pressed={isEstimationMode}
-						onclick={() => {
-							billMode = 'estimation';
-							errorMessage = '';
-						}}
-						class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {isEstimationMode
-							? 'bg-warning text-on-warning'
-							: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-					>
-						Estimation Bill
-					</button>
-				</div>
-
-				<!-- Compact 3-way Tax Mode Toggle (crisp contrast) -->
-				<div
-					class="inline-flex rounded-sm border border-outline-variant bg-surface p-0.5"
-					role="group"
-					aria-label="Invoice tax mode"
-				>
-					{#each [
-						{ id: 'intra-state', label: 'GST (SGST+CGST)' },
-						{ id: 'inter-state', label: 'IGST' },
-						{ id: 'none', label: tr('billing.nonGst') }
-					] as mode (mode.id)}
+					<div class="inline-flex items-center" role="group" aria-label="Bill document type">
 						<button
 							type="button"
-							aria-pressed={taxMode === mode.id}
-							onclick={() => (taxMode = mode.id as InvoiceTaxMode)}
-							class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {taxMode ===
-							mode.id
+							aria-pressed={!isEstimationMode}
+							onclick={() => {
+								billMode = 'invoice';
+								errorMessage = '';
+							}}
+							class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {!isEstimationMode
 								? 'bg-primary text-on-primary'
 								: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
 						>
-							{mode.label}
+							Tax Invoice
 						</button>
-					{/each}
+						<button
+							type="button"
+							aria-pressed={isEstimationMode}
+							onclick={() => {
+								billMode = 'estimation';
+								errorMessage = '';
+							}}
+							class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {isEstimationMode
+								? 'bg-warning text-on-warning'
+								: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
+						>
+							Estimation Bill
+						</button>
+					</div>
+
+					<span class="mx-0.5 hidden h-5 w-px bg-outline-variant sm:inline-block" aria-hidden="true"></span>
+
+					<div class="inline-flex items-center" role="group" aria-label="Invoice tax mode">
+						{#each [
+							{ id: 'intra-state', label: 'GST (SGST+CGST)' },
+							{ id: 'inter-state', label: 'IGST' },
+							{ id: 'none', label: tr('billing.nonGst') }
+						] as mode (mode.id)}
+							<button
+								type="button"
+								aria-pressed={taxMode === mode.id}
+								onclick={() => (taxMode = mode.id as InvoiceTaxMode)}
+								class="cursor-pointer rounded-sm px-gutter-sm py-1 text-label-sm font-semibold transition-colors {taxMode ===
+								mode.id
+									? 'bg-primary text-on-primary'
+									: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
+							>
+								{mode.label}
+							</button>
+						{/each}
+					</div>
 				</div>
 
 				<span class="hidden text-body-sm text-on-surface-variant lg:inline">

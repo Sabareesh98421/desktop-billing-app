@@ -16,6 +16,7 @@ const products: Product[] = [
 		name: 'Surgical gloves',
 		unit: 'box',
 		unitPriceMinor: 12_500,
+		costPriceMinor: 0,
 		taxRateBps: 1_800,
 		reorderLevel: 5,
 		stockOnHand: 12
@@ -26,6 +27,7 @@ const products: Product[] = [
 		name: 'Adhesive bandages',
 		unit: 'pack',
 		unitPriceMinor: 5,
+		costPriceMinor: 0,
 		taxRateBps: 1_250,
 		reorderLevel: 5,
 		stockOnHand: 2
@@ -36,6 +38,7 @@ const products: Product[] = [
 		name: 'Cotton swabs',
 		unit: 'box',
 		unitPriceMinor: 10_000,
+		costPriceMinor: 0,
 		taxRateBps: 0,
 		reorderLevel: 0,
 		stockOnHand: 0
@@ -93,6 +96,7 @@ describe('Inventory form parsing', () => {
 				name: 'Surgical gloves',
 				unit: 'box',
 				unitPriceMinor: 12_505,
+				costPriceMinor: 0,
 				taxRateBps: 1_825,
 				reorderLevel: 5
 			}

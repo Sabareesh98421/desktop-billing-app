@@ -59,6 +59,7 @@ pub async fn create_product(db: &DbPool, input: NewProduct) -> AppResult<Product
         name: input.name,
         unit: input.unit,
         unit_price_minor: input.unit_price_minor,
+        cost_price_minor: input.cost_price_minor,
         tax_rate_bps: input.tax_rate_bps,
         reorder_level: input.reorder_level,
         stock_on_hand: 0,
@@ -82,6 +83,7 @@ pub async fn update_product(db: &DbPool, input: UpdateProduct) -> AppResult<Prod
             normalize_unit(&raw_unit)
         },
         unit_price_minor: input.unit_price_minor,
+        cost_price_minor: input.cost_price_minor,
         tax_rate_bps: input.tax_rate_bps,
         reorder_level: input.reorder_level,
     };
@@ -93,6 +95,7 @@ pub async fn update_product(db: &DbPool, input: UpdateProduct) -> AppResult<Prod
         name: normalized.name,
         unit: normalized.unit,
         unit_price_minor: normalized.unit_price_minor,
+        cost_price_minor: normalized.cost_price_minor,
         tax_rate_bps: normalized.tax_rate_bps,
         reorder_level: normalized.reorder_level,
     })
@@ -203,6 +206,11 @@ fn validate_new_product(input: &NewProduct) -> AppResult<()> {
     if input.unit_price_minor < 0 {
         return Err(AppError::Validation(
             "Unit price cannot be negative".to_string(),
+        ));
+    }
+    if input.cost_price_minor < 0 {
+        return Err(AppError::Validation(
+            "Purchase price cannot be negative".to_string(),
         ));
     }
     if input.tax_rate_bps < 0 {

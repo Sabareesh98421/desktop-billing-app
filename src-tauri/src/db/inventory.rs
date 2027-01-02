@@ -6,7 +6,7 @@ use crate::domain::{Product, StockMovement, UpdateProduct};
 use crate::error::{AppError, AppResult};
 
 const PRODUCT_SELECT: &str = "
-    SELECT p.id, p.sku, p.name, p.unit, p.unit_price_minor,
+    SELECT p.id, p.sku, p.name, p.unit, p.unit_price_minor, p.cost_price_minor,
            p.tax_rate_bps, p.reorder_level,
            COALESCE(SUM(sm.quantity_delta), 0) AS stock_on_hand
     FROM products p
@@ -27,14 +27,15 @@ impl DbPool {
 
         let result = sqlx::query(
             "INSERT INTO products \
-             (id, sku, name, unit, unit_price_minor, tax_rate_bps, reorder_level, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, sku, name, unit, unit_price_minor, cost_price_minor, tax_rate_bps, reorder_level, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&product.id)
         .bind(&product.sku)
         .bind(&product.name)
         .bind(&product.unit)
         .bind(product.unit_price_minor)
+        .bind(product.cost_price_minor)
         .bind(product.tax_rate_bps)
         .bind(product.reorder_level)
         .bind(chrono::Utc::now().to_rfc3339())
@@ -66,13 +67,14 @@ impl DbPool {
 
         let res = sqlx::query(
             "UPDATE products \
-             SET sku = ?, name = ?, unit = ?, unit_price_minor = ?, tax_rate_bps = ?, reorder_level = ? \
+             SET sku = ?, name = ?, unit = ?, unit_price_minor = ?, cost_price_minor = ?, tax_rate_bps = ?, reorder_level = ? \
              WHERE id = ? AND deleted_at IS NULL",
         )
         .bind(&input.sku)
         .bind(&input.name)
         .bind(&input.unit)
         .bind(input.unit_price_minor)
+        .bind(input.cost_price_minor)
         .bind(input.tax_rate_bps)
         .bind(input.reorder_level)
         .bind(&input.id)
@@ -113,7 +115,7 @@ impl DbPool {
         let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
 
         let product_row = sqlx::query(
-            "SELECT id, sku, name, unit, unit_price_minor, tax_rate_bps, reorder_level \
+            "SELECT id, sku, name, unit, unit_price_minor, cost_price_minor, tax_rate_bps, reorder_level \
              FROM products WHERE id = ? AND deleted_at IS NULL",
         )
         .bind(product_id)
@@ -154,6 +156,7 @@ impl DbPool {
             name: product_row.try_get("name")?,
             unit: product_row.try_get("unit")?,
             unit_price_minor: product_row.try_get("unit_price_minor")?,
+            cost_price_minor: product_row.try_get("cost_price_minor")?,
             tax_rate_bps: product_row.try_get("tax_rate_bps")?,
             reorder_level: product_row.try_get("reorder_level")?,
             stock_on_hand: new_stock,
@@ -263,6 +266,7 @@ fn product_from_row(row: &sqlx::sqlite::SqliteRow) -> AppResult<Product> {
         name: row.try_get("name")?,
         unit: row.try_get("unit")?,
         unit_price_minor: row.try_get("unit_price_minor")?,
+        cost_price_minor: row.try_get("cost_price_minor")?,
         tax_rate_bps: row.try_get("tax_rate_bps")?,
         reorder_level: row.try_get("reorder_level")?,
         stock_on_hand: row.try_get("stock_on_hand")?,

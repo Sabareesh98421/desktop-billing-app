@@ -48,6 +48,7 @@ async fn hard_delete_is_blocked_on_all_business_tables_and_soft_delete_requires_
             name: "Soft Delete Test Item".to_string(),
             unit: "pcs".to_string(),
             unit_price_minor: 10_000,
+            cost_price_minor: 0,
             tax_rate_bps: 1_800,
             reorder_level: 2,
         },

@@ -169,9 +169,11 @@
 
 	function handleDownloadPdf() {
 		if (!invoice) return;
-		const pdfBytes = buildInvoicePdfBytes(docContext());
-		const ok = downloadBlobFile(pdfBytes, `${invoiceNumber}.pdf`, 'application/pdf');
-		feedback = ok ? `Saved ${invoiceNumber}.pdf offline.` : 'Could not save PDF file.';
+		const sizeSuffix = paperFormat === 'a4' ? 'a4' : 'a5';
+		const filename = `${invoiceNumber}-${sizeSuffix}.pdf`;
+		const pdfBytes = buildInvoicePdfBytes(docContext(), paperFormat);
+		const ok = downloadBlobFile(pdfBytes, filename, 'application/pdf');
+		feedback = ok ? `Saved ${filename} offline.` : 'Could not save PDF file.';
 	}
 
 	function handleDownloadEbillHtml() {
@@ -348,6 +350,12 @@
 							<h3 class="font-heading text-headline-md font-bold text-primary">
 								{taxSettings.companyName.trim() || 'SVP'}
 							</h3>
+							{#if taxSettings.address?.trim()}
+								<p class="text-body-sm text-on-surface-variant">{taxSettings.address.trim()}</p>
+							{/if}
+							{#if taxSettings.phone?.trim()}
+								<p class="tabular-mono text-mono-sm text-on-surface-variant">Ph: {taxSettings.phone.trim()}</p>
+							{/if}
 							{#if taxSettings.gstin}
 								<p class="tabular-mono text-mono-sm text-on-surface-variant">GSTIN: {taxSettings.gstin}</p>
 							{/if}

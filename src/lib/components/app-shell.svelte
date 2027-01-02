@@ -145,6 +145,8 @@
 	let aiEnabled = $state(false);
 	let lang = $state<AppLanguage>('en');
 	let businessName = $state('SVP');
+	let shopPhone = $state('');
+	let shopAddress = $state('');
 	let brandLogoSrc = $state('/company-logo.svg');
 	let topbarUpdate = $state<UpdateState>(initialUpdateState());
 	let agentQuery = $state('');
@@ -379,12 +381,18 @@
 		}
 	}
 
+	let shopMetaLine = $derived(
+		[shopPhone ? `Ph: ${shopPhone}` : '', shopAddress].filter(Boolean).join(' · ')
+	);
+
 	async function syncBusinessNameFromDb() {
 		const taxRes = await getTaxSettings();
 		if (!taxRes.ok) {
 			reportTransportFailure(taxRes.error);
 			return;
 		}
+		shopPhone = (taxRes.data.phone ?? '').trim();
+		shopAddress = (taxRes.data.address ?? '').trim();
 		if (taxRes.data.companyName.trim()) {
 			const dbName = taxRes.data.companyName.trim();
 			const localName = loadGeneralPreferences().businessName.trim();
@@ -508,14 +516,26 @@
 			>
 				<Menu />
 			</Button>
-			<a href="/dashboard" aria-label={businessName} class="flex items-center gap-2">
+			<a
+				href="/dashboard"
+				aria-label={businessName}
+				title={shopMetaLine ? `${businessName} · ${shopMetaLine}` : businessName}
+				class="flex min-w-0 items-center gap-2"
+			>
 				<img
 					src={brandLogoSrc}
 					alt={businessName}
 					class="h-9 max-w-28 w-auto shrink-0 rounded-xs object-contain"
 				/>
-				<span class="hidden max-w-48 truncate font-heading text-body-md font-bold text-on-surface sm:inline">
-					{businessName}
+				<span class="hidden min-w-0 sm:flex sm:flex-col">
+					<span class="max-w-52 truncate font-heading text-body-md leading-tight font-bold text-on-surface">
+						{businessName}
+					</span>
+					{#if shopMetaLine}
+						<span class="max-w-56 truncate text-[11px] leading-tight text-on-surface-variant">
+							{shopMetaLine}
+						</span>
+					{/if}
 				</span>
 			</a>
 		</div>

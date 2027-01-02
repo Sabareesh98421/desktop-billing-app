@@ -6,6 +6,7 @@ export interface ProductDraft {
 	sku: string;
 	name: string;
 	unit: string;
+	costPrice?: string;
 	unitPrice: string;
 	taxRate: string;
 	reorderLevel: string;
@@ -155,6 +156,21 @@ export function formatTaxRate(taxRateBps: number): string {
 	return `${whole}${fraction ? `.${fraction}` : ''}%`;
 }
 
+export function formatPriceMargin(costPriceMinor: number, sellPriceMinor: number): string | null {
+	if (costPriceMinor <= 0 || sellPriceMinor <= 0) return null;
+	const diff = sellPriceMinor - costPriceMinor;
+	const sign = diff >= 0 ? '+' : '-';
+	const absDiff = Math.abs(diff);
+	const pctBps = Number(
+		(BigInt(absDiff) * 10_000n + BigInt(costPriceMinor) / 2n) / BigInt(costPriceMinor)
+	);
+	return `Margin: ${diff < 0 ? '-' : ''}₹${formatMinorUnits(absDiff)} (${sign}${formatTaxRate(pctBps)})`;
+}
+
+export function parseDecimalToMinor(value: string): number | null {
+	return parseDecimalToScaledInteger(value);
+}
+
 export function getStockStatus(product: Product): StockStatus {
 	if (product.stockOnHand <= 0) return 'Out';
 	if (product.stockOnHand <= product.reorderLevel) return 'Low';
@@ -187,6 +203,8 @@ export function parseProductDraft(draft: ProductDraft): ParseResult<NewProduct, 
 	const name = draft.name.trim();
 	const rawUnit = draft.unit.trim();
 	const unit = normalizeProductUnit(rawUnit);
+	const rawCost = (draft.costPrice ?? '').trim();
+	const costPriceMinor = rawCost === '' ? 0 : parseDecimalToScaledInteger(rawCost);
 	const unitPriceMinor = parseDecimalToScaledInteger(draft.unitPrice);
 	const taxRateBps = parseDecimalToScaledInteger(draft.taxRate);
 	const reorderLevel = parseNonNegativeInteger(draft.reorderLevel);
@@ -202,6 +220,8 @@ export function parseProductDraft(draft: ProductDraft): ParseResult<NewProduct, 
 	else if (!isValidProductUnit(rawUnit))
 		errors.unit =
 			'Select a valid Electrical or Plumbing unit (e.g., pcs, box, mm, cm, m, ft, roll, coil, ltr, kg)';
+	if (costPriceMinor === null)
+		errors.costPrice = 'Enter a valid purchase price with up to 2 decimal places';
 	if (unitPriceMinor === null)
 		errors.unitPrice = 'Enter a valid price with up to 2 decimal places';
 	if (taxRateBps === null || taxRateBps > MAX_TAX_RATE_BPS)
@@ -217,6 +237,7 @@ export function parseProductDraft(draft: ProductDraft): ParseResult<NewProduct, 
 			name,
 			unit,
 			unitPriceMinor: unitPriceMinor!,
+			costPriceMinor: costPriceMinor!,
 			taxRateBps: taxRateBps!,
 			reorderLevel: reorderLevel!
 		}

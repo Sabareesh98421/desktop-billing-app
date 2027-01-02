@@ -11,6 +11,7 @@ const PRODUCTS: Product[] = [
 		name: '1-inch Pipe',
 		unit: 'pcs',
 		unitPriceMinor: 15000,
+		costPriceMinor: 0,
 		taxRateBps: 1800,
 		reorderLevel: 10,
 		stockOnHand: 20
@@ -21,6 +22,7 @@ const PRODUCTS: Product[] = [
 		name: 'Brass Valve',
 		unit: 'pcs',
 		unitPriceMinor: 50000,
+		costPriceMinor: 0,
 		taxRateBps: 1800,
 		reorderLevel: 5,
 		stockOnHand: 0

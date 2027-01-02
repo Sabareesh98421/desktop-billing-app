@@ -24,6 +24,7 @@
 		adjustStock,
 		createProduct,
 		formatMinorUnits,
+		formatPriceMargin,
 		formatTaxRate,
 		getStockStatus,
 		isValidProductUnit,
@@ -178,7 +179,15 @@
 	});
 
 	function emptyProductDraft(): ProductDraft {
-		return { sku: '', name: '', unit: 'pcs', unitPrice: '', taxRate: '0', reorderLevel: '0' };
+		return {
+			sku: '',
+			name: '',
+			unit: 'pcs',
+			costPrice: '0.00',
+			unitPrice: '',
+			taxRate: '0',
+			reorderLevel: '0'
+		};
 	}
 
 	async function loadProducts() {
@@ -211,6 +220,7 @@
 			sku: product.sku,
 			name: product.name,
 			unit: safeUnit,
+			costPrice: formatMinorUnits(product.costPriceMinor ?? 0).replace(/,/g, ''),
 			unitPrice: (product.unitPriceMinor / 100).toFixed(2),
 			taxRate: String(product.taxRateBps / 100),
 			reorderLevel: String(product.reorderLevel)
@@ -509,7 +519,9 @@
 												class="w-full cursor-pointer text-left focus:outline-none focus-visible:underline"
 											>
 												<div class="text-body-sm font-semibold text-on-surface">{product.name}</div>
-												<div class="tabular-mono text-mono-sm text-on-surface-variant">{product.sku}</div>
+												<div class="tabular-mono text-mono-sm text-on-surface-variant">
+													{product.sku} · Buy ₹{formatMinorUnits(product.costPriceMinor ?? 0)} · Sell ₹{formatMinorUnits(product.unitPriceMinor)}
+												</div>
 											</button>
 										</td>
 										<td
@@ -534,7 +546,7 @@
 											<td colspan={5} class="px-gutter-md py-gutter-sm text-body-sm">
 												<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
 													<span class="tabular-mono text-mono-sm text-on-surface-variant">
-														₹{formatMinorUnits(product.unitPriceMinor)} / {product.unit} · GST {formatTaxRate(product.taxRateBps)}
+														Buy ₹{formatMinorUnits(product.costPriceMinor ?? 0)} · Sell ₹{formatMinorUnits(product.unitPriceMinor)} / {product.unit} · GST {formatTaxRate(product.taxRateBps)}
 													</span>
 													<button
 														type="button"
@@ -610,10 +622,21 @@
 					<!-- Product Attribute Grid (Stitch 3-column layout) -->
 					<dl class="grid grid-cols-1 gap-gutter-md sm:grid-cols-3">
 						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
-							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.unitPrice')}</dt>
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Purchase Price</dt>
+							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
+								₹{formatMinorUnits(activeProduct.costPriceMinor ?? 0)}
+							</dd>
+						</div>
+						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
+							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">Selling Price</dt>
 							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
 								₹{formatMinorUnits(activeProduct.unitPriceMinor)}
 							</dd>
+							{#if formatPriceMargin(activeProduct.costPriceMinor ?? 0, activeProduct.unitPriceMinor)}
+								<dd class="tabular-mono mt-0.5 text-label-sm text-on-surface-variant">
+									{formatPriceMargin(activeProduct.costPriceMinor ?? 0, activeProduct.unitPriceMinor)}
+								</dd>
+							{/if}
 						</div>
 						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
 							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.stockOnHand')}</dt>
@@ -633,7 +656,7 @@
 								{formatTaxRate(activeProduct.taxRateBps)}
 							</dd>
 						</div>
-						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm sm:col-span-2">
+						<div class="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-sm">
 							<dt class="text-label-sm font-semibold text-on-surface-variant uppercase">{tr('inventory.stockValue')}</dt>
 							<dd class="tabular-mono mt-1 text-mono-md font-semibold text-on-surface">
 								₹{formatMinorUnits(activeProduct.unitPriceMinor * activeProduct.stockOnHand)}

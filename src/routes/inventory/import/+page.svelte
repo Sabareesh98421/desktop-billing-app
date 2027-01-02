@@ -818,6 +818,7 @@
 					name: row.name.trim(),
 					unit: row.unit || 'pcs',
 					unitPriceMinor: row.sellPriceMinor,
+					costPriceMinor: row.unitCostMinor,
 					taxRateBps: row.taxRateBps,
 					reorderLevel: row.reorderLevel
 				},

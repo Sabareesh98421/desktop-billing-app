@@ -25,6 +25,7 @@ const outOfStockWire: Product = {
 	name: '1.5 sqmm FR Copper Wire',
 	unit: 'coil',
 	unitPriceMinor: 145_000, // ₹1,450.00
+	costPriceMinor: 0,
 	taxRateBps: 1_800,
 	reorderLevel: 5,
 	stockOnHand: 0 // out of stock — must still be quotable in an estimation bill
@@ -36,6 +37,7 @@ const pipeProduct: Product = {
 	name: 'CPVC Pipe 25mm',
 	unit: 'ft',
 	unitPriceMinor: 8_500, // ₹85.00
+	costPriceMinor: 0,
 	taxRateBps: 1_800,
 	reorderLevel: 20,
 	stockOnHand: 12
