@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getContext, onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -17,6 +18,14 @@
 	import { appConfig } from '$lib/config';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
+	import {
+		Dialog,
+		DialogContent,
+		DialogDescription,
+		DialogFooter,
+		DialogHeader,
+		DialogTitle
+	} from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import type { Product } from '$lib/domain';
@@ -33,8 +42,11 @@
 	} from '$lib/features/inventory';
 	import {
 		clearImportBatch,
+		countUncommittedRowsForFile,
 		detectValidatedImportKind,
 		formatFileSize,
+		hasUncommittedImportRows,
+		pruneCommittedRows,
 		removeFileFromBatch,
 		type UploadedImportFile
 	} from '$lib/features/inventory/import-batch';
@@ -89,6 +101,15 @@
 	let parsing = $state(false);
 	let importing = $state(false);
 	let importResult = $state('');
+	let importPartial = $state(false);
+	let rowCommitErrors = $state<Record<string, string>>({});
+
+	type PendingDiscardAction =
+		| { kind: 'clear-all' }
+		| { kind: 'cancel' }
+		| { kind: 'remove-file'; fileId: string; fileName: string };
+
+	let pendingDiscard = $state<PendingDiscardAction | null>(null);
 
 	let supplierName = $state('');
 	let billRef = $state('');
@@ -116,6 +137,13 @@
 	let totalPages = $derived(Math.max(1, Math.ceil(activeRows.length / PAGE_SIZE)));
 	let pagedRows = $derived(
 		activeRows.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE)
+	);
+	let discardCount = $derived(
+		pendingDiscard === null
+			? 0
+			: pendingDiscard.kind === 'remove-file'
+				? countUncommittedRowsForFile(activeRows, pendingDiscard.fileId)
+				: activeRows.length
 	);
 
 	interface PersistedFileSummary {
@@ -297,18 +325,32 @@
 	}
 
 	function updateColumnMapping(colIdx: number, mapped: CanonicalColumn) {
-		if (!activeFile) return;
+		if (!activeFile || !rawMatrices.has(activeFile.id)) return;
 		const prev = columnOverridesByFile.get(activeFile.id) ?? {};
 		columnOverridesByFile.set(activeFile.id, { ...prev, [colIdx]: mapped });
 		rebuildAnalysisForFile(activeFile.id);
 	}
 
+	function clearRowCommitError(id: string) {
+		if (!(id in rowCommitErrors)) return;
+		const next = { ...rowCommitErrors };
+		delete next[id];
+		rowCommitErrors = next;
+	}
+
 	function removeUploadedFile(fileId: string) {
+		const removedRowIds = new Set(rows.filter((r) => r.sourceFile === fileId).map((r) => r.id));
 		const next = removeFileFromBatch(uploadedFiles, rows, fileId);
 		uploadedFiles = next.files;
 		rows = next.rows;
 		rawMatrices.delete(fileId);
 		columnOverridesByFile.delete(fileId);
+		if (expandedRowId && removedRowIds.has(expandedRowId)) expandedRowId = null;
+		if (removedRowIds.size > 0) {
+			rowCommitErrors = Object.fromEntries(
+				Object.entries(rowCommitErrors).filter(([id]) => !removedRowIds.has(id))
+			);
+		}
 		fileError = '';
 		cleanupNotice = '';
 
@@ -319,6 +361,10 @@
 			previewZoomed = false;
 			showSchemaMapper = false;
 			showRawTextEditor = false;
+			expandedRowId = null;
+			rowCommitErrors = {};
+			importResult = '';
+			importPartial = false;
 			clearAutoMetadata();
 			clearPageState('import');
 		} else if (activeFileId === fileId) {
@@ -329,7 +375,7 @@
 		if (pageIndex > maxPage) pageIndex = maxPage;
 	}
 
-	function clearAllFiles() {
+	function clearAllFiles(resetMetadata = false) {
 		const cleared = clearImportBatch();
 		uploadedFiles = cleared.files;
 		rows = cleared.rows;
@@ -341,11 +387,68 @@
 		previewZoomed = false;
 		showSchemaMapper = false;
 		showRawTextEditor = false;
+		expandedRowId = null;
+		rowCommitErrors = {};
+		pendingDiscard = null;
 		fileError = '';
 		cleanupNotice = '';
+		importResult = '';
+		importPartial = false;
 		pageIndex = 0;
-		clearAutoMetadata();
+		if (resetMetadata) {
+			supplierName = '';
+			billRef = '';
+			autoSupplier = '';
+			autoBillRef = '';
+		} else {
+			clearAutoMetadata();
+		}
 		clearPageState('import');
+	}
+
+	function requestClearAll() {
+		if (!hasUncommittedImportRows(activeRows)) {
+			clearAllFiles(true);
+			return;
+		}
+		pendingDiscard = { kind: 'clear-all' };
+	}
+
+	function requestRemoveFile(fileId: string, fileName: string) {
+		if (countUncommittedRowsForFile(activeRows, fileId) === 0) {
+			removeUploadedFile(fileId);
+			return;
+		}
+		pendingDiscard = { kind: 'remove-file', fileId, fileName };
+	}
+
+	function requestCancel() {
+		if (!hasUncommittedImportRows(activeRows)) {
+			clearAllFiles(true);
+			void goto('/');
+			return;
+		}
+		pendingDiscard = { kind: 'cancel' };
+	}
+
+	function confirmDiscard() {
+		const action = pendingDiscard;
+		pendingDiscard = null;
+		if (!action) return;
+		if (action.kind === 'remove-file') {
+			removeUploadedFile(action.fileId);
+			return;
+		}
+		clearAllFiles(true);
+		if (action.kind === 'cancel') void goto('/');
+	}
+
+	function isDiscardDialogOpen() {
+		return pendingDiscard !== null;
+	}
+
+	function setDiscardDialogOpen(open: boolean) {
+		if (!open) pendingDiscard = null;
 	}
 
 	function runDataCleanup() {
@@ -551,6 +654,7 @@
 		if (files.length === 0) return;
 		fileError = '';
 		importResult = '';
+		importPartial = false;
 		cleanupNotice = '';
 		parsing = true;
 		for (const file of files) {
@@ -597,6 +701,7 @@
 		field: 'name' | 'qty' | 'unitCost' | 'sellPrice' | 'unit',
 		raw: string
 	) {
+		clearRowCommitError(id);
 		rows = rows.map((r) => {
 			if (r.id !== id) return r;
 			if (field === 'unit') {
@@ -641,6 +746,7 @@
 	}
 
 	function skipRow(id: string) {
+		clearRowCommitError(id);
 		rows = rows.map((r) => (r.id === id ? { ...r, skipped: true } : r));
 		const remaining = rows.filter((r) => !r.skipped).length;
 		const maxPage = Math.max(0, Math.ceil(remaining / PAGE_SIZE) - 1);
@@ -652,12 +758,17 @@
 		importing = true;
 		fileError = '';
 		importResult = '';
+		importPartial = false;
 		cleanupNotice = '';
 
 		let created = 0;
 		let restocked = 0;
+		let committedItems = 0;
 		let failed = 0;
 		const createdSkuIds = new Map<string, string>();
+		const createdProductIdsByRow = new Map<string, string>();
+		const committedRowIds = new Set<string>();
+		const nextRowErrors: Record<string, string> = {};
 		const sourceLabel =
 			uploadedFiles.length > 1
 				? `${uploadedFiles.length} files`
@@ -669,23 +780,35 @@
 		for (const row of activeRows) {
 			if (row.dbMatch === 'review') {
 				failed++;
+				nextRowErrors[row.id] =
+					row.warning || 'Needs review — confirm product name and selling price before commit.';
 				continue;
 			}
 			const existingId = row.matchedProductId ?? createdSkuIds.get(row.sku) ?? null;
 			if (existingId) {
-				if (row.qty > 0) {
-					const adj = await adjustStock(
-						{
-							productId: existingId,
-							quantityDelta: row.qty,
-							reason
-						},
-						transport,
-						{ bulkImport: true }
-					);
-					if (adj.ok) restocked++;
-					else failed++;
+				if (row.qty <= 0) {
+					committedItems++;
+					committedRowIds.add(row.id);
+					continue;
 				}
+				const adj = await adjustStock(
+					{
+						productId: existingId,
+						quantityDelta: row.qty,
+						reason
+					},
+					transport,
+					{ bulkImport: true }
+				);
+				if (!adj.ok) {
+					failed++;
+					nextRowErrors[row.id] = adj.error.message;
+					if (!row.matchedProductId) createdProductIdsByRow.set(row.id, existingId);
+					continue;
+				}
+				restocked++;
+				committedItems++;
+				committedRowIds.add(row.id);
 				continue;
 			}
 
@@ -703,30 +826,89 @@
 			);
 			if (!createdRes.ok) {
 				failed++;
+				nextRowErrors[row.id] = createdRes.error.message;
 				continue;
 			}
 			createdSkuIds.set(row.sku, createdRes.data.id);
 			created++;
-			if (row.qty > 0) {
-				const adj = await adjustStock(
-					{
-						productId: createdRes.data.id,
-						quantityDelta: row.qty,
-						reason
-					},
-					transport,
-					{ bulkImport: true }
-				);
-				if (adj.ok) restocked++;
-				else failed++;
+			if (row.qty <= 0) {
+				committedItems++;
+				committedRowIds.add(row.id);
+				continue;
+			}
+			const adj = await adjustStock(
+				{
+					productId: createdRes.data.id,
+					quantityDelta: row.qty,
+					reason
+				},
+				transport,
+				{ bulkImport: true }
+			);
+			if (!adj.ok) {
+				failed++;
+				// Link row to the newly created product so retrying updates stock instead of duplicating the SKU.
+				createdProductIdsByRow.set(row.id, createdRes.data.id);
+				nextRowErrors[row.id] = `Product created, stock update failed: ${adj.error.message}`;
+				continue;
+			}
+			restocked++;
+			committedItems++;
+			committedRowIds.add(row.id);
+		}
+
+		if (committedRowIds.size > 0) {
+			for (const r of rows) {
+				if (r.skipped) committedRowIds.add(r.id);
 			}
 		}
 
+		const updatedRows =
+			createdProductIdsByRow.size > 0
+				? rows.map((r) => {
+						const productId = createdProductIdsByRow.get(r.id);
+						return productId ? { ...r, matchedProductId: productId, dbMatch: 'matched' as const } : r;
+					})
+				: rows;
+		const remaining = pruneCommittedRows(uploadedFiles, updatedRows, committedRowIds);
+
 		importing = false;
-		// Always clear uploaded files, preview, raw text, and persisted state after commit (Issue #11)
-		clearAllFiles();
+		if (remaining.rows.length === 0) {
+			clearAllFiles(false);
+			await loadExistingProducts();
+			importPartial = false;
+			importResult = `Added ${created} new SKU(s), updated ${restocked} stock(s). Upload buffer cleared.`;
+			return;
+		}
+
+		const keptFileIds = new Set(remaining.files.map((f) => f.id));
+		for (const fileId of [...rawMatrices.keys()]) {
+			if (!keptFileIds.has(fileId)) rawMatrices.delete(fileId);
+		}
+		for (const fileId of [...columnOverridesByFile.keys()]) {
+			if (!keptFileIds.has(fileId)) columnOverridesByFile.delete(fileId);
+		}
+		uploadedFiles = remaining.files;
+		rows = remaining.rows;
+		rowCommitErrors = nextRowErrors;
+		const keptRowIds = new Set(remaining.rows.map((r) => r.id));
+		if (expandedRowId && !keptRowIds.has(expandedRowId)) expandedRowId = null;
+		if (!activeFileId || !keptFileIds.has(activeFileId)) {
+			const last = uploadedFiles[uploadedFiles.length - 1];
+			if (last) selectActiveFile(last.id);
+			else {
+				activeFileId = null;
+				rawExtractedText = '';
+				previewDataUrl = null;
+				previewZoomed = false;
+			}
+		}
+		const maxPage = Math.max(0, Math.ceil(activeRows.length / PAGE_SIZE) - 1);
+		if (pageIndex > maxPage) pageIndex = maxPage;
+
 		await loadExistingProducts();
-		importResult = `Committed: ${created} new SKU(s), ${restocked} stock receipt(s)${failed > 0 ? `, ${failed} skipped/needs review` : ''}.`;
+		importPartial = true;
+		importResult = `Committed ${committedItems} item(s); ${failed} item(s) were NOT added and remain below — fix and retry.`;
 	}
 
 	function handleShortcut(event: KeyboardEvent) {
@@ -812,7 +994,7 @@
 						variant="outline"
 						size="sm"
 						class="rounded-sm bg-surface text-error hover:bg-error-container"
-						onclick={clearAllFiles}
+						onclick={requestClearAll}
 					>
 						<Trash2 class="size-4" />
 						Clear All
@@ -833,8 +1015,17 @@
 			</div>
 		{/if}
 		{#if importResult}
-			<div class="flex items-center gap-gutter-sm rounded-card border border-success bg-success-container p-gutter-md text-body-sm text-on-success-container" role="status">
-				<CheckCircle2 class="size-4 shrink-0" />
+			<div
+				class="flex items-center gap-gutter-sm rounded-card border p-gutter-md text-body-sm {importPartial
+					? 'border-warning bg-warning-container text-on-warning-container'
+					: 'border-success bg-success-container text-on-success-container'}"
+				role="status"
+			>
+				{#if importPartial}
+					<TriangleAlert class="size-4 shrink-0" aria-hidden="true" />
+				{:else}
+					<CheckCircle2 class="size-4 shrink-0" aria-hidden="true" />
+				{/if}
 				<span>{importResult}</span>
 			</div>
 		{/if}
@@ -935,7 +1126,7 @@
 										type="button"
 										aria-label={`Remove ${fileEntry.name}`}
 										title={`Remove ${fileEntry.name}`}
-										onclick={() => removeUploadedFile(fileEntry.id)}
+										onclick={() => requestRemoveFile(fileEntry.id, fileEntry.name)}
 										class="inline-flex size-7 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant hover:bg-error-container hover:text-error"
 									>
 										<X class="size-4" aria-hidden="true" />
@@ -1073,6 +1264,7 @@
 
 		<!-- Interactive Excel Schema Mapper -->
 		{#if analysis && showSchemaMapper}
+			{@const canRemapColumns = Boolean(activeFile && rawMatrices.has(activeFile.id))}
 			<section class="space-y-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg">
 				<div>
 					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
@@ -1081,6 +1273,14 @@
 					<p class="text-body-sm text-on-surface-variant">
 						{tr('import.schemaSubtitle')}
 					</p>
+					{#if !canRemapColumns}
+						<p
+							role="status"
+							class="mt-gutter-xs rounded-sm border border-warning/40 bg-warning-container/40 px-gutter-sm py-gutter-xs text-body-sm text-on-warning-container"
+						>
+							Re-upload file to change column mapping — inline row edits still work.
+						</p>
+					{/if}
 				</div>
 				<div class="grid gap-gutter-sm sm:grid-cols-2 lg:grid-cols-4">
 					{#each analysis.columns as col (col.index)}
@@ -1093,9 +1293,10 @@
 							</span>
 							<select
 								value={col.mappedTo}
+								disabled={!canRemapColumns}
 								onchange={(e) =>
 									updateColumnMapping(col.index, e.currentTarget.value as CanonicalColumn)}
-								class="mt-1 h-8 rounded-sm border border-outline-variant bg-surface px-2 text-body-sm text-on-surface"
+								class="mt-1 h-8 rounded-sm border border-outline-variant bg-surface px-2 text-body-sm text-on-surface disabled:cursor-not-allowed disabled:opacity-60"
 							>
 								{#each COLUMN_OPTIONS as opt (opt.value)}
 									<option value={opt.value}>{opt.label}</option>
@@ -1154,11 +1355,13 @@
 							{#each pagedRows as row (row.id)}
 								{@const isOpen = expandedRowId === row.id}
 								<tr
-									class="transition-colors {row.dbMatch === 'review'
-										? 'bg-warning-container/25 hover:bg-warning-container/35'
-										: row.dbMatch === 'new'
-											? 'bg-primary-tint/20 hover:bg-primary-tint/30'
-											: 'hover:bg-surface-container-low'}"
+									class="transition-colors {rowCommitErrors[row.id]
+										? 'bg-error-container/25 hover:bg-error-container/35'
+										: row.dbMatch === 'review'
+											? 'bg-warning-container/25 hover:bg-warning-container/35'
+											: row.dbMatch === 'new'
+												? 'bg-primary-tint/20 hover:bg-primary-tint/30'
+												: 'hover:bg-surface-container-low'}"
 								>
 									<td class="px-gutter-sm py-2.5 text-center">
 										<button
@@ -1188,6 +1391,14 @@
 											</span>
 											{#if row.warning}
 												<span role="alert" class="text-body-sm text-warning">{row.warning}</span>
+											{/if}
+											{#if rowCommitErrors[row.id]}
+												<Badge
+													class="h-auto max-w-full whitespace-normal bg-error-container text-left text-on-error-container"
+													role="alert"
+												>
+													{rowCommitErrors[row.id]}
+												</Badge>
 											{/if}
 										</div>
 									</td>
@@ -1322,7 +1533,7 @@
 				<span>Bill Total: <strong class="tabular-mono text-mono-md text-on-surface">₹{formatMinorUnits(billTotalMinor)}</strong></span>
 			</div>
 			<div class="flex items-center gap-gutter-sm">
-				<Button href="/" variant="outline" size="sm" class="min-h-9 rounded-sm">{tr('common.cancel')}</Button>
+				<Button type="button" variant="outline" size="sm" class="min-h-9 rounded-sm" onclick={requestCancel}>{tr('common.cancel')}</Button>
 				<Button
 					type="button"
 					size="sm"
@@ -1336,4 +1547,43 @@
 			</div>
 		</div>
 	{/snippet}
+
+	<Dialog bind:open={isDiscardDialogOpen, setDiscardDialogOpen}>
+		<DialogContent class="gap-gutter-md rounded-card sm:max-w-md">
+			<DialogHeader>
+				<DialogTitle class="font-heading text-headline-md">
+					{#if pendingDiscard?.kind === 'remove-file'}
+						Remove {pendingDiscard.fileName}?
+					{:else if pendingDiscard?.kind === 'cancel'}
+						Discard uncommitted items?
+					{:else}
+						Clear upload buffer?
+					{/if}
+				</DialogTitle>
+				<DialogDescription class="text-body-sm text-on-surface-variant">
+					These {discardCount} extracted item(s) have not been added to inventory yet. Clearing will discard them. Are you sure you want to clear?
+				</DialogDescription>
+			</DialogHeader>
+			<DialogFooter class="border-outline-variant bg-surface-container-low">
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					class="rounded-sm"
+					onclick={() => (pendingDiscard = null)}
+				>
+					Keep Items
+				</Button>
+				<Button
+					type="button"
+					variant="destructive"
+					size="sm"
+					class="rounded-sm"
+					onclick={confirmDiscard}
+				>
+					Discard & Clear
+				</Button>
+			</DialogFooter>
+		</DialogContent>
+	</Dialog>
 
