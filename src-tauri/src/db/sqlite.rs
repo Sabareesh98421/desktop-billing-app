@@ -172,7 +172,12 @@ fn ensure_parent_dir(file_path: &Path) -> AppResult<()> {
 /// Opens a strictly read-only SQLite pool (`PRAGMA query_only = ON`, `trusted_schema = OFF`,
 /// bounded `busy_timeout`) for the Quick Query / Numbers Agent (Tamil & SQL) sandbox.
 pub async fn connect_sqlite_readonly(url: &str, cfg: &DatabaseConfig) -> AppResult<SqlitePool> {
-    let options = SqliteConnectOptions::from_str(url)?
+    let base_options = if url.starts_with("sqlite:") {
+        SqliteConnectOptions::from_str(url)?
+    } else {
+        SqliteConnectOptions::new().filename(Path::new(url))
+    };
+    let options = base_options
         .read_only(true)
         .busy_timeout(Duration::from_millis(cfg.read_only_query_timeout_ms.max(250)))
         .pragma("query_only", "ON")

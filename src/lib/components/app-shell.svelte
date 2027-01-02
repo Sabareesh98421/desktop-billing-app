@@ -35,12 +35,13 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import type { AuthStatus, Invoice, Party, Product } from '$lib/domain';
-	import { runAgentQuery, type AgentQueryResult } from '$lib/features/agent/engine';
+	import { runExecutedSqlAgentQuery } from '$lib/features/agent/engine';
 	import { getAuthStatus, loginWithOtp, logout } from '$lib/features/auth';
 	import { listInvoices, listParties } from '$lib/features/billing';
 	import { listProducts } from '$lib/features/inventory';
 	import { getTaxSettings, isSafeBrandLogoDataUrl, loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
 	import { navLabel, t } from '$lib/i18n';
+	import { agentHistoryStore } from '$lib/state/agent-history.svelte';
 	import { loadPageState, savePageState } from '$lib/state/persist';
 	import {
 		checkBackendHealth,
@@ -153,7 +154,7 @@
 	let agentRunning = $state(false);
 	let agentPendingPrompt = $state('');
 	let agentError = $state('');
-	let agentHistory = $state<AgentQueryResult[]>([]);
+	let agentHistory = $derived([...agentHistoryStore.entries].reverse());
 	let agentScrollEl = $state<HTMLElement | null>(null);
 	let agentPos = $state<{ x: number; y: number } | null>(null);
 	let dragState = $state<{ startX: number; startY: number; origX: number; origY: number } | null>(
@@ -325,18 +326,13 @@
 		agentRunning = true;
 		agentError = '';
 		await scrollAgentToBottom();
-		const [pRes, iRes] = await Promise.all([listProducts(), listInvoices()]);
+		const res = await runExecutedSqlAgentQuery(q, { lang });
 		agentRunning = false;
 		agentPendingPrompt = '';
-		if (!pRes.ok || !iRes.ok) {
+		if (res.mode === 'offline-preview' && !res.sqlPreview.startsWith('-- No SQL generated')) {
 			agentError = t(lang, 'agent.offlineError');
-			await scrollAgentToBottom();
-			return;
 		}
-		searchProducts = pRes.data;
-		searchInvoices = iRes.data;
-		const res = runAgentQuery(q, pRes.data, iRes.data, lang);
-		agentHistory = [...agentHistory.slice(-19), res];
+		agentHistoryStore.add(res);
 		await scrollAgentToBottom();
 	}
 
@@ -449,8 +445,7 @@
 		if (!shellHydrated) return;
 		savePageState('shell', {
 			collapsed,
-			agentOpen,
-			agentHistory: agentHistory.slice(-20)
+			agentOpen
 		});
 	});
 
@@ -458,10 +453,9 @@
 		const savedShell = loadPageState<{
 			collapsed: boolean;
 			agentOpen: boolean;
-			agentHistory: AgentQueryResult[];
-		}>('shell', { collapsed: false, agentOpen: false, agentHistory: [] });
+		}>('shell', { collapsed: false, agentOpen: false });
 		collapsed = savedShell.collapsed;
-		agentHistory = Array.isArray(savedShell.agentHistory) ? savedShell.agentHistory : [];
+		agentHistoryStore.hydrate();
 		syncAiPreference();
 		if (aiEnabled) agentOpen = savedShell.agentOpen;
 		shellHydrated = true;
@@ -931,7 +925,7 @@
 							<button
 								type="button"
 								onclick={() => {
-									agentHistory = [];
+									agentHistoryStore.clear();
 									agentError = '';
 								}}
 								class="cursor-pointer rounded-sm px-1.5 py-0.5 text-label-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
@@ -996,14 +990,28 @@
 									: 'border-outline-variant bg-surface-container-low text-on-surface'}"
 							>
 								<div class="flex items-center justify-between gap-gutter-xs">
-									<span class="text-label-sm font-semibold text-on-surface-variant">{t(lang, 'agent.answer')}</span>
+									<span class="text-label-sm font-semibold text-on-surface-variant">
+										{entry.mode === 'deterministic-sql'
+											? 'Executed SQL'
+											: entry.mode === 'local-llm-sql'
+												? 'Local AI SQL'
+												: entry.mode === 'blocked'
+													? 'Blocked'
+													: 'Offline Preview'}
+									</span>
 									<span
 										class="tabular-mono rounded-sm px-1.5 py-0.5 text-label-sm font-semibold {entry
-											.evalReport.status === 'pass'
+											.evalReport.status === 'verified'
 											? 'bg-success-container text-on-success-container'
-											: 'bg-error-container text-on-error-container'}"
+											: entry.evalReport.status === 'failed'
+												? 'bg-error-container text-on-error-container'
+												: 'bg-warning-container text-on-warning-container'}"
 									>
-										Eval {entry.evalReport.passedCount}/{entry.evalReport.totalCount}
+										{entry.evalReport.status === 'verified'
+											? `Verified ${entry.evalReport.passedCount}/${entry.evalReport.totalCount}`
+											: entry.evalReport.status === 'failed'
+												? `Failed ${entry.evalReport.passedCount}/${entry.evalReport.totalCount}`
+												: 'Unverified'}
 									</span>
 								</div>
 								<p>{entry.summary}</p>

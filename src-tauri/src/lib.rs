@@ -69,6 +69,7 @@ pub fn run() {
             commands::check_local_ai_environment,
             commands::pull_ollama_model,
             commands::generate_local_ai_insight,
+            commands::run_readonly_agent_query,
             commands::extract_image_text,
             commands::auth_status,
             commands::login_with_otp,

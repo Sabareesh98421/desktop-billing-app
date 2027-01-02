@@ -1,3 +1,4 @@
+pub mod agent_sql;
 pub mod ai;
 pub mod auth;
 pub mod backup;

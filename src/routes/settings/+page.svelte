@@ -1441,6 +1441,15 @@
 						{@const isMobileHost = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)}
 						{@const compat = assessLocalAiCompatibility(aiEnv, isMobileHost)}
 
+						{#if aiEnv.status === 'ollama_stopped'}
+							<div
+								role="status"
+								class="rounded-sm border border-warning bg-warning-container p-gutter-sm text-body-sm text-on-warning-container"
+							>
+								Ollama is installed but not running. Start Ollama to discover installed models and use local AI.
+							</div>
+						{/if}
+
 						{#if compat.status === 'unsupported'}
 							<div
 								role="status"
@@ -1507,11 +1516,11 @@
 									<Label for="local-ai-model">Multitasking-safe model</Label>
 									<select
 										id="local-ai-model"
-										value={general.aiModel || aiEnv.recommendedModel || aiEnv.safeModels[0] || 'qwen2.5:1.5b'}
+										value={general.aiModel || aiEnv.installedModels[0] || aiEnv.recommendedModel || aiEnv.safeModels[0] || 'qwen2.5:1.5b'}
 										onchange={(e) => selectLocalAiModel(e.currentTarget.value)}
 										class="flex h-10 w-full rounded-sm border border-outline-variant bg-surface px-gutter-sm text-body-md text-on-surface focus:border-primary focus:outline-none"
 									>
-										{#each (aiEnv.safeModels.length > 0 ? aiEnv.safeModels : ALLOWED_LOCAL_AI_MODELS) as modelTag (modelTag)}
+										{#each [...new Set([...aiEnv.installedModels, ...(aiEnv.safeModels.length > 0 ? aiEnv.safeModels : ALLOWED_LOCAL_AI_MODELS)])] as modelTag (modelTag)}
 											<option value={modelTag}>{modelTag}</option>
 										{/each}
 									</select>

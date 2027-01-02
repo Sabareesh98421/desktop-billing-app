@@ -10,7 +10,7 @@ use crate::domain::{
 };
 use crate::error::AppResult;
 use crate::services::request_guard::{IdempotencyGuard, RateBucket, RequestGuard};
-use crate::services::{ai, auth, backup, billing, inventory, ocr, printer, settings};
+use crate::services::{agent_sql, ai, auth, backup, billing, inventory, ocr, printer, settings};
 
 const IDEMPOTENCY_TTL: Duration = Duration::from_secs(30);
 const MAX_HEAVY_CONCURRENCY: usize = 2;
@@ -262,6 +262,17 @@ pub async fn generate_local_ai_insight(
     tauri::async_runtime::spawn_blocking(move || ai::generate_local_ai_insight(&model, &prompt))
         .await
         .map_err(|_| crate::error::AppError::Config("local AI inference task failed".to_string()))?
+}
+
+#[tauri::command]
+pub async fn run_readonly_agent_query(
+    state: State<'_, AppState>,
+    sql: String,
+) -> AppResult<agent_sql::AgentSqlResult> {
+    state.guard.check_rate_limit(RateBucket::HeavyCompute, "run_readonly_agent_query")?;
+    let _slot = state.guard.acquire_heavy_slot(MAX_HEAVY_CONCURRENCY)?;
+    let allow_cost_columns = auth::can_view_cost_columns(&state.db).await?;
+    agent_sql::execute_readonly_agent_sql(&state.db, &sql, allow_cost_columns).await
 }
 
 #[tauri::command]

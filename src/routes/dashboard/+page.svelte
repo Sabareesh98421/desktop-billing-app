@@ -24,26 +24,25 @@
 	import { Label } from '$lib/components/ui/label';
 	import type { Invoice, Product } from '$lib/domain';
 	import {
+		buildBaselineDashboardBrief,
 		buildDashboardGrounding,
-		buildGemmaDashboardPrompt,
-		buildVerifiedBaselineBrief,
+		buildDashboardPrompt,
 		evaluateDashboardInsight,
 		type DashboardEvaluatedBrief
 	} from '$lib/features/agent/dashboard-eval';
-	import type { AgentQueryResult } from '$lib/features/agent/engine';
 	import { listInvoices } from '$lib/features/billing';
 	import { formatMinorUnits, getStockStatus, listProducts } from '$lib/features/inventory';
 	import { computeReportsAnalytics } from '$lib/features/reports/analytics';
 	import {
-		DASHBOARD_GEMMA_MODELS,
-		DEFAULT_DASHBOARD_GEMMA_MODEL,
+		checkLocalAiEnvironment,
 		generateLocalAiInsight,
-		isAllowedLocalAiModel,
+		isEmbeddingModel,
 		loadGeneralPreferences,
 		pullLocalAiModel,
-		type AllowedLocalAiModel
+		resolveActiveLocalModel
 	} from '$lib/features/settings';
 	import { getAppLanguage, tr } from '$lib/i18n/state.svelte';
+	import { agentHistoryStore } from '$lib/state/agent-history.svelte';
 	import { loadPageState, savePageState } from '$lib/state/persist';
 
 	interface CustomDashboardView {
@@ -55,10 +54,6 @@
 		showPinnedAgent: boolean;
 	}
 
-	interface SavedAgentWidget extends AgentQueryResult {
-		pinned?: boolean;
-	}
-
 	let products = $state<Product[]>([]);
 	let invoices = $state<Invoice[]>([]);
 	let loading = $state(true);
@@ -67,16 +62,19 @@
 	let stateHydrated = $state(false);
 	let customDashboards = $state<CustomDashboardView[]>([]);
 	let activeDashId = $state<string>('default');
-	let pinnedAgentWidgets = $state<SavedAgentWidget[]>([]);
+	let pinnedAgentWidgets = $derived(agentHistoryStore.pinned);
 
-	let gemmaModel = $state<AllowedLocalAiModel>(DEFAULT_DASHBOARD_GEMMA_MODEL);
-	let gemmaQuestion = $state('');
-	let gemmaRunning = $state(false);
-	let gemmaPulling = $state(false);
-	let gemmaNeedsDownload = $state(false);
-	let gemmaStatusNote = $state('');
-	let gemmaEvalOpen = $state(false);
-	let gemmaBrief = $state<DashboardEvaluatedBrief | null>(null);
+	let aiEnabled = $state(false);
+	let lastPreferredModel = $state('');
+	let installedModels = $state<string[]>([]);
+	let activeModel = $state('');
+	let aiQuestion = $state('');
+	let aiRunning = $state(false);
+	let aiPulling = $state(false);
+	let aiNeedsDownload = $state(false);
+	let aiStatusNote = $state('');
+	let aiEvalOpen = $state(false);
+	let aiBrief = $state<DashboardEvaluatedBrief | null>(null);
 
 	let createModalOpen = $state(false);
 	let newDashName = $state('');
@@ -98,15 +96,8 @@
 	let lang = $derived(getAppLanguage());
 	let analytics = $derived(computeReportsAnalytics(products, invoices));
 	let dashboardGrounding = $derived(buildDashboardGrounding(products, invoices));
-	let activeGemmaBrief = $derived(
-		gemmaBrief ??
-			evaluateDashboardInsight(
-				buildVerifiedBaselineBrief(dashboardGrounding, lang),
-				dashboardGrounding,
-				gemmaModel,
-				'Verified SQLite Baseline',
-				lang
-			)
+	let activeAiBrief = $derived(
+		aiBrief ?? buildBaselineDashboardBrief(dashboardGrounding, lang)
 	);
 
 	// Live 7-day sales sparkline points computed from netInvoices
@@ -181,6 +172,47 @@
 		savePageState('dashboard', { expandedId, activeDashId, customDashboards });
 	});
 
+	async function discoverLocalModels() {
+		const prefs = loadGeneralPreferences();
+		const envRes = await checkLocalAiEnvironment();
+		if (!envRes.ok) {
+			installedModels = [];
+			activeModel = '';
+			aiStatusNote = 'Desktop Ollama runtime unavailable in preview mode. Showing baseline summary.';
+			return;
+		}
+		const env = envRes.data;
+		const usable = env.installedModels.filter((m) => !isEmbeddingModel(m));
+		installedModels = usable;
+		lastPreferredModel = prefs.aiModel;
+		const picked = resolveActiveLocalModel(prefs.aiModel, usable);
+		activeModel = picked ?? '';
+		if (env.status === 'ollama_stopped') {
+			aiStatusNote = 'Ollama is stopped — start Ollama to use local AI.';
+		} else if (env.status === 'ollama_not_installed') {
+			aiStatusNote = 'Install Ollama from https://ollama.com/download to enable local AI.';
+		} else if (usable.length === 0) {
+			aiStatusNote = 'No local model installed in Ollama yet.';
+		} else {
+			aiStatusNote = '';
+		}
+	}
+
+	function syncAiPrefs() {
+		const prefs = loadGeneralPreferences();
+		const nextEnabled = prefs.aiEnabled;
+		const turnedOn = nextEnabled && !aiEnabled;
+		aiEnabled = nextEnabled;
+		if (turnedOn) {
+			void discoverLocalModels();
+		} else if (nextEnabled && prefs.aiModel !== lastPreferredModel) {
+			lastPreferredModel = prefs.aiModel;
+			if (installedModels.length > 0) {
+				activeModel = resolveActiveLocalModel(prefs.aiModel, installedModels) ?? '';
+			}
+		}
+	}
+
 	onMount(() => {
 		const saved = loadPageState<{
 			expandedId: string | null;
@@ -199,94 +231,82 @@
 				? saved.activeDashId
 				: 'default';
 
-		const savedAgent = loadPageState<{ history: SavedAgentWidget[] }>('agent', { history: [] });
-		pinnedAgentWidgets = Array.isArray(savedAgent.history)
-			? savedAgent.history.filter((h) => h.pinned)
-			: [];
-
-		const prefs = loadGeneralPreferences();
-		if (prefs.aiModel && isAllowedLocalAiModel(prefs.aiModel) && prefs.aiModel.startsWith('gemma')) {
-			gemmaModel = prefs.aiModel;
-		}
+		agentHistoryStore.hydrate();
+		aiEnabled = loadGeneralPreferences().aiEnabled;
+		if (aiEnabled) void discoverLocalModels();
 
 		stateHydrated = true;
 		void load();
+		window.addEventListener('desktop-billing:prefs-changed', syncAiPrefs);
+		window.addEventListener('storage', syncAiPrefs);
+		return () => {
+			window.removeEventListener('desktop-billing:prefs-changed', syncAiPrefs);
+			window.removeEventListener('storage', syncAiPrefs);
+		};
 	});
 
-	async function runDashboardGemmaBrief(event?: SubmitEvent) {
+	async function runDashboardAiBrief(event?: SubmitEvent) {
 		event?.preventDefault();
-		if (gemmaRunning) return;
-		gemmaRunning = true;
-		gemmaNeedsDownload = false;
-		gemmaStatusNote = '';
-
+		if (aiRunning) return;
 		const grounding = buildDashboardGrounding(products, invoices);
-		const prompt = buildGemmaDashboardPrompt(grounding, gemmaQuestion, lang);
-		const res = await generateLocalAiInsight(gemmaModel, prompt);
-		gemmaRunning = false;
+		if (!activeModel) {
+			aiStatusNote = aiStatusNote || 'No local completion model installed in Ollama.';
+			aiBrief = buildBaselineDashboardBrief(grounding, lang);
+			return;
+		}
+		aiRunning = true;
+		aiNeedsDownload = false;
+		aiStatusNote = '';
+
+		const prompt = buildDashboardPrompt(grounding, aiQuestion, lang);
+		const res = await generateLocalAiInsight(activeModel, prompt);
+		aiRunning = false;
 
 		if (!res.ok) {
-			gemmaStatusNote =
-				'Desktop Ollama runtime unavailable in preview mode. Showing verified SQLite baseline with live Eval.';
-			gemmaBrief = evaluateDashboardInsight(
-				buildVerifiedBaselineBrief(grounding, lang),
-				grounding,
-				gemmaModel,
-				'Verified SQLite Baseline',
-				lang
-			);
+			aiStatusNote = 'Desktop Ollama runtime unavailable in preview mode. Showing baseline summary.';
+			aiBrief = buildBaselineDashboardBrief(grounding, lang);
 			return;
 		}
 
-		gemmaStatusNote = res.data.note;
+		aiStatusNote = res.data.note;
 		if (res.data.status === 'model_missing') {
-			gemmaNeedsDownload = true;
-			gemmaBrief = evaluateDashboardInsight(
-				buildVerifiedBaselineBrief(grounding, lang),
-				grounding,
-				gemmaModel,
-				'Verified SQLite Baseline',
-				lang
-			);
+			aiNeedsDownload = true;
+			aiBrief = buildBaselineDashboardBrief(grounding, lang);
 			return;
 		}
 
 		if (res.data.status !== 'ok' || !res.data.response.trim()) {
-			gemmaBrief = evaluateDashboardInsight(
-				buildVerifiedBaselineBrief(grounding, lang),
-				grounding,
-				gemmaModel,
-				'Verified SQLite Baseline',
-				lang
-			);
+			aiBrief = buildBaselineDashboardBrief(grounding, lang);
 			return;
 		}
 
-		gemmaBrief = evaluateDashboardInsight(
+		aiBrief = evaluateDashboardInsight(
 			res.data.response,
 			grounding,
-			gemmaModel,
-			`Google Gemma (${gemmaModel})`,
-			lang
+			activeModel,
+			`Local AI (${activeModel})`,
+			lang,
+			aiQuestion
 		);
-		if (gemmaBrief.evalReport.status === 'fail') {
-			gemmaEvalOpen = true;
+		if (aiBrief.evalStatus === 'failed') {
+			aiEvalOpen = true;
 		}
 	}
 
-	async function downloadDashboardGemma() {
-		if (gemmaPulling) return;
-		gemmaPulling = true;
-		gemmaStatusNote = `Downloading ${gemmaModel} via Ollama…`;
-		const res = await pullLocalAiModel(gemmaModel);
-		gemmaPulling = false;
+	async function downloadActiveModel() {
+		if (aiPulling || !activeModel) return;
+		aiPulling = true;
+		aiStatusNote = `Downloading ${activeModel} via Ollama…`;
+		const res = await pullLocalAiModel(activeModel);
+		aiPulling = false;
 		if (!res.ok) {
-			gemmaStatusNote = res.error.message;
+			aiStatusNote = res.error.message;
 			return;
 		}
-		gemmaNeedsDownload = false;
-		gemmaStatusNote = res.data;
-		await runDashboardGemmaBrief();
+		aiNeedsDownload = false;
+		aiStatusNote = res.data;
+		await discoverLocalModels();
+		await runDashboardAiBrief();
 	}
 
 	function createDashboardView(event: SubmitEvent) {
@@ -526,104 +546,114 @@
 		</section>
 		{/if}
 
-		<!-- Google Gemma Local Dashboard Brief + Ground-Truth Eval -->
+		<!-- Model-Agnostic Local AI Brief + Metric-Bound Eval (hidden when prefs.aiEnabled is off) -->
+		{#if aiEnabled}
 		<section
-			aria-label="Google Gemma Dashboard AI Brief with Eval"
+			aria-label="Local AI Dashboard Brief with Eval"
 			class="space-y-gutter-sm rounded-card border border-primary/25 bg-surface p-gutter-lg"
 		>
 			<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
 				<div class="flex flex-wrap items-center gap-gutter-xs">
 					<Sparkles class="size-4 text-primary" aria-hidden="true" />
 					<h2 class="font-heading text-headline-md font-semibold text-on-surface">
-						{lang === 'ta' ? 'கூகிள் ஜெம்மா முகப்பு சுருக்கம்' : 'Dashboard AI Brief (Google Gemma)'}
+						{lang === 'ta' ? 'உள்ளூர் AI முகப்பு சுருக்கம்' : 'Dashboard AI Brief'}
 					</h2>
 					<Badge class="bg-primary-tint text-on-primary-tint">
-						{activeGemmaBrief.engineLabel}
+						{activeAiBrief.engineLabel}
 					</Badge>
-					<Badge
-						class={activeGemmaBrief.evalReport.status === 'pass'
-							? 'bg-success-container text-on-success-container'
-							: 'bg-warning-container text-on-warning-container'}
-					>
-						{#if activeGemmaBrief.evalReport.status === 'pass'}
+					{#if activeAiBrief.evalStatus === 'verified'}
+						<Badge class="bg-success-container text-on-success-container">
 							<CheckCircle2 class="size-3.5" aria-hidden="true" />
-						{:else}
+							Verified {activeAiBrief.evalReport.passedCount}/{activeAiBrief.evalReport.totalCount}
+						</Badge>
+					{:else if activeAiBrief.evalStatus === 'failed'}
+						<Badge class="bg-error-container text-on-error-container">
 							<TriangleAlert class="size-3.5" aria-hidden="true" />
-						{/if}
-						Eval {activeGemmaBrief.evalReport.passedCount}/{activeGemmaBrief.evalReport.totalCount}
-						{activeGemmaBrief.evalReport.status === 'pass' ? 'PASS' : 'GUARDED'}
-					</Badge>
+							Eval Failed {activeAiBrief.evalReport.passedCount}/{activeAiBrief.evalReport.totalCount}
+						</Badge>
+					{:else}
+						<Badge class="bg-surface-container-low text-on-surface-variant">
+							Baseline Summary (AI Offline)
+						</Badge>
+					{/if}
 				</div>
 				<div class="flex flex-wrap items-center gap-gutter-xs">
 					<select
-						aria-label="Select small Google Gemma model"
-						bind:value={gemmaModel}
+						aria-label="Select installed local Ollama model"
+						bind:value={activeModel}
+						disabled={installedModels.length === 0}
 						class="h-8 rounded-sm border border-outline-variant bg-surface px-2 text-label-sm text-on-surface"
 					>
-						{#each DASHBOARD_GEMMA_MODELS as tag (tag)}
-							<option value={tag}>{tag}{tag === 'gemma3:1b' ? ' (1B · 6GB-safe)' : ''}</option>
-						{/each}
+						{#if installedModels.length === 0}
+							<option value="">No local model installed</option>
+						{:else}
+							{#each installedModels as tag (tag)}
+								<option value={tag}>{tag}</option>
+							{/each}
+						{/if}
 					</select>
-					{#if gemmaNeedsDownload}
+					{#if aiNeedsDownload && activeModel}
 						<Button
 							type="button"
 							size="sm"
 							variant="outline"
 							class="h-8 rounded-sm"
-							disabled={gemmaPulling}
-							onclick={downloadDashboardGemma}
+							disabled={aiPulling}
+							onclick={downloadActiveModel}
 						>
-							{gemmaPulling ? 'Downloading…' : `Pull ${gemmaModel}`}
+							{aiPulling ? 'Downloading…' : `Pull ${activeModel}`}
 						</Button>
 					{/if}
 					<Button
 						type="button"
 						size="sm"
 						class="h-8 rounded-sm"
-						disabled={gemmaRunning}
-						onclick={() => void runDashboardGemmaBrief()}
+						disabled={aiRunning || !activeModel}
+						onclick={() => void runDashboardAiBrief()}
 					>
-						{gemmaRunning ? 'Running Gemma…' : 'Run Gemma Brief'}
+						{aiRunning ? 'Running…' : 'Run AI Brief'}
 					</Button>
 				</div>
 			</div>
 
-			<p class="text-body-md text-on-surface">{activeGemmaBrief.summary}</p>
+			<p class="text-body-md text-on-surface">{activeAiBrief.summary}</p>
 
-			{#if activeGemmaBrief.fellBackToBaseline}
+			{#if activeAiBrief.evalStatus === 'failed'}
 				<div class="rounded-sm border border-warning bg-warning-container px-gutter-sm py-1.5 text-body-sm text-on-warning-container" role="status">
-					Eval guard caught an unverified number from {activeGemmaBrief.modelTag} and displayed the verified SQLite baseline above instead.
+					Eval guard caught an unverified or mismatched metric from {activeAiBrief.modelTag} and displayed the offline baseline above instead.
 				</div>
 			{/if}
 
-			{#if gemmaStatusNote}
-				<p class="text-body-sm text-on-surface-variant">{gemmaStatusNote}</p>
+			{#if aiStatusNote}
+				<p class="text-body-sm text-on-surface-variant">{aiStatusNote}</p>
 			{/if}
 
-			<form class="flex flex-wrap items-center gap-gutter-xs pt-1" onsubmit={runDashboardGemmaBrief}>
+			<form class="flex flex-wrap items-center gap-gutter-xs pt-1" onsubmit={runDashboardAiBrief}>
 				<Input
-					aria-label="Ask Google Gemma about this dashboard"
-					placeholder="Ask Gemma about today's sales, restocking, or bills…"
+					aria-label="Ask local AI about this dashboard"
+					placeholder="Ask about today's sales, restocking, or bills…"
 					class="h-8 max-w-md rounded-sm text-body-sm"
-					bind:value={gemmaQuestion}
+					bind:value={aiQuestion}
 				/>
-				<Button type="submit" size="sm" variant="outline" class="h-8 rounded-sm" disabled={gemmaRunning}>
-					Ask &amp; Eval
+				<Button type="submit" size="sm" variant="outline" class="h-8 rounded-sm" disabled={aiRunning || !activeModel}>
+					Ask &amp; Verify
 				</Button>
-				<button
-					type="button"
-					aria-expanded={gemmaEvalOpen}
-					onclick={() => (gemmaEvalOpen = !gemmaEvalOpen)}
-					class="ml-auto inline-flex cursor-pointer items-center gap-1 text-label-sm font-semibold text-primary hover:underline"
-				>
-					<ShieldCheck class="size-3.5" aria-hidden="true" />
-					<span>{gemmaEvalOpen ? 'Hide Eval Checks' : `Inspect Eval (${activeGemmaBrief.evalReport.passedCount}/${activeGemmaBrief.evalReport.totalCount})`}</span>
-				</button>
+				{#if activeAiBrief.evalReport.checks.length > 0}
+					<button
+						type="button"
+						aria-expanded={aiEvalOpen}
+						onclick={() => (aiEvalOpen = !aiEvalOpen)}
+						class="ml-auto inline-flex cursor-pointer items-center gap-1 text-label-sm font-semibold text-primary hover:underline"
+					>
+						<ShieldCheck class="size-3.5" aria-hidden="true" />
+						<span>{aiEvalOpen ? 'Hide Eval Checks' : `Inspect Eval (${activeAiBrief.evalReport.passedCount}/${activeAiBrief.evalReport.totalCount})`}</span>
+					</button>
+				{/if}
 			</form>
 
-			{#if gemmaEvalOpen}
+			{#if aiEvalOpen && activeAiBrief.evalReport.checks.length > 0}
 				<ul class="grid gap-gutter-xs border-t border-outline-variant pt-gutter-sm sm:grid-cols-2">
-					{#each activeGemmaBrief.evalReport.checks as chk (chk.id)}
+					{#each activeAiBrief.evalReport.checks as chk (chk.id)}
 						<li class="flex items-start gap-2 rounded-sm border border-outline-variant bg-surface-container-low p-2 text-body-sm">
 							{#if chk.passed}
 								<CheckCircle2 class="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
@@ -639,6 +669,7 @@
 				</ul>
 			{/if}
 		</section>
+		{/if}
 
 		<!-- Live Metric & Bar Charts (7-Day Sales Trend + Top SKUs Stock Value) -->
 		{#if showCharts}
