@@ -1829,7 +1829,7 @@
 			</div>
 
 		<!-- TAB 3: ALERTS & NOTIFICATIONS -->
-		{:else}
+		{:else if activeTab === 'alerts'}
 			<div class="max-w-4xl space-y-gutter-lg">
 				<section class="space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
 					<div class="flex flex-wrap items-center justify-between gap-gutter-sm">

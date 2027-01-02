@@ -21,8 +21,9 @@
 	import { Label } from '$lib/components/ui/label';
 	import type { Product } from '$lib/domain';
 	import { tr } from '$lib/i18n/state.svelte';
-	import { clearPageState, loadPageState, savePageState } from '$lib/state/persist';
+	import { clearPageState, loadPageState, savePageStateDebounced } from '$lib/state/persist';
 	import { tryAsync } from '$lib/errors';
+	import { transport } from '$lib/adapters';
 	import {
 		PRODUCT_UNIT_GROUPS,
 		adjustStock,
@@ -135,7 +136,7 @@
 			clearPageState('import');
 			return;
 		}
-		savePageState('import', {
+		savePageStateDebounced('import', {
 			supplierName,
 			billRef,
 			billDate,
@@ -673,25 +674,33 @@
 			const existingId = row.matchedProductId ?? createdSkuIds.get(row.sku) ?? null;
 			if (existingId) {
 				if (row.qty > 0) {
-					const adj = await adjustStock({
-						productId: existingId,
-						quantityDelta: row.qty,
-						reason
-					});
+					const adj = await adjustStock(
+						{
+							productId: existingId,
+							quantityDelta: row.qty,
+							reason
+						},
+						transport,
+						{ bulkImport: true }
+					);
 					if (adj.ok) restocked++;
 					else failed++;
 				}
 				continue;
 			}
 
-			const createdRes = await createProduct({
-				sku: row.sku,
-				name: row.name.trim(),
-				unit: row.unit || 'pcs',
-				unitPriceMinor: row.sellPriceMinor,
-				taxRateBps: row.taxRateBps,
-				reorderLevel: row.reorderLevel
-			});
+			const createdRes = await createProduct(
+				{
+					sku: row.sku,
+					name: row.name.trim(),
+					unit: row.unit || 'pcs',
+					unitPriceMinor: row.sellPriceMinor,
+					taxRateBps: row.taxRateBps,
+					reorderLevel: row.reorderLevel
+				},
+				transport,
+				{ bulkImport: true }
+			);
 			if (!createdRes.ok) {
 				failed++;
 				continue;
@@ -699,11 +708,15 @@
 			createdSkuIds.set(row.sku, createdRes.data.id);
 			created++;
 			if (row.qty > 0) {
-				const adj = await adjustStock({
-					productId: createdRes.data.id,
-					quantityDelta: row.qty,
-					reason
-				});
+				const adj = await adjustStock(
+					{
+						productId: createdRes.data.id,
+						quantityDelta: row.qty,
+						reason
+					},
+					transport,
+					{ bulkImport: true }
+				);
 				if (adj.ok) restocked++;
 				else failed++;
 			}

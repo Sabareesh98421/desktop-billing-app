@@ -5,4 +5,5 @@ pub mod billing;
 pub mod inventory;
 pub mod ocr;
 pub mod printer;
+pub mod request_guard;
 pub mod settings;

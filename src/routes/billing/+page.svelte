@@ -24,8 +24,7 @@
 		appendEmergencyOfflineBill,
 		buildFullExcelFallbackWorkbook,
 		loadEmergencyOfflineBills,
-		loadOfflineFallbackSnapshot,
-		saveOfflineFallbackSnapshot
+		loadOfflineFallbackSnapshot
 	} from '$lib/features/backup';
 	import {
 		InvoiceDocumentDialog,
@@ -198,10 +197,8 @@
 			if (taxRes.ok) taxSettings = taxRes.data;
 		};
 		window.addEventListener('desktop-billing:tax-changed', syncTax);
-		window.addEventListener('focus', syncTax);
 		return () => {
 			window.removeEventListener('desktop-billing:tax-changed', syncTax);
-			window.removeEventListener('focus', syncTax);
 		};
 	});
 
@@ -228,18 +225,6 @@
 		invoices = invRes.data;
 		taxSettings = taxRes.data;
 		sqliteFallbackAvailable = false;
-
-		// Keep a fresh local recovery mirror in case SQLite ever becomes unavailable
-		const prevSnap = loadOfflineFallbackSnapshot();
-		saveOfflineFallbackSnapshot({
-			capturedAt: new Date().toISOString(),
-			companyName: taxRes.data.companyName || 'SVP',
-			products: prodRes.data,
-			invoices: invRes.data,
-			partyBalances: prevSnap?.partyBalances ?? [],
-			stockMovements: prevSnap?.stockMovements ?? [],
-			ledgerEntries: prevSnap?.ledgerEntries ?? []
-		});
 
 		if (!draftHydrated) {
 			const saved = loadActiveDraft();

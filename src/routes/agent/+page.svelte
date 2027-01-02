@@ -18,7 +18,7 @@
 	import { listProducts } from '$lib/features/inventory';
 	import { loadGeneralPreferences } from '$lib/features/settings';
 	import { getAppLanguage, tr } from '$lib/i18n/state.svelte';
-	import { loadPageState, savePageState } from '$lib/state/persist';
+	import { loadPageState, savePageStateDebounced } from '$lib/state/persist';
 
 	interface HistoryEntry extends AgentQueryResult {
 		sqlOpen: boolean;
@@ -47,7 +47,7 @@
 
 	$effect(() => {
 		if (!stateHydrated) return;
-		savePageState('agent', { query, history: history.slice(0, 30) });
+		savePageStateDebounced('agent', { query, history: history.slice(0, 30) });
 	});
 
 	onMount(() => {

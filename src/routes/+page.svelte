@@ -17,7 +17,7 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import type { Product, StockMovement } from '$lib/domain';
 	import { tr } from '$lib/i18n/state.svelte';
-	import { loadPageState, savePageState } from '$lib/state/persist';
+	import { loadPageState, savePageStateDebounced } from '$lib/state/persist';
 	import {
 		AddProductDialog,
 		AdjustStockDialog,
@@ -103,7 +103,10 @@
 			movementPage = 0;
 			return;
 		}
-		void fetchMovements(id);
+		const timer = setTimeout(() => {
+			void fetchMovements(id);
+		}, 250);
+		return () => clearTimeout(timer);
 	});
 
 	async function fetchMovements(productId: string) {
@@ -128,7 +131,7 @@
 
 	$effect(() => {
 		if (!stateHydrated) return;
-		savePageState('inventory', {
+		savePageStateDebounced('inventory', {
 			searchQuery,
 			statusFilter,
 			filterPanelOpen,

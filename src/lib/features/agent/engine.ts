@@ -396,8 +396,7 @@ export function runAgentQuery(
 	// Independently recompute net invoice total directly from raw `invoices` to verify reversal exclusion
 	const independentNetMinor = invoices.reduce((sum, inv) => {
 		if (inv.status !== 'posted' || inv.reversalOfId) return sum;
-		const wasReversed = invoices.some((other) => other.reversalOfId === inv.id);
-		return wasReversed ? sum : sum + inv.grandTotalMinor;
+		return reversedIds.has(inv.id) ? sum : sum + inv.grandTotalMinor;
 	}, 0);
 	const reversalClean = independentNetMinor === totalSalesMinor;
 

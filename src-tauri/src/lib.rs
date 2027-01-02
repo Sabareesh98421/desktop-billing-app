@@ -42,6 +42,7 @@ pub fn run() {
         .manage(AppState {
             db: pool,
             db_path: cfg.database.sqlite_path.clone(),
+            guard: services::request_guard::RequestGuard::new(),
         })
         .invoke_handler(tauri::generate_handler![
             commands::health_check,

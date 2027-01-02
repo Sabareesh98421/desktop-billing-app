@@ -97,8 +97,7 @@ export function buildDashboardGrounding(
 	const netSalesMinor = netInvoices.reduce((s, inv) => s + inv.grandTotalMinor, 0);
 	const independentNetSalesMinor = invoices.reduce((sum, inv) => {
 		if (inv.status !== 'posted' || inv.reversalOfId) return sum;
-		const reversed = invoices.some((other) => other.reversalOfId === inv.id);
-		return reversed ? sum : sum + inv.grandTotalMinor;
+		return reversedIds.has(inv.id) ? sum : sum + inv.grandTotalMinor;
 	}, 0);
 
 	const stockValueMinor = products.reduce((s, p) => s + p.stockOnHand * p.unitPriceMinor, 0);
