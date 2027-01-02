@@ -5,7 +5,7 @@
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Printer from '@lucide/svelte/icons/printer';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import AppShell from '$lib/components/app-shell.svelte';
+	import { reportTransportFailure } from '$lib/state/health.svelte';
 	import MetricCharts from '$lib/components/metric-charts.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -72,13 +72,29 @@
 		loading = false;
 		if (!prodRes.ok || !invRes.ok) {
 			offlineNotice = true;
+			const firstError = !prodRes.ok ? prodRes.error : !invRes.ok ? invRes.error : null;
+			if (firstError) {
+				reportTransportFailure(firstError);
+				exportFeedback = firstError.message;
+			}
 			return;
 		}
 		offlineNotice = false;
 		products = prodRes.data;
 		invoices = invRes.data;
-		stockMovements = movRes.ok ? movRes.data : [];
-		if (taxRes.ok) taxSettings = taxRes.data;
+		if (!movRes.ok) {
+			stockMovements = [];
+			reportTransportFailure(movRes.error);
+			exportFeedback = movRes.error.message;
+		} else {
+			stockMovements = movRes.data;
+		}
+		if (!taxRes.ok) {
+			reportTransportFailure(taxRes.error);
+			if (!exportFeedback) exportFeedback = taxRes.error.message;
+		} else {
+			taxSettings = taxRes.data;
+		}
 	}
 
 	function handleExportCsv() {
@@ -122,7 +138,6 @@
 	<title>{tr('nav.reports')} · SVP</title>
 </svelte:head>
 
-<AppShell title={tr('nav.reports')} subtitle={tr('nav.reports')} currentPath="/reports">
 	<div class="flex flex-col gap-gutter-lg">
 		<!-- Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -647,4 +662,4 @@
 			</div>
 		</section>
 	</div>
-</AppShell>
+

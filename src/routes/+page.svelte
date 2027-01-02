@@ -10,7 +10,6 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
-	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -338,7 +337,6 @@
 </svelte:head>
 <svelte:window onkeydown={handleSearchShortcut} />
 
-<AppShell title={tr('inventory.title')} subtitle={tr('nav.stockSkus')} currentPath="/">
 	<div class="flex flex-col gap-gutter-md">
 		<!-- Stitch Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -744,7 +742,6 @@
 			</section>
 		</div>
 	</div>
-</AppShell>
 
 <p class="sr-only" role="status" aria-live="polite">{announcement}</p>
 

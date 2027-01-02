@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { getContext, onMount } from 'svelte';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -12,7 +12,8 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import X from '@lucide/svelte/icons/x';
-	import AppShell from '$lib/components/app-shell.svelte';
+	import { SHELL_FOOTER_KEY, type ShellFooterContext } from '$lib/components/app-shell.svelte';
+	import { reportTransportFailure } from '$lib/state/health.svelte';
 	import { appConfig } from '$lib/config';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -200,7 +201,12 @@
 
 	async function loadExistingProducts() {
 		const res = await listProducts();
-		if (res.ok) existingProducts = res.data;
+		if (!res.ok) {
+			reportTransportFailure(res.error);
+			fileError = res.error.message;
+			return;
+		}
+		existingProducts = res.data;
 	}
 
 	function clearAutoMetadata() {
@@ -718,6 +724,11 @@
 		event.preventDefault();
 		void commitImport();
 	}
+	const shellFooter = getContext<ShellFooterContext>(SHELL_FOOTER_KEY);
+	$effect(() => {
+		shellFooter?.setFooter(pageFooter);
+		return () => shellFooter?.setFooter(null);
+	});
 </script>
 
 <svelte:head>
@@ -725,7 +736,6 @@
 </svelte:head>
 <svelte:window onkeydown={handleShortcut} onpaste={handlePaste} />
 
-<AppShell title={tr('import.title')} subtitle={tr('import.subtitle')} currentPath="/inventory/import">
 	<div class="flex flex-col gap-gutter-md">
 		<!-- Stitch Header with Back to Inventory -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -1291,7 +1301,7 @@
 	</div>
 
 	<!-- Stitch Sticky Bottom Commit Footer -->
-	{#snippet footer()}
+	{#snippet pageFooter()}
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
 			<div class="flex items-center gap-gutter-md text-body-sm">
 				<span><strong class="tabular-mono text-mono-md">{activeRows.length}</strong> items extracted</span>
@@ -1313,4 +1323,4 @@
 			</div>
 		</div>
 	{/snippet}
-</AppShell>
+

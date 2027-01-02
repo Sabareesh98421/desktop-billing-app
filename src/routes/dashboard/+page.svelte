@@ -10,7 +10,6 @@
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import X from '@lucide/svelte/icons/x';
-	import AppShell from '$lib/components/app-shell.svelte';
 	import MetricCharts from '$lib/components/metric-charts.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -346,7 +345,6 @@
 	<title>{tr('dashboard.title')} · Desktop Billing</title>
 </svelte:head>
 
-<AppShell title={tr('dashboard.title')} subtitle={todayLabel} currentPath="/dashboard">
 	<div class="flex flex-col gap-gutter-lg">
 		<!-- Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -487,14 +485,7 @@
 				class="cascade-3 flex h-full flex-col justify-between gap-gutter-sm rounded-card border border-outline-variant bg-surface p-gutter-lg md:col-span-6"
 			>
 				<header class="flex items-center justify-between gap-gutter-sm">
-					<div class="flex items-center gap-gutter-sm">
-						<h2 class="text-label-lg font-semibold text-on-surface-variant">{tr('dashboard.debtorsCredit')}</h2>
-						<span
-							class="rounded-sm bg-surface-container px-gutter-sm py-0.5 text-label-sm font-semibold text-on-surface-variant"
-						>
-							{tr('dashboard.ledgerSynced')}
-						</span>
-					</div>
+					<h2 class="text-label-lg font-semibold text-on-surface-variant">{tr('dashboard.debtorsCredit')}</h2>
 					<a href="/debtors" class="text-label-lg font-semibold text-primary hover:underline">
 						{tr('dashboard.openDebtors')}
 					</a>
@@ -856,4 +847,4 @@
 			</form>
 		</DialogContent>
 	</Dialog>
-</AppShell>
+

@@ -1,17 +1,23 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import '@fontsource/manrope/500.css';
-	import '@fontsource/manrope/600.css';
-	import '@fontsource/manrope/700.css';
-	import '@fontsource/public-sans/600.css';
-	import '@fontsource/public-sans/700.css';
-	import '@fontsource/red-hat-mono/500.css';
-	import '@fontsource/red-hat-mono/600.css';
+	import { page } from '$app/state';
+	import '@fontsource/manrope/latin-500.css';
+	import '@fontsource/manrope/latin-600.css';
+	import '@fontsource/manrope/latin-700.css';
+	import '@fontsource/public-sans/latin-600.css';
+	import '@fontsource/public-sans/latin-700.css';
+	import '@fontsource/red-hat-mono/latin-500.css';
+	import '@fontsource/red-hat-mono/latin-600.css';
 	import '../app.css';
+	import AppShell from '$lib/components/app-shell.svelte';
+	import { resolveRouteMeta } from '$lib/components/navigation';
 	import { applyGeneralPreferences, loadGeneralPreferences } from '$lib/features/settings';
 	import { syncAppLanguage } from '$lib/i18n/state.svelte';
 
 	let { children } = $props();
+
+	let currentPath = $derived(page.url.pathname);
+	let routeMeta = $derived(resolveRouteMeta(currentPath));
 
 	onMount(() => {
 		const sync = () => {
@@ -29,4 +35,11 @@
 	});
 </script>
 
-{@render children()}
+<AppShell
+	title={routeMeta.title}
+	subtitle={routeMeta.subtitle}
+	{currentPath}
+	hideSidebar={routeMeta.hideSidebar}
+>
+	{@render children()}
+</AppShell>

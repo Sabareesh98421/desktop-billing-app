@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { getContext, onDestroy, onMount } from 'svelte';
 	import ArrowRightLeft from '@lucide/svelte/icons/arrow-right-left';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -13,7 +13,7 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import UserSearch from '@lucide/svelte/icons/user-search';
 	import X from '@lucide/svelte/icons/x';
-	import AppShell from '$lib/components/app-shell.svelte';
+	import { SHELL_FOOTER_KEY, type ShellFooterContext } from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -676,6 +676,11 @@
 			taxSettings
 		);
 	}
+	const shellFooter = getContext<ShellFooterContext>(SHELL_FOOTER_KEY);
+	$effect(() => {
+		shellFooter?.setFooter(pageFooter);
+		return () => shellFooter?.setFooter(null);
+	});
 </script>
 
 <svelte:head>
@@ -683,7 +688,6 @@
 </svelte:head>
 <svelte:window onkeydown={handleKeys} />
 
-<AppShell title={tr('billing.title')} subtitle={tr('billing.title')} currentPath="/billing">
 	<div class="flex flex-col gap-gutter-md">
 		<!-- Stitch Page Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -1461,7 +1465,7 @@
 	</div>
 
 	<!-- Stitch Sticky Bottom Totals Footer -->
-	{#snippet footer()}
+	{#snippet pageFooter()}
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md" aria-label="Live invoice totals">
 			<div class="flex flex-wrap items-center gap-gutter-xl">
 				<div>
@@ -1550,4 +1554,4 @@
 		documentKind={activeDocKind}
 		validDays={activeDocValidDays}
 	/>
-</AppShell>
+

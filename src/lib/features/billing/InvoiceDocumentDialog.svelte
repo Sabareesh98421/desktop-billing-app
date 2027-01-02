@@ -18,6 +18,7 @@
 	} from '$lib/components/ui/dialog';
 	import type { Invoice, TaxSettings } from '$lib/domain';
 	import { tryAsync } from '$lib/errors';
+	import { reportTransportFailure } from '$lib/state/health.svelte';
 	import { formatMinorUnits, formatTaxRate } from '../inventory/presentation';
 	import { getActiveBrandLogoSrc } from './brand-logo';
 	import {
@@ -100,12 +101,17 @@
 		loadingPrinters = true;
 		const res = await listSystemPrinters();
 		loadingPrinters = false;
-		if (res.ok) {
-			printers = res.data;
-			if (!selectedPrinter) {
-				const def = printers.find((p) => p.isDefault);
-				if (def) selectedPrinter = def.name;
+		if (!res.ok) {
+			if (res.error.code === 'TAURI_UNAVAILABLE') {
+				reportTransportFailure(res.error);
 			}
+			feedback = res.error.message;
+			return;
+		}
+		printers = res.data;
+		if (!selectedPrinter) {
+			const def = printers.find((p) => p.isDefault);
+			if (def) selectedPrinter = def.name;
 		}
 	}
 

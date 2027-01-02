@@ -1,6 +1,15 @@
-<script lang="ts">
+<script lang="ts" module>
 	import type { Snippet } from 'svelte';
-	import { onMount, tick } from 'svelte';
+
+	export interface ShellFooterContext {
+		setFooter(snippet: Snippet | null): void;
+	}
+
+	export const SHELL_FOOTER_KEY = Symbol('shell-footer');
+</script>
+
+<script lang="ts">
+	import { onMount, setContext, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
@@ -34,6 +43,12 @@
 	import { navLabel, t } from '$lib/i18n';
 	import { loadPageState, savePageState } from '$lib/state/persist';
 	import {
+		checkBackendHealth,
+		healthStore,
+		reportTransportFailure,
+		type BackendHealthStatus
+	} from '$lib/state/health.svelte';
+	import {
 		APP_VERSION,
 		UpdateBanner,
 		initialUpdateState,
@@ -45,14 +60,66 @@
 	let {
 		children,
 		footer,
-		currentPath = '/'
+		currentPath = '/',
+		hideSidebar = false
 	}: {
 		children: Snippet;
 		footer?: Snippet;
 		title?: string;
 		subtitle?: string;
 		currentPath?: string;
+		hideSidebar?: boolean;
 	} = $props();
+
+	let activeFooter = $state<Snippet | null>(null);
+	let effectiveFooter = $derived(activeFooter ?? footer ?? null);
+	setContext<ShellFooterContext>(SHELL_FOOTER_KEY, {
+		setFooter(snippet) {
+			activeFooter = snippet;
+		}
+	});
+
+	interface HealthBadgeConfig {
+		label: string;
+		dotClass: string;
+		buttonClass: string;
+		title: string;
+	}
+
+	const HEALTH_BADGE_MAP: Record<BackendHealthStatus, HealthBadgeConfig> = {
+		checking: {
+			label: 'Checking…',
+			dotClass: 'bg-outline animate-pulse',
+			buttonClass: 'border-outline-variant bg-surface-container-low text-on-surface-variant',
+			title: 'Checking local SQLite backend health — click to recheck'
+		},
+		connected: {
+			label: 'Connected',
+			dotClass: 'bg-success',
+			buttonClass:
+				'border-outline-variant bg-surface-container-low text-on-surface-variant hover:bg-surface hover:text-on-surface',
+			title: 'Local SQLite workspace connected — click to recheck'
+		},
+		offline: {
+			label: 'Offline',
+			dotClass: 'bg-warning',
+			buttonClass: 'border-warning bg-warning-container text-on-warning-container',
+			title: 'Desktop runtime offline — click to recheck'
+		},
+		degraded: {
+			label: 'Degraded',
+			dotClass: 'bg-error',
+			buttonClass: 'border-error bg-error-container text-on-error-container',
+			title: 'Backend health check reported an error — click to recheck'
+		},
+		'safe-mode': {
+			label: 'Safe Mode',
+			dotClass: 'bg-warning',
+			buttonClass: 'border-warning bg-warning-container text-on-warning-container',
+			title:
+				'Signed in with Default Safe-Mode OTP: data entry only, deletions & reversals are blocked — click to recheck'
+		}
+	};
 
 	let collapsed = $state(false);
 	let shellHydrated = $state(false);
@@ -101,6 +168,19 @@
 		buildGlobalSearchItems(globalSearch, searchProducts, searchInvoices, searchParties, quickLinks)
 	);
 	let showSearchDropdown = $derived(searchOpen || globalSearch.trim().length > 0);
+	let effectiveHealthStatus = $derived<BackendHealthStatus>(
+		authStatus?.session?.safeMode && healthStore.status === 'connected'
+			? 'safe-mode'
+			: healthStore.status
+	);
+	let healthBadge = $derived(HEALTH_BADGE_MAP[effectiveHealthStatus]);
+	let healthTitle = $derived(
+		healthStore.errorMessage
+			? `${healthBadge.title} (${healthStore.errorMessage})`
+			: healthStore.lastCheckedAt
+				? `${healthBadge.title} (Last checked: ${healthStore.lastCheckedAt})`
+				: healthBadge.title
+	);
 
 	async function ensureSearchIndex(force = false) {
 		if (searchFetching) return;
@@ -116,6 +196,14 @@
 		if (pRes.ok) searchProducts = pRes.data;
 		if (iRes.ok) searchInvoices = iRes.data;
 		if (partyRes.ok) searchParties = partyRes.data;
+		const firstError = !pRes.ok
+			? pRes.error
+			: !iRes.ok
+				? iRes.error
+				: !partyRes.ok
+					? partyRes.error
+					: null;
+		if (firstError) reportTransportFailure(firstError);
 	}
 
 	function selectGlobalSearchItem(item: GlobalSearchItem) {
@@ -293,7 +381,11 @@
 
 	async function syncBusinessNameFromDb() {
 		const taxRes = await getTaxSettings();
-		if (taxRes.ok && taxRes.data.companyName.trim()) {
+		if (!taxRes.ok) {
+			reportTransportFailure(taxRes.error);
+			return;
+		}
+		if (taxRes.data.companyName.trim()) {
 			const dbName = taxRes.data.companyName.trim();
 			const localName = loadGeneralPreferences().businessName.trim();
 			// Avoid overwriting a freshly saved custom local brand name with the factory default "My Business"
@@ -305,7 +397,11 @@
 
 	async function refreshAuthStatus() {
 		const res = await getAuthStatus();
-		if (res.ok) authStatus = res.data;
+		if (!res.ok) {
+			reportTransportFailure(res.error);
+			return;
+		}
+		authStatus = res.data;
 	}
 
 	async function handleOtpLogin(event: SubmitEvent) {
@@ -325,12 +421,14 @@
 		}
 		loginOtp = '';
 		await refreshAuthStatus();
+		void checkBackendHealth({ safeMode: Boolean(authStatus?.session?.safeMode) });
 		window.dispatchEvent(new Event('desktop-billing:auth-changed'));
 	}
 
 	async function handleLogout() {
 		await logout();
 		await refreshAuthStatus();
+		void checkBackendHealth({ safeMode: false });
 		window.dispatchEvent(new Event('desktop-billing:auth-changed'));
 	}
 
@@ -354,9 +452,11 @@
 		syncAiPreference();
 		if (aiEnabled) agentOpen = savedShell.agentOpen;
 		shellHydrated = true;
-		void refreshAuthStatus();
-		void syncBusinessNameFromDb();
-		void ensureSearchIndex(true);
+		void (async () => {
+			await refreshAuthStatus();
+			await checkBackendHealth({ safeMode: Boolean(authStatus?.session?.safeMode) });
+			void syncBusinessNameFromDb();
+		})();
 		currentHash = window.location.hash;
 		const syncHash = () => {
 			currentHash = window.location.hash;
@@ -402,7 +502,7 @@
 			<Button
 				variant="ghost"
 				size="icon-sm"
-				class="rounded-sm lg:hidden"
+				class="rounded-sm {hideSidebar ? '' : 'lg:hidden'}"
 				aria-label="Open navigation"
 				onclick={() => (mobileOpen = true)}
 			>
@@ -547,24 +647,23 @@
 				</span>
 			</button>
 
-			{#if authStatus?.session?.safeMode}
-				<div
-					class="flex items-center gap-1.5 rounded-sm border border-warning bg-warning-container px-gutter-sm py-1 text-label-sm font-semibold text-on-warning-container"
-					title="Signed in with Default Safe-Mode OTP: data entry only, deletions & reversals are blocked"
-				>
+			<button
+				type="button"
+				aria-live="polite"
+				onclick={() =>
+					void checkBackendHealth({ safeMode: Boolean(authStatus?.session?.safeMode) })}
+				title={healthTitle}
+				class="flex cursor-pointer items-center gap-1.5 rounded-sm border px-gutter-sm py-1 text-label-sm font-semibold transition-colors {healthBadge.buttonClass}"
+			>
+				{#if effectiveHealthStatus === 'safe-mode'}
 					<ShieldAlert class="size-3.5" aria-hidden="true" />
 					<span class="hidden sm:inline">{t(lang, 'topbar.safeMode')}</span>
-					<span class="sm:hidden">Safe Mode</span>
-				</div>
-			{:else}
-				<div
-					class="flex items-center gap-1.5 rounded-sm border border-outline-variant bg-surface-container-low px-gutter-sm py-1"
-					title="Offline-first local SQLite workspace"
-				>
-					<span class="size-2 rounded-full bg-success" aria-hidden="true"></span>
-					<span class="text-label-sm font-semibold text-on-surface-variant">{t(lang, 'topbar.synced')}</span>
-				</div>
-			{/if}
+					<span class="sm:hidden">{healthBadge.label}</span>
+				{:else}
+					<span class="size-2 rounded-full {healthBadge.dotClass}" aria-hidden="true"></span>
+					<span>{healthBadge.label}</span>
+				{/if}
+			</button>
 
 			{#if authStatus?.session}
 				<div class="hidden items-center gap-gutter-xs sm:flex">
@@ -614,7 +713,9 @@
 	{#if mobileOpen}
 		<button
 			type="button"
-			class="fixed inset-0 top-[var(--layout-topbar-height)] z-40 bg-inverse-surface/40 lg:hidden"
+			class="fixed inset-0 top-[var(--layout-topbar-height)] z-40 bg-inverse-surface/40 {hideSidebar
+				? ''
+				: 'lg:hidden'}"
 			aria-label="Close navigation"
 			onclick={() => (mobileOpen = false)}
 		></button>
@@ -622,12 +723,18 @@
 
 	<!-- Stitch Left Sidebar (240px collapsible to 64px) -->
 	<aside
-		class="fixed bottom-0 left-0 top-[var(--layout-topbar-height)] z-50 w-[var(--layout-sidebar-width)] flex-col border-r border-outline-variant bg-surface lg:z-30 lg:flex {mobileOpen
-			? 'flex'
-			: 'hidden'} {collapsed ? 'lg:w-[var(--layout-sidebar-rail)]' : ''}"
+		class="fixed bottom-0 left-0 top-[var(--layout-topbar-height)] z-50 w-[var(--layout-sidebar-width)] flex-col border-r border-outline-variant bg-surface {hideSidebar
+			? ''
+			: 'lg:z-30 lg:flex'} {mobileOpen ? 'flex' : 'hidden'} {!hideSidebar && collapsed
+			? 'lg:w-[var(--layout-sidebar-rail)]'
+			: ''}"
 		aria-label="Primary navigation"
 	>
-		<div class="flex items-center justify-between border-b border-outline-variant p-gutter-sm lg:hidden">
+		<div
+			class="flex items-center justify-between border-b border-outline-variant p-gutter-sm {hideSidebar
+				? ''
+				: 'lg:hidden'}"
+		>
 			<div class="flex items-center gap-2 px-gutter-xs">
 				<img src={brandLogoSrc} alt={businessName} class="h-7 max-w-20 w-auto shrink-0 rounded-xs object-contain" />
 				<span class="max-w-36 truncate font-heading text-body-sm font-bold text-on-surface">{businessName}</span>
@@ -655,15 +762,16 @@
 						title={item.label}
 						class="flex items-center gap-gutter-sm rounded-sm border-l-4 px-gutter-sm py-2 transition-colors {isCurrent
 							? 'border-primary bg-primary-tint text-label-lg font-semibold text-on-primary-tint'
-							: 'border-transparent text-body-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'} {collapsed
+							: 'border-transparent text-body-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'} {!hideSidebar &&
+						collapsed
 							? 'lg:justify-center lg:border-l-0 lg:px-gutter-xs'
 							: ''}"
 						onclick={() => (mobileOpen = false)}
 					>
 						<Icon class="size-4 shrink-0" aria-hidden="true" />
-						<span class={collapsed ? 'lg:hidden' : ''}>{navLabel(lang, item.id, item.label)}</span>
+						<span class={!hideSidebar && collapsed ? 'lg:hidden' : ''}>{navLabel(lang, item.id, item.label)}</span>
 					</a>
-					{#if item.children && isCurrent && !collapsed}
+					{#if item.children && isCurrent && (hideSidebar || !collapsed)}
 						<div class="mt-0.5 flex flex-col">
 							{#each item.children as child, idx (child.href)}
 								{@const isHashLink = child.href.includes('#')}
@@ -705,22 +813,24 @@
 		</nav>
 
 		<div class="border-t border-outline-variant p-gutter-sm text-body-sm text-on-surface-variant">
-			<button
-				type="button"
-				aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-				class="hidden w-full cursor-pointer items-center gap-gutter-sm rounded-sm px-gutter-sm py-2 text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface lg:flex {collapsed
-					? 'justify-center px-0'
-					: ''}"
-				onclick={() => (collapsed = !collapsed)}
-			>
-				{#if collapsed}
-					<PanelLeftOpen class="size-4 shrink-0" aria-hidden="true" />
-				{:else}
-					<PanelLeftClose class="size-4 shrink-0" aria-hidden="true" />
-					<span>{t(lang, 'nav.collapseRail')}</span>
-				{/if}
-			</button>
-			<div class="flex items-center justify-between px-gutter-sm lg:hidden">
+			{#if !hideSidebar}
+				<button
+					type="button"
+					aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+					class="hidden w-full cursor-pointer items-center gap-gutter-sm rounded-sm px-gutter-sm py-2 text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface lg:flex {collapsed
+						? 'justify-center px-0'
+						: ''}"
+					onclick={() => (collapsed = !collapsed)}
+				>
+					{#if collapsed}
+						<PanelLeftOpen class="size-4 shrink-0" aria-hidden="true" />
+					{:else}
+						<PanelLeftClose class="size-4 shrink-0" aria-hidden="true" />
+						<span>{t(lang, 'nav.collapseRail')}</span>
+					{/if}
+				</button>
+			{/if}
+			<div class="flex items-center justify-between px-gutter-sm {hideSidebar ? '' : 'lg:hidden'}">
 				<span class="text-label-sm">Offline workspace · SQLite</span>
 				{#if authStatus?.session}
 					<button
@@ -736,20 +846,22 @@
 	</aside>
 
 	<div
-		class="flex min-h-dvh flex-col pt-[var(--layout-topbar-height)] {collapsed
-			? 'lg:pl-[var(--layout-sidebar-rail)]'
-			: 'lg:pl-[var(--layout-sidebar-width)]'}"
+		class="flex min-h-dvh flex-col pt-[var(--layout-topbar-height)] {hideSidebar
+			? ''
+			: collapsed
+				? 'lg:pl-[var(--layout-sidebar-rail)]'
+				: 'lg:pl-[var(--layout-sidebar-width)]'}"
 	>
 		<UpdateBanner />
 		<main class="flex-1">
-			<div class="mx-auto max-w-[var(--layout-content-max)] p-page-margin {footer ? 'pb-gutter-lg' : 'pb-24'}">
+			<div class="mx-auto max-w-[var(--layout-content-max)] p-page-margin {effectiveFooter ? 'pb-gutter-lg' : 'pb-24'}">
 				{@render children()}
 			</div>
 		</main>
-		{#if footer}
+		{#if effectiveFooter}
 			<div class="sticky bottom-0 z-20 border-t border-outline-variant bg-surface px-gutter-lg py-gutter-sm">
 				<div class="mx-auto max-w-[var(--layout-content-max)]">
-					{@render footer()}
+					{@render effectiveFooter()}
 				</div>
 			</div>
 		{/if}
@@ -763,7 +875,7 @@
 				onclick={() => (agentOpen = true)}
 				aria-label="Open Quick Query Agent (Tamil & SQL)"
 				title="Agent (தமிழ் / SQL)"
-				class="fixed right-gutter-lg z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full bg-primary text-on-primary shadow-sm transition-colors hover:bg-primary-container {footer
+				class="fixed right-gutter-lg z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full bg-primary text-on-primary shadow-sm transition-colors hover:bg-primary-container {effectiveFooter
 					? 'bottom-24'
 					: 'bottom-gutter-lg'}"
 			>
@@ -774,7 +886,7 @@
 				bind:this={agentPanelEl}
 				aria-label="Quick Query Agent"
 				style={agentPos ? `left:${agentPos.x}px;top:${agentPos.y}px;right:auto;bottom:auto;` : undefined}
-				class="fixed right-3 z-50 flex max-h-[min(32rem,calc(100dvh-6rem))] w-[min(25rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-card border border-outline-variant bg-surface shadow-sm sm:right-gutter-lg {footer
+				class="fixed right-3 z-50 flex max-h-[min(32rem,calc(100dvh-6rem))] w-[min(25rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-card border border-outline-variant bg-surface shadow-sm sm:right-gutter-lg {effectiveFooter
 					? 'bottom-24'
 					: 'bottom-gutter-lg'}"
 			>

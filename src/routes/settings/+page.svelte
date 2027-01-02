@@ -20,7 +20,6 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Upload from '@lucide/svelte/icons/upload';
 	import Wrench from '@lucide/svelte/icons/wrench';
-	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -765,7 +764,6 @@
 </svelte:head>
 <svelte:window onkeydown={handleShortcut} />
 
-<AppShell title="Settings" subtitle="General, Tax & GST, and Alerts" currentPath="/settings">
 	<div class="space-y-gutter-lg pb-24 sm:pb-gutter-xl">
 		<!-- Header + Save -->
 		<div class="flex flex-col gap-gutter-md sm:flex-row sm:items-end sm:justify-between">
@@ -2132,4 +2130,4 @@
 			</Button>
 		</div>
 	</div>
-</AppShell>
+

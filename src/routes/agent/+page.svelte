@@ -9,7 +9,6 @@
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -112,7 +111,6 @@
 	<title>{tr('agent.title')} · Desktop Billing</title>
 </svelte:head>
 
-<AppShell title={tr('agent.title')} subtitle={tr('agent.subtitle')} currentPath="/agent">
 	<div class="space-y-gutter-lg">
 		<div class="flex flex-col gap-gutter-md sm:flex-row sm:items-end sm:justify-between">
 			<div>
@@ -305,4 +303,4 @@
 			{/if}
 		</section>
 	</div>
-</AppShell>
+

@@ -8,7 +8,6 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import Search from '@lucide/svelte/icons/search';
-	import AppShell from '$lib/components/app-shell.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import {
@@ -257,7 +256,6 @@
 	<title>{pageTitle} · SVP</title>
 </svelte:head>
 
-<AppShell title={pageTitle} subtitle={pageSubtitle} {currentPath}>
 	<div class="flex flex-col gap-gutter-lg">
 		<!-- Header -->
 		<div class="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -733,4 +731,4 @@
 			{/if}
 		</DialogContent>
 	</Dialog>
-</AppShell>
+
