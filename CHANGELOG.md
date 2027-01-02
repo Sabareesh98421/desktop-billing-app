@@ -6,6 +6,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.4.0] - 2027-01-02
+
+### Added
+- **In-App Multi-Tab Workspace Session (#73 / PR #78):**
+  - Added browser-style in-app tab bar (`TabBar.svelte`, `tabs.svelte.ts`) with `Ctrl+Click` / middle-click / hover `+` open-in-new-tab, `MAX_TABS = 8` guard, dirty-draft close confirmation, tab-scoped Billing drafts (`active-bill:<tabId>` with automatic legacy draft migration), and `tabId` request cache synchronization so cashiers can add inventory or check ledgers without losing active carts.
+- **Client Billing, Branding & Inventory Enhancements (#71 / PR #78):**
+  - Added **Shop Phone & Address** to Store Profile (`TaxSettings`, backward-compatible `#[serde(default)]`), Settings UI, global topbar, and all 5 invoice/estimate outputs (HTML print, Live Preview, offline PDF, WhatsApp/plain-text E-Bill, and ESC/POS thermal receipt).
+  - Upgraded offline PDF export (`buildInvoicePdfBytes`) to emit true **A5 (`420 × 595 pt`)** PDFs with non-overlapping continued-page headers and wrapped shop addresses alongside compact A5 HTML print density.
+  - Placed **Estimation Bill** directly beside **GST (SGST+CGST) | IGST | Non-GST** in one unified Billing header bar.
+  - Wired **Purchase Price (`cost_price_minor`) & Selling Price (`unit_price_minor`)** end-to-end across Rust domain/SQLite/validation, Add/Edit Product dialog (with live integer margin), Inventory table, Import commit, and Excel fallback export.
+- **Purchase GST Awareness in Inventory Import (#63 / PR #78):**
+  - Added additive SQLite migration `0007_purchase_gst_metadata.sql` persisting `unit_cost_minor`, `purchase_tax_rate_bps`, `purchase_tax_minor`, and `tax_inclusive` on `stock_movements`.
+  - Upgraded Excel/CSV/PDF/OCR import parsing to sum split `CGST % + SGST %`, remove the silent `18%` default when no GST column exists, support **GST Exclusive / Inclusive** purchase bills with exact integer paise math, show editable `GST %` / `GST ₹` columns + live `totalCheck`, and display Taxable + Input GST + Grand Total in the Import footer.
+- **Real Read-Only SQLite Agent, Model-Agnostic Local AI & Grounded Evals (#76 / PR #78):**
+  - Removed all Google Gemma hardcoding; switched Rust AI integration to local Ollama HTTP API (`127.0.0.1:11434`) with strict timeouts, auto-discovery of all installed local completion models, and explicit `ollama_stopped` vs `ollama_not_installed` vs `model_missing` diagnostics.
+  - Added sandboxed read-only SQLite agent backend (`agent_sql.rs`: `PRAGMA query_only = ON`, RBAC cost-column protection, `RECURSIVE`/`randomblob`/`zeroblob` blocks, 5s timeout, 100-row cap) with real `parties` + `ledger_entries` SQL for dues/credit queries.
+  - Replaced tautological self-evals with metric-bound grounded verification and unified Floating Agent + `/agent` chat history.
+- **Tab-Aware Request Deduplication, DoS Guards & Cross-Platform Deduplicated Installers (#76 / PR #78):**
+  - Added frontend `queryCache` (`cache.svelte.ts`) with cross-tab in-flight read deduplication, mutation mutex, sliding-window rate limits, circuit breaker, and schema-validated debounced `persist.ts`.
+  - Added Rust `RequestGuard` (`request_guard.rs`) with per-bucket rate limits, heavy-command concurrency caps, key-size bounds, and RAII idempotency guards.
+  - Added canonical Linux installer (`scripts/install-linux.sh`), `.deb`/`.rpm` conflict/replace & post-install deduplication (`linux-dedupe-postinst.sh`), Windows deterministic WiX `upgradeCode` + NSIS `currentUser` pre-install dedupe hook (`windows-dedupe-hooks.nsh`), and full crisp **SVP Brand App Launcher Icons** across Linux, Windows, macOS, and mobile.
+
+### Fixed
+- **Whole-Bill GST Default & Settings Persistence (#75 / PR #78):** Defaulted `GstScope` to `WholeBill` across Rust domain, settings service, and frontend `tax.ts`; added inline Save + unsaved indicator on Tax & GST tab; prevented partial `load()` or DB errors from dropping or redirecting saves.
+- **Explicit Settled Debtors / Creditors UI (#74 / PR #78):** Distinguished `Settled`, `No Activity`, `Pending Due`, and `Advance / Overpaid` states with a 4th `Settled Accounts` KPI card, green `✓ Settled · ₹0.00` badge, guarded `Advance` button on settled accounts, live balance-after-posting preview in the payment modal, and opening/closing summary bar in Account Statements.
+- **Import Upload Buffer Lifecycle & Uncommitted Guard (#72 / PR #78):** `commitImport()` now clears only committed rows/files (retaining failed/review rows with inline errors) and prompts with a Stitch `<Dialog>` before discarding uncommitted items on Clear All / Remove File / Cancel.
+- **Architecture, Navigation & UI Polish (#76 / PR #78):** Mounted `<AppShell>` and `<UpdateBanner>` once in `+layout.svelte`, wired live `health_check` topbar status (removing hardcoded `"Synced"` / `"Ledger synced"` badges), fixed Settings **Printer** tab rendering **Alerts** controls, kept sidebar state consistent across all routes including `/billing`, trimmed fonts to Latin-only subsets, and replaced O(N²) reversal scans with O(N) `Set` lookups.
+
+---
+
 ## [0.3.1] - 2026-12-27
 
 ### Added
