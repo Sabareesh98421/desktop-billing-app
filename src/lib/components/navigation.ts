@@ -118,7 +118,7 @@ const ROUTE_META: Record<string, RouteMeta> = {
 	}
 };
 
-function normalizePath(pathname: string): string {
+export function normalizePath(pathname: string): string {
 	const raw = pathname.split('#')[0]?.split('?')[0] || '/';
 	return raw.length > 1 && raw.endsWith('/') ? raw.slice(0, -1) : raw;
 }

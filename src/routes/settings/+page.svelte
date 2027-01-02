@@ -1879,7 +1879,7 @@
 
 				<!-- Right Column: Quick Bill Check -->
 				<aside class="lg:col-span-4">
-					<div class="sticky top-[calc(var(--layout-topbar-height)+var(--space-page-margin))] space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
+					<div class="sticky top-[calc(var(--layout-header-offset)+var(--space-page-margin))] space-y-gutter-md rounded-card border border-outline-variant bg-surface p-gutter-lg">
 						<h2 class="font-heading text-headline-md font-semibold text-on-surface">Quick Bill Check</h2>
 						<div class="grid gap-gutter-sm sm:grid-cols-2 lg:grid-cols-1">
 							<div class="space-y-gutter-xs">

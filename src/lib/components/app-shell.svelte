@@ -24,6 +24,7 @@
 	import Search from '@lucide/svelte/icons/search';
 	import X from '@lucide/svelte/icons/x';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import Plus from '@lucide/svelte/icons/plus';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import GripHorizontal from '@lucide/svelte/icons/grip-horizontal';
 	import LogOut from '@lucide/svelte/icons/log-out';
@@ -32,17 +33,25 @@
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import { appConfig } from '$lib/config';
 	import { Button } from '$lib/components/ui/button';
+	import {
+		Dialog,
+		DialogContent,
+		DialogDescription,
+		DialogHeader,
+		DialogTitle
+	} from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import type { AuthStatus, Invoice, Party, Product } from '$lib/domain';
 	import { runExecutedSqlAgentQuery } from '$lib/features/agent/engine';
 	import { getAuthStatus, loginWithOtp, logout } from '$lib/features/auth';
-	import { listInvoices, listParties } from '$lib/features/billing';
+	import { clearActiveDraft, listInvoices, listParties } from '$lib/features/billing';
 	import { listProducts } from '$lib/features/inventory';
 	import { getTaxSettings, isSafeBrandLogoDataUrl, loadGeneralPreferences, type AppLanguage } from '$lib/features/settings';
 	import { navLabel, t } from '$lib/i18n';
 	import { agentHistoryStore } from '$lib/state/agent-history.svelte';
 	import { loadPageState, savePageState } from '$lib/state/persist';
+	import { tabStore, type WorkspaceTab } from '$lib/state/tabs.svelte';
 	import {
 		checkBackendHealth,
 		healthStore,
@@ -56,7 +65,8 @@
 		type UpdateState
 	} from '$lib/features/updater';
 	import { buildGlobalSearchItems, type GlobalSearchItem } from './global-search';
-	import { navigationItems } from './navigation';
+	import { navigationItems, normalizePath } from './navigation';
+	import TabBar from './TabBar.svelte';
 
 	let {
 		children,
@@ -236,18 +246,127 @@
 		}
 	}
 
+	let lastSyncedPath = '';
+	let tabBootstrapped = false;
+	let pendingCloseTab = $state<WorkspaceTab | null>(null);
+
+	function navigateToPath(href: string) {
+		lastSyncedPath = normalizePath(href);
+		void goto(href);
+	}
+
+	function openInNewTab(href: string) {
+		const created = tabStore.openTab(href);
+		if (!created) return;
+		navigateToPath(href);
+	}
+
+	function handleSelectTab(tab: WorkspaceTab) {
+		const target = tabStore.activateTab(tab.id);
+		if (!target) return;
+		navigateToPath(target.path);
+	}
+
+	function finalizeCloseTab(tab: WorkspaceTab) {
+		const { nextActiveTab, closedTabId } = tabStore.closeTab(tab.id);
+		clearActiveDraft(closedTabId);
+		pendingCloseTab = null;
+		if (normalizePath(currentPath) !== nextActiveTab.path) navigateToPath(nextActiveTab.path);
+	}
+
+	function handleCloseTab(tab: WorkspaceTab) {
+		if (tab.dirty) {
+			pendingCloseTab = tab;
+			return;
+		}
+		finalizeCloseTab(tab);
+	}
+
+	function handleCycleTab(delta: 1 | -1) {
+		const next = tabStore.cycleTab(delta);
+		navigateToPath(next.path);
+	}
+
+	function handleNavClick(
+		event: MouseEvent,
+		href: string,
+		closeMobile = false,
+		isHashLink = false,
+		hashPart = ''
+	) {
+		if (event.ctrlKey || event.metaKey) {
+			event.preventDefault();
+			openInNewTab(href);
+			if (closeMobile) mobileOpen = false;
+			return;
+		}
+		if (isHashLink) currentHash = hashPart;
+		if (closeMobile) mobileOpen = false;
+	}
+
+	function handleNavAuxClick(event: MouseEvent, href: string) {
+		if (event.button === 1) {
+			event.preventDefault();
+			openInNewTab(href);
+		}
+	}
+
 	function handleGlobalKeydown(event: KeyboardEvent) {
+		const key = event.key.toLowerCase();
+		const target = event.target as HTMLElement | null;
+		const isEditable = Boolean(
+			target?.closest('input, textarea, select, [contenteditable="true"]')
+		);
+		const hasDialog = Boolean(document.querySelector('[role="dialog"]'));
+		if (!hasDialog && event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Tab') {
+			event.preventDefault();
+			handleCycleTab(event.shiftKey ? -1 : 1);
+			return;
+		}
+		if (!hasDialog && !isEditable && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+			if (key === 't') {
+				event.preventDefault();
+				openInNewTab('/billing');
+				return;
+			}
+			if (key === 'w') {
+				event.preventDefault();
+				handleCloseTab(tabStore.activeTab);
+				return;
+			}
+		}
+		if (
+			!hasDialog &&
+			(event.ctrlKey || event.metaKey) &&
+			!event.altKey &&
+			event.shiftKey &&
+			key === 't' &&
+			!isEditable
+		) {
+			event.preventDefault();
+			openInNewTab('/billing');
+			return;
+		}
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
-			const key = event.key.toLowerCase();
 			if (key === 'k' && globalSearchInput && globalSearchInput.offsetParent !== null) {
 				event.preventDefault();
 				globalSearchInput.focus();
 				searchOpen = true;
 				return;
 			}
-			if (key === 'b' && currentPath !== '/billing' && !document.querySelector('[role="dialog"]')) {
+			if (key === 'b' && currentPath !== '/billing' && !hasDialog) {
 				event.preventDefault();
 				void goto('/billing');
+				return;
+			}
+			if (!hasDialog && key === 't' && !isEditable) {
+				event.preventDefault();
+				openInNewTab('/billing');
+				return;
+			}
+			if (!hasDialog && key === 'w' && !isEditable) {
+				event.preventDefault();
+				handleCloseTab(tabStore.activeTab);
 				return;
 			}
 		}
@@ -275,7 +394,7 @@
 		const width = agentPanelEl?.offsetWidth ?? 384;
 		const height = agentPanelEl?.offsetHeight ?? 320;
 		const margin = 8;
-		const topMin = 64;
+		const topMin = 100;
 		return {
 			x: Math.min(Math.max(margin, x), Math.max(margin, window.innerWidth - width - margin)),
 			y: Math.min(Math.max(topMin, y), Math.max(topMin, window.innerHeight - height - margin))
@@ -437,8 +556,23 @@
 	}
 
 	$effect(() => {
-		void currentPath;
+		const next = normalizePath(currentPath);
 		mobileOpen = false;
+		if (!tabBootstrapped) {
+			tabBootstrapped = true;
+			const activePath = tabStore.activeTab.path;
+			if (next === '/' && activePath !== '/') {
+				lastSyncedPath = activePath;
+				void goto(activePath, { replaceState: true });
+				return;
+			}
+			lastSyncedPath = next;
+			tabStore.updateActiveTabPath(next);
+			return;
+		}
+		if (next === lastSyncedPath) return;
+		lastSyncedPath = next;
+		tabStore.updateActiveTabPath(next);
 	});
 
 	$effect(() => {
@@ -519,6 +653,8 @@
 				href="/dashboard"
 				aria-label={businessName}
 				title={shopMetaLine ? `${businessName} · ${shopMetaLine}` : businessName}
+				onclick={(e) => handleNavClick(e, '/dashboard')}
+				onauxclick={(e) => handleNavAuxClick(e, '/dashboard')}
 				class="flex min-w-0 items-center gap-2"
 			>
 				<img
@@ -627,6 +763,8 @@
 			{#if currentPath !== '/billing'}
 				<a
 					href="/billing"
+					onclick={(e) => handleNavClick(e, '/billing')}
+					onauxclick={(e) => handleNavAuxClick(e, '/billing')}
 					class="inline-flex h-9 items-center gap-gutter-xs rounded-sm bg-primary px-gutter-md text-label-lg font-semibold text-on-primary transition-colors hover:bg-primary-container"
 				>
 					<ReceiptText class="size-4" aria-hidden="true" />
@@ -729,10 +867,16 @@
 		</div>
 	</header>
 
+	<TabBar
+		onSelectTab={handleSelectTab}
+		onNewTab={() => openInNewTab('/billing')}
+		onCloseTab={handleCloseTab}
+	/>
+
 	{#if mobileOpen}
 		<button
 			type="button"
-			class="fixed inset-0 top-[var(--layout-topbar-height)] z-40 bg-inverse-surface/40 {hideSidebar
+			class="fixed inset-0 top-[var(--layout-header-offset)] z-40 bg-inverse-surface/40 {hideSidebar
 				? ''
 				: 'lg:hidden'}"
 			aria-label="Close navigation"
@@ -742,7 +886,7 @@
 
 	<!-- Stitch Left Sidebar (240px collapsible to 64px) -->
 	<aside
-		class="fixed bottom-0 left-0 top-[var(--layout-topbar-height)] z-50 w-[var(--layout-sidebar-width)] flex-col border-r border-outline-variant bg-surface {hideSidebar
+		class="fixed bottom-0 left-0 top-[var(--layout-header-offset)] z-50 w-[var(--layout-sidebar-width)] flex-col border-r border-outline-variant bg-surface {hideSidebar
 			? ''
 			: 'lg:z-30 lg:flex'} {mobileOpen ? 'flex' : 'hidden'} {!hideSidebar && collapsed
 			? 'lg:w-[var(--layout-sidebar-rail)]'
@@ -775,21 +919,39 @@
 				{@const hasActiveChild = item.children?.some((c) => c.href === currentPath) ?? false}
 				{@const isCurrent = currentPath === item.href || hasActiveChild}
 				<div>
-					<a
-						href={item.href}
-						aria-current={currentPath === item.href && !item.children ? 'page' : undefined}
-						title={item.label}
-						class="flex items-center gap-gutter-sm rounded-sm border-l-4 px-gutter-sm py-2 transition-colors {isCurrent
-							? 'border-primary bg-primary-tint text-label-lg font-semibold text-on-primary-tint'
-							: 'border-transparent text-body-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'} {!hideSidebar &&
-						collapsed
-							? 'lg:justify-center lg:border-l-0 lg:px-gutter-xs'
-							: ''}"
-						onclick={() => (mobileOpen = false)}
-					>
-						<Icon class="size-4 shrink-0" aria-hidden="true" />
-						<span class={!hideSidebar && collapsed ? 'lg:hidden' : ''}>{navLabel(lang, item.id, item.label)}</span>
-					</a>
+					<div class="group flex items-center gap-0.5">
+						<a
+							href={item.href}
+							aria-current={currentPath === item.href && !item.children ? 'page' : undefined}
+							title={item.label}
+							class="flex min-w-0 flex-1 items-center gap-gutter-sm rounded-sm border-l-4 px-gutter-sm py-2 transition-colors {isCurrent
+								? 'border-primary bg-primary-tint text-label-lg font-semibold text-on-primary-tint'
+								: 'border-transparent text-body-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'} {!hideSidebar &&
+							collapsed
+								? 'lg:justify-center lg:border-l-0 lg:px-gutter-xs'
+								: ''}"
+							onclick={(e) => handleNavClick(e, item.href, true)}
+							onauxclick={(e) => handleNavAuxClick(e, item.href)}
+						>
+							<Icon class="size-4 shrink-0" aria-hidden="true" />
+							<span class={!hideSidebar && collapsed ? 'lg:hidden' : ''}>{navLabel(lang, item.id, item.label)}</span>
+						</a>
+						<button
+							type="button"
+							aria-label={`Open ${item.label} in new tab`}
+							title={`Open ${item.label} in new tab (Ctrl+Click)`}
+							onclick={() => {
+								openInNewTab(item.href);
+								mobileOpen = false;
+							}}
+							class="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm text-on-surface-variant opacity-0 transition-opacity hover:bg-surface-container-high hover:text-primary focus-visible:opacity-100 group-hover:opacity-100 {!hideSidebar &&
+							collapsed
+								? 'lg:hidden'
+								: ''}"
+						>
+							<Plus class="size-3.5" aria-hidden="true" />
+						</button>
+					</div>
 					{#if item.children && isCurrent && (hideSidebar || !collapsed)}
 						<div class="mt-0.5 flex flex-col">
 							{#each item.children as child, idx (child.href)}
@@ -816,10 +978,8 @@
 										class="block rounded-sm px-2.5 py-1.5 text-body-sm transition-colors {childActive
 											? 'bg-primary-tint/60 font-semibold text-primary'
 											: 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'}"
-										onclick={() => {
-											if (isHashLink) currentHash = hashPart;
-											mobileOpen = false;
-										}}
+										onclick={(e) => handleNavClick(e, child.href, true, isHashLink, hashPart)}
+										onauxclick={(e) => handleNavAuxClick(e, child.href)}
 									>
 										{navLabel(lang, child.label, child.label)}
 									</a>
@@ -865,7 +1025,7 @@
 	</aside>
 
 	<div
-		class="flex min-h-dvh flex-col pt-[var(--layout-topbar-height)] {hideSidebar
+		class="flex min-h-dvh flex-col pt-[var(--layout-header-offset)] {hideSidebar
 			? ''
 			: collapsed
 				? 'lg:pl-[var(--layout-sidebar-rail)]'
@@ -1133,4 +1293,39 @@
 			</div>
 		</div>
 	{/if}
+	<Dialog
+		open={Boolean(pendingCloseTab)}
+		onOpenChange={(open) => {
+			if (!open) pendingCloseTab = null;
+		}}
+	>
+		<DialogContent class="gap-gutter-md rounded-card sm:max-w-md">
+			<DialogHeader>
+				<DialogTitle class="font-heading text-headline-md">Discard unsaved draft?</DialogTitle>
+				<DialogDescription class="text-body-sm text-on-surface-variant">
+					{pendingCloseTab ? `"${pendingCloseTab.title}"` : 'This tab'} has unsaved items. Discard
+					and close?
+				</DialogDescription>
+			</DialogHeader>
+			<div class="flex justify-end gap-gutter-sm">
+				<Button
+					type="button"
+					variant="outline"
+					class="rounded-sm"
+					onclick={() => (pendingCloseTab = null)}
+				>
+					Keep tab
+				</Button>
+				<Button
+					type="button"
+					class="rounded-sm bg-error text-on-error hover:bg-error/90"
+					onclick={() => {
+						if (pendingCloseTab) finalizeCloseTab(pendingCloseTab);
+					}}
+				>
+					Discard and close
+				</Button>
+			</div>
+		</DialogContent>
+	</Dialog>
 </div>

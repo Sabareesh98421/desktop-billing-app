@@ -81,11 +81,14 @@ export function savePageStateDebounced<T>(
 	saveValidatedStateDebounced(`${PREFIX}${pageKey}`, value, delayMs);
 }
 
-export function clearPageState(pageKey: string): void {
+export function removeValidatedState(key: string): void {
 	if (typeof window === 'undefined') return;
-	const storageKey = `${PREFIX}${pageKey}`;
-	cancelPendingWrite(storageKey);
+	cancelPendingWrite(key);
 	trySync(() => {
-		window.localStorage.removeItem(storageKey);
+		window.localStorage.removeItem(key);
 	});
+}
+
+export function clearPageState(pageKey: string): void {
+	removeValidatedState(`${PREFIX}${pageKey}`);
 }

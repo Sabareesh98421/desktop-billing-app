@@ -102,6 +102,8 @@
 :root {
 	/* Layout & Motion custom properties */
 	--layout-topbar-height: 3.5rem;
+	--layout-tabbar-height: 2.25rem;
+	--layout-header-offset: calc(var(--layout-topbar-height) + var(--layout-tabbar-height));
 	--layout-sidebar-width: clamp(13rem, 12rem + 4vw, 15rem);
 	--layout-sidebar-rail: 4rem;
 	--layout-content-max: min(100%, 87.5rem);

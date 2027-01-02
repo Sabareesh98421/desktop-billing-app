@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { getContext, onDestroy, onMount } from 'svelte';
+	import { getContext, onDestroy, onMount, untrack } from 'svelte';
 	import ArrowRightLeft from '@lucide/svelte/icons/arrow-right-left';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -63,6 +63,7 @@
 		type HeldBill
 	} from '$lib/features/billing';
 	import { formatMinorUnits, formatTaxRate, listProducts } from '$lib/features/inventory';
+	import { tabStore } from '$lib/state/tabs.svelte';
 	import {
 		calculateGstBreakdown,
 		calculateInvoiceTotals,
@@ -101,6 +102,9 @@
 	let heldBills = $state<HeldBill[]>([]);
 	let estimations = $state<EstimationBill[]>([]);
 	let draftHydrated = $state(false);
+	let boundTabId = $state(tabStore.activeTabId);
+	let swappingTab = $state(false);
+	let swapToken = 0;
 	let expandedLineId = $state<string | null>(null);
 
 	let loading = $state(true);
@@ -178,14 +182,106 @@
 		)
 	);
 
+	function applyDraftForTab(tabId: string) {
+		const saved = loadActiveDraft(tabId);
+		if (!saved) {
+			customerName = '';
+			customerPhone = '';
+			taxMode = 'intra-state';
+			cart = [];
+			return;
+		}
+		customerName = saved.customerName;
+		customerPhone = saved.customerPhone;
+		taxMode = saved.taxMode;
+		const productMap = new Map(products.map((p) => [p.id, p]));
+		cart = saved.items
+			.map((item) => {
+				const product = productMap.get(item.productId);
+				return product ? { product, quantity: Math.max(1, item.quantity) } : null;
+			})
+			.filter((line): line is CartLine => line !== null);
+	}
+
+	async function swapToBillingTab(targetTabId: string, token: number) {
+		const [prodRes, partyRes, invRes] = await Promise.all([
+			listProducts(),
+			listParties(),
+			listInvoices()
+		]);
+		if (
+			token !== swapToken ||
+			tabStore.activeTabId !== targetTabId ||
+			tabStore.activeTab.path !== '/billing'
+		) {
+			return;
+		}
+		if (prodRes.ok) products = prodRes.data;
+		if (partyRes.ok) parties = partyRes.data;
+		if (invRes.ok) invoices = invRes.data;
+		applyDraftForTab(targetTabId);
+		boundTabId = targetTabId;
+		swappingTab = false;
+		tabStore.setTabDirty(targetTabId, cart.length > 0);
+	}
+
 	$effect(() => {
+		const targetTabId = tabStore.activeTabId;
 		if (!draftHydrated) return;
-		saveActiveDraft({
-			customerName,
-			customerPhone,
-			taxMode,
-			items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity }))
+		untrack(() => {
+			if (targetTabId === boundTabId) {
+				if (swappingTab) {
+					swapToken += 1;
+					swappingTab = false;
+				}
+				return;
+			}
+			if (undoRemoved) {
+				clearTimeout(undoRemoved.timer);
+				undoRemoved = null;
+			}
+			errorMessage = '';
+			successMessage = '';
+			expandedLineId = null;
+			activeCustomerField = null;
+			searchFocused = false;
+			productQuery = '';
+			// Flush outgoing tab draft only if still open and on /billing so closed drafts are not resurrected.
+			const outgoing = tabStore.tabs.find((t) => t.id === boundTabId);
+			if (outgoing && outgoing.path === '/billing') {
+				saveActiveDraft(currentDraftSnapshot(), boundTabId);
+				tabStore.setTabDirty(boundTabId, cart.length > 0);
+			}
+			if (tabStore.activeTab.path !== '/billing') {
+				swapToken += 1;
+				swappingTab = false;
+				return;
+			}
+			const token = ++swapToken;
+			swappingTab = true;
+			void swapToBillingTab(targetTabId, token);
 		});
+	});
+
+	$effect(() => {
+		if (
+			!draftHydrated ||
+			swappingTab ||
+			boundTabId !== tabStore.activeTabId ||
+			tabStore.activeTab.path !== '/billing'
+		) {
+			return;
+		}
+		saveActiveDraft(
+			{
+				customerName,
+				customerPhone,
+				taxMode,
+				items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity }))
+			},
+			boundTabId
+		);
+		tabStore.setTabDirty(boundTabId, cart.length > 0);
 	});
 
 	onMount(() => {
@@ -227,20 +323,11 @@
 		sqliteFallbackAvailable = false;
 
 		if (!draftHydrated) {
-			const saved = loadActiveDraft();
-			if (saved) {
-				customerName = saved.customerName;
-				customerPhone = saved.customerPhone;
-				taxMode = saved.taxMode;
-				const productMap = new Map(products.map((p) => [p.id, p]));
-				cart = saved.items
-					.map((item) => {
-						const product = productMap.get(item.productId);
-						return product ? { product, quantity: Math.max(1, item.quantity) } : null;
-					})
-					.filter((line): line is CartLine => line !== null);
-			}
+			const initialTabId = tabStore.activeTabId;
+			applyDraftForTab(initialTabId);
+			boundTabId = initialTabId;
 			draftHydrated = true;
+			tabStore.setTabDirty(initialTabId, cart.length > 0);
 		}
 	}
 
@@ -379,7 +466,8 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
-		clearActiveDraft();
+		clearActiveDraft(boundTabId);
+		tabStore.setTabDirty(boundTabId, false);
 		openEstimationDocument(est);
 		successMessage = `Estimation ${est.estimateNumber} saved (₹${formatMinorUnits(est.grandTotalMinor)}). No stock or ledger affected.`;
 	}
@@ -484,7 +572,8 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
-		clearActiveDraft();
+		clearActiveDraft(boundTabId);
+		tabStore.setTabDirty(boundTabId, false);
 		await loadAll();
 		if (!errorMessage) {
 			openInvoiceDocument(res.data);
@@ -598,7 +687,8 @@
 		customerName = '';
 		customerPhone = '';
 		taxMode = 'intra-state';
-		clearActiveDraft();
+		clearActiveDraft(boundTabId);
+		tabStore.setTabDirty(boundTabId, false);
 		successMessage = tr('billing.billHeldNotice');
 	}
 
